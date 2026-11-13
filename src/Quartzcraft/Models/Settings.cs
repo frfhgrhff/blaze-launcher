@@ -1,0 +1,155 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Serialization;
+using Quartzcraft.Core;
+
+namespace Quartzcraft.Models;
+
+/// <summary>全局设置（保存到 settings.json）。</summary>
+public sealed class Settings
+{
+    // 界面
+    public string Theme { get; set; } = "dark";              // dark / light / system
+    public string AccentColor { get; set; } = "#3CC98C";
+    public bool Animations { get; set; } = true;
+    public double UiScale { get; set; } = 1.0;
+    public string Language { get; set; } = "zh-CN";
+    public bool ShowSidebarLabels { get; set; } = true;
+
+    // 游戏目录
+    public List<string> GameDirs { get; set; } = new();
+    public string? SelectedInstance { get; set; }
+
+    // 「引用原位置」导入的外部版本文件夹完整路径（不复制文件，一切修改在原位置进行）
+    public List<string> ExternalVersions { get; set; } = new();
+
+    // 启动
+    public int MaxMemoryMb { get; set; } = 4096;
+    public int MinMemoryMb { get; set; } = 512;
+    public string JvmArgs { get; set; } = "-XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50 -XX:G1HeapRegionSize=32M -Dfile.encoding=UTF-8";
+    public string GameArgs { get; set; } = "";
+    public string? CustomJavaPath { get; set; }
+    public bool AutoJava { get; set; } = true;
+    public bool Fullscreen { get; set; } = false;
+    public bool ShowGameConsole { get; set; } = true;
+    public string? PreferredAccountId { get; set; }
+    public bool CheckGameFile { get; set; } = true;
+    public int WindowWidth { get; set; } = 1280;
+    public int WindowHeight { get; set; } = 800;
+
+    // 下载
+    public int DownloadThreads { get; set; } = 85;
+    public string DownloadSource { get; set; } = "auto";      // auto / official / mirror / thirdparty
+    public bool EnableSpeedLimit { get; set; } = false;
+    public double SpeedLimitMb { get; set; } = 0;
+    public bool CurseForgeEnabled { get; set; } = false;
+
+    /// <summary>CurseForge 官方 API Key（console.curseforge.com 生成）。留空则只走 Modrinth。</summary>
+    public string? CurseForgeApiKey { get; set; }
+
+    /// <summary>智能内存：按物理内存与实例模组量自动推荐，手动拖滑杆后自动关闭。</summary>
+    public bool SmartMemory { get; set; } = true;
+
+    // 外观 / 壁纸
+    /// <summary>布局等比缩放：最大化后整个界面按比例放大，元素比例一丝不变。</summary>
+    public bool LayoutScale { get; set; } = true;
+    /// <summary>自定义背景图路径（空则用纯色）。</summary>
+    public string? BackgroundPath { get; set; }
+    /// <summary>背景模糊半径（0 表示不模糊）。</summary>
+    public double BackgroundBlur { get; set; } = 18;
+    /// <summary>背景压暗比例，0~0.85，避免壁纸太亮看不清字。</summary>
+    public double BackgroundDim { get; set; } = 0.35;
+    /// <summary>面板不透明度，越低越"透"。</summary>
+    public double PanelOpacity { get; set; } = 0.86;
+    /// <summary>尝试启用系统亚克力模糊（Win11 有效，失败自动退回自绘模糊）。</summary>
+    public bool AcrylicBlur { get; set; } = false;
+    /// <summary>动态壁纸：壁纸缓慢平移缩放，看起来像在动（不额外占 CPU）。</summary>
+    public bool DynamicWallpaper { get; set; } = false;
+
+    // 右栏
+    public bool ShowAccountRail { get; set; } = true;
+
+    // 启动前体检
+    public bool AutoCheckJava { get; set; } = true;
+    public bool AutoVerifyFiles { get; set; } = true;
+
+    // 皮肤
+    public string? ActiveSkinPath { get; set; }
+    public string SkinModel { get; set; } = "classic";
+
+    // 联机
+    public bool EnableTerracotta { get; set; } = true;
+    public string TerracottaVersion { get; set; } = "latest";
+    public string PlayerName { get; set; } = "";
+    public string? LastRoomCode { get; set; }
+
+    // 服务器
+    public string ServerJavaArgs { get; set; } = "-XX:+UseG1GC -Xmx2G";
+
+    // 其他
+    public bool HideOthers { get; set; } = false;
+    public bool NotifyUpdate { get; set; } = true;
+    public bool AutoUpdate { get; set; } = false;
+    public string WindowMode { get; set; } = "basic";       // 用于隐藏高级选项的外观预设
+
+    [JsonIgnore] public string? RuntimeMessages { get; set; }
+
+    /// <summary>配置结构版本号，用于一次性迁移旧默认值。</summary>
+    public int ConfigVersion { get; set; }
+
+    public static Settings Load()
+    {
+        var s = Json.Load<Settings>(Paths.SettingsFile) ?? new Settings();
+        if (s.ConfigVersion < 2)
+        {
+            // 旧版本默认值是 32 线程、固定内存；升级上来的一次性改成新默认，用户手动改过的不动
+            if (s.DownloadThreads == 32) s.DownloadThreads = 85;
+            s.ConfigVersion = 2;
+        }
+        if (s.GameDirs.Count == 0)
+        {
+            // 先把「用户已经装了版本、而且确实写得进去」的目录收进来，这样升级过来的
+            // 用户不会突然看到空实例库；再把便携目录补在末尾，作为永远可用的兜底。
+            var found = new List<string>();
+            foreach (var dir in Paths.DefaultGameDirs())
+            {
+                try
+                {
+                    if (!Directory.Exists(dir)) continue;
+                    var versionsDir = Path.Combine(dir, "versions");
+                    var hasVersions = Directory.Exists(versionsDir) && Directory.EnumerateDirectories(versionsDir).Any();
+                    if (!hasVersions && !File.Exists(Path.Combine(dir, "launcher_profiles.json"))) continue;
+                    if (!Paths.CanWrite(dir)) continue;
+                    if (!found.Contains(dir)) found.Add(dir);
+                }
+                catch { }
+            }
+
+            // 标准位置没找到，就去各盘符翻一遍——很多人的 .minecraft 放在 D 盘某个文件夹里
+            if (found.Count == 0)
+            {
+                try
+                {
+                    foreach (var dir in Paths.ScanDrivesForMinecraft().Take(6))
+                    {
+                        if (!Paths.CanWrite(dir)) continue;
+                        if (!found.Contains(dir)) found.Add(dir);
+                    }
+                }
+                catch { }
+            }
+
+            var portable = Paths.PortableGameDir;
+            Paths.EnsureDir(portable);
+            if (!found.Any(d => string.Equals(d.TrimEnd('\\'), portable.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
+                found.Add(portable);
+
+            s.GameDirs.AddRange(found);
+        }
+        return s;
+    }
+
+    public void Save() => Json.Save(Paths.SettingsFile, this);
+}

@@ -1,0 +1,1200 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Quartzcraft.Core;
+using Quartzcraft.Models;
+
+namespace Quartzcraft.Services;
+
+/// <summary>
+/// 启动服务：下载缺失的游戏文件、拼接 JVM / 游戏参数、拉起游戏进程、
+/// 记录最近游玩与游戏时长。
+/// </summary>
+public sealed class LaunchService
+{
+    private readonly AppServices _app;
+
+    public event Action<McInstance>? LaunchStarted;
+    public event Action<McInstance, int>? LaunchEnded;
+    public event Action<string>? StatusChanged;
+
+    /// <summary>游戏进程的实时输出（与控制台面板/自检共用）。</summary>
+    public event Action<string>? GameOutput;
+
+    /// <summary>启动后很快异常退出：带上诊断结论与最后一段输出，供界面弹窗。</summary>
+    public event Action<McInstance, LaunchDiagnosis, IReadOnlyList<string>>? LaunchCrashed;
+
+    /// <summary>游戏进程起停（null 表示已经退出）。界面用它把「启动」换成「结束游戏」。</summary>
+    public event Action<McInstance?>? RunningChanged;
+
+    public sealed class GameSession
+    {
+        public McInstance Instance { get; init; } = null!;
+        public ProcessLauncher.RunningProcess Process { get; init; } = null!;
+        public DateTime StartedAt { get; init; } = DateTime.Now;
+        public string PlayerName { get; init; } = "";
+    }
+
+    /// <summary>当前正在跑的游戏进程；一个启动器同时只托管一个客户端。</summary>
+    public GameSession? Active { get; private set; }
+
+    public bool IsRunning => Active is not null;
+
+    public bool IsRunningInstance(McInstance instance) =>
+        Active is not null && Active.Instance.Name == instance.Name && Active.Instance.GameDir == instance.GameDir;
+
+    /// <summary>结束游戏进程（带子进程）。返回是否真的结束了一个进程。</summary>
+    public bool StopGame()
+    {
+        var session = Active;
+        if (session is null) return false;
+        Log.Info("Launch", $"请求结束 {session.Instance.Name}（PID={session.Process.Process.Id}）");
+        session.Process.Kill();
+        Active = null;
+        RunningChanged?.Invoke(null);
+        return true;
+    }
+
+    public LaunchService(AppServices app) => _app = app;
+
+    public sealed class LaunchResult
+    {
+        public bool Success { get; init; }
+        public string? Error { get; init; }
+        public ProcessLauncher.RunningProcess? Process { get; init; }
+        public string LaunchedInstance { get; init; } = "";
+
+        /// <summary>失败原因是目录 / 权限不可写，界面应当给出更详细的引导而不是一句 toast。</summary>
+        public bool PermissionBlocked { get; init; }
+
+        /// <summary>启动成功但值得提醒的事（如目录不可写、部分文件没补全）。</summary>
+        public List<string> Warnings { get; init; } = new();
+    }
+
+    public async Task<LaunchResult> LaunchAsync(McInstance instance, LaunchOptions options, CancellationToken ct = default)
+    {
+        // 本次启动的非致命警告（局部变量，并发启动互不影响）
+        var warnings = new List<string>();
+
+        StatusChanged?.Invoke("正在解析版本…");
+        ResolvedVersion resolved;
+        try
+        {
+            resolved = await _app.Game.ResolveAsync(instance, ct);
+        }
+        catch (Exception ex)
+        {
+            return new LaunchResult { Success = false, Error = ex.Message };
+        }
+
+        var gameDir = instance.GameDir;
+
+        // 0) 目录与权限自检。
+        //
+        // 这里的结论只作为「预警」，不再直接拦死启动。
+        // 原因很实际：启动游戏只需要**读**游戏文件，写只在补全缺失文件/写日志/存档时用得上。
+        // 用户把 .minecraft 放在只读盘、受控文件夹访问拦了写入、或者遇到别的环境限制时，
+        // 文件其实是齐的，直接开就能玩；一刀切拦下来反而让人以为启动器坏了。
+        // 所以：不可写 → 记警告 + 交给下面「文件是否齐全」来判定；真缺文件才会失败。
+        StatusChanged?.Invoke("正在检查运行环境…");
+        var envError = LaunchDiagnostics.Prepare(instance.ContentRoot, instance.Dir, m => Log.Debug("Launch", m));
+        if (envError is not null)
+        {
+            Log.Warn("Launch", "目录自检未通过，继续尝试启动（只在需要写入时才可能失败）：" + envError.Replace('\n', ' '));
+            StatusChanged?.Invoke("目录不可写，已跳过写入类操作，继续启动…");
+            warnings.Add(envError);
+        }
+
+        // 1) 文件完整性检查 + 补全（首次运行 / 文件缺失时自动补齐）
+        //
+        // 目录不可写时跳过补全：下载必然失败，只会白白拖时间并刷一屏错误。
+        // 让后面的「关键文件是否齐全」来判定，缺了再给明确指引。
+        if (_app.Settings.AutoVerifyFiles && warnings.Count == 0)
+        {
+            StatusChanged?.Invoke("正在检查游戏文件完整性…");
+            try
+            {
+                await EnsureGameFilesAsync(instance, resolved, gameDir, ct);
+            }
+            catch (OperationCanceledException) { return new LaunchResult { Success = false, Error = "已取消" }; }
+            catch (Exception ex)
+            {
+                // 文件补全失败不该直接拦死启动：本地文件可能已经齐了，只是某个镜像连不上。
+                // 记一笔，让游戏自己去报缺什么，比在这儿卡住有用。
+                Log.Warn("Launch", "文件补全未完成，继续尝试启动：" + ex.Message);
+                StatusChanged?.Invoke("部分文件补全失败，尝试直接启动…");
+                warnings.Add("部分游戏文件未能补全：" + ex.Message);
+            }
+        }
+        else if (warnings.Count > 0)
+        {
+            Log.Info("Launch", "目录不可写，跳过文件补全，直接检查现有文件是否足够启动");
+        }
+
+        // 1.5) 真正决定能不能起的是「必需文件在不在」，而不是「能不能写」。
+        // 缺文件时给出精确清单，别再让用户去猜 Java 的 FileNotFoundException。
+        if (warnings.Count > 0)
+        {
+            var missing = FindMissingCriticalFiles(instance, resolved, gameDir);
+            if (missing.Count > 0)
+            {
+                return new LaunchResult
+                {
+                    Success = false,
+                    PermissionBlocked = false,
+                    Error = "目录不可写，而且缺少启动必需的文件，无法继续：\n· " +
+                            string.Join("\n· ", missing.Take(10)) +
+                            (missing.Count > 10 ? $"\n…共缺 {missing.Count} 项" : "") +
+                            "\n\n请先把游戏目录改成可写（见「设置 → 启动 → 修复目录权限」），再重新启动。",
+                };
+            }
+            Log.Info("Launch", "目录虽不可写，但启动必需文件齐全，继续启动");
+
+            // 1.6) 把游戏运行目录切到「可写运行区」。
+            //
+            // 游戏（以及各种模组）会在 --gameDir 下写 config / logs / options.txt，
+            // 原目录写不进去时这些动作全会崩。数据目录是启动器自己验证过可写的，
+            // 在里面给这个实例搭一个运行区：assets / libraries / saves 用 junction
+            // 指回原目录（只读复用），其余目录真实创建、落在可写盘上。
+            var sandbox = EnsureWritableRunArea(instance, resolved);
+            if (sandbox is not null)
+            {
+                Log.Info("Launch", "已切换到可写运行区：" + sandbox);
+                instance = CloneWithGameDir(instance, sandbox);
+                gameDir = sandbox;
+            }
+            else
+            {
+                Log.Warn("Launch", "无法创建可写运行区，游戏仍使用原目录（写入可能失败）");
+            }
+        }
+
+        // 2) 选择 Java：找不到就直接装一个（Adoptium Temurin，免登录免 Key）
+        StatusChanged?.Invoke("正在选择 Java 运行时…");
+        var java = await SelectJavaAsync(instance, resolved, ct);
+        if (java is null && _app.Settings.AutoCheckJava && resolved.JavaMajorVersion > 0)
+        {
+            var major = resolved.JavaMajorVersion;
+            Log.Info("Launch", $"没有找到合适的 Java {major}，开始自动安装");
+            StatusChanged?.Invoke($"未找到 Java {major}，正在自动下载安装…");
+            try
+            {
+                var installed = await JavaInstaller.InstallAsync(major, m =>
+                {
+                    Log.Info("Java", m);
+                    StatusChanged?.Invoke(m);
+                }, ct);
+                if (installed is not null)
+                {
+                    StatusChanged?.Invoke("正在校验新装的 Java…");
+                    java = await _app.Java.ProbeAsync(installed, ct);
+                    if (java is not null)
+                    {
+                        // 记到设置里，下次直接命中，不用再走一遍探测
+                        _app.Settings.CustomJavaPath = installed;
+                        _app.Settings.AutoJava = false;
+                        try { _app.Settings.Save(); } catch { }
+                        Log.Info("Launch", $"自动安装 Java {java.Major} 完成：{installed}");
+                    }
+                }
+            }
+            catch (OperationCanceledException) { return new LaunchResult { Success = false, Error = "已取消" }; }
+            catch (Exception ex)
+            {
+                Log.Warn("Java", "自动安装失败：" + ex.Message);
+            }
+        }
+        if (java is null)
+            return new LaunchResult
+            {
+                Success = false,
+                Error = $"未找到可用的 Java（该版本需要 Java {resolved.JavaMajorVersion}），自动安装也没成功。" +
+                        "可以到「设置 → Java」点「直接下载」或「全盘检测」，也可以手动指定 java.exe 的路径。",
+            };
+        if (java.Major < resolved.JavaMajorVersion && resolved.JavaMajorVersion >= 16)
+            Log.Warn("Launch", $"当前 Java {java.Major} 低于版本要求的 {resolved.JavaMajorVersion}，可能无法启动");
+
+        // 3) 准备账号
+        var account = options.Account ?? _app.Accounts.Current;
+        account ??= _app.Accounts.Store.Accounts.FirstOrDefault();
+        string playerName, uuid, accessToken, userType;
+        if (account is null)
+        {
+            playerName = string.IsNullOrWhiteSpace(_app.Settings.PlayerName) ? "Player" : _app.Settings.PlayerName;
+            uuid = AccountService.OfflineUuid(playerName);
+            accessToken = "0";
+            userType = "legacy";
+            Log.Info("Launch", "未选择账号，使用默认离线玩家名启动");
+        }
+        else
+        {
+            if (account.Type == AccountType.Microsoft)
+            {
+                StatusChanged?.Invoke("正在校验微软登录…");
+                var ok = await _app.Accounts.EnsureValidAsync(account, ct);
+                if (!ok)
+                    return new LaunchResult { Success = false, Error = "微软账号登录已过期且无法自动刷新，请在「账号」页重新登录。" };
+            }
+            playerName = account.Name;
+            uuid = account.Uuid;
+            accessToken = account.AccessToken ?? "0";
+            userType = account.Type == AccountType.Microsoft ? "msa" : account.Type == AccountType.ThirdParty ? "mojang" : "legacy";
+            account.LastUsedAt = DateTime.Now;
+            _app.Accounts.Select(account);
+        }
+
+        // 4) 拼参数
+        StatusChanged?.Invoke("正在生成启动参数…");
+        var memoryMb = instance.MemoryMb ?? _app.Settings.MaxMemoryMb;
+        if (instance.MemoryMb is null && _app.Settings.SmartMemory)
+        {
+            // 智能分配：模组越多给得越多，但一定给系统留够余量，避免整机被拖死。
+            var advice = MemoryAdvisor.Recommend(MemoryAdvisor.CountMods(instance.ContentRoot));
+            memoryMb = advice.MemoryMb;
+            Log.Info("Launch", $"智能内存：{advice.Reason}");
+        }
+        var args = await BuildArgumentsAsync(instance, resolved, gameDir, java, options, playerName, uuid, accessToken, userType, memoryMb, ct);
+
+        // 5) 启动
+        var workingDir = instance.Dir;
+        var logLines = new List<string>();
+        ProcessLauncher.RunningProcess running;
+        try
+        {
+            StatusChanged?.Invoke("正在启动游戏…");
+            running = ProcessLauncher.StartJava(java.Path, args, workingDir, line =>
+            {
+                lock (logLines)
+                {
+                    logLines.Add(line);
+                    if (logLines.Count > 20000) logLines.RemoveRange(0, 5000);
+                }
+                Log.Debug("Game", line);
+                GameOutput?.Invoke(line);
+            });
+        }
+        catch (Exception ex)
+        {
+            return new LaunchResult { Success = false, Error = "无法启动 Java 进程：" + ex.Message };
+        }
+
+        instance.LastModified = DateTime.Now;
+        try { _app.Game.SaveInstanceMetadata(instance); } catch { }
+
+        _app.Recent.RecordInstance(instance);
+        if (!string.IsNullOrEmpty(instance.ServerAddress))
+            _app.Recent.RecordServer(instance, instance.ServerAddress!, instance.DisplayName ?? instance.Name);
+
+        var started = DateTime.Now;
+        var session = new GameSession { Instance = instance, Process = running, StartedAt = started, PlayerName = playerName };
+        Active = session;
+        // 先记一笔"今天玩过"，万一游戏崩了没走到退出回调，日历上也不会漏这一天
+        try { _app.Plays.Add(started, 1); } catch (Exception ex) { Log.Warn("Play", ex.Message); }
+        LaunchStarted?.Invoke(instance);
+        RunningChanged?.Invoke(instance);
+        Log.Info("Launch", $"启动 {instance.Name}（{playerName}，内存 {memoryMb}MB，Java {java.Major}）：{string.Join(" ", args)}");
+
+        running.Exited += code =>
+        {
+            var elapsed = DateTime.Now - started;
+            Log.Info("Launch", $"游戏退出（{code}），游玩时长 {elapsed:hh\\:mm\\:ss}");
+            // 超过一分钟才补记剩余时长；不足一分钟的那次已经在启动时记过了
+            if (elapsed.TotalMinutes >= 1)
+            {
+                try { _app.Plays.Add(started, (int)Math.Round(elapsed.TotalMinutes) - 1); }
+                catch (Exception ex) { Log.Warn("Play", ex.Message); }
+            }
+            if (Active == session)
+            {
+                Active = null;
+                RunningChanged?.Invoke(null);
+            }
+            LaunchEnded?.Invoke(instance, code);
+
+            // 两分钟内非零退出，基本可以判定为“没启动起来”，把输出翻译成可执行的建议
+            if (code != 0 && elapsed < TimeSpan.FromSeconds(120))
+            {
+                IReadOnlyList<string> tail;
+                lock (logLines) tail = logLines.TakeLast(400).ToList();
+                var diagnosis = LaunchDiagnostics.Analyze(tail, code);
+                Log.Warn("Launch", $"启动异常：{diagnosis.Title}｜{diagnosis.Summary}");
+                LaunchCrashed?.Invoke(instance, diagnosis, tail);
+            }
+        };
+
+        StatusChanged?.Invoke("已启动");
+        return new LaunchResult
+        {
+            Success = true,
+            Process = running,
+            LaunchedInstance = instance.Name,
+            Warnings = warnings,
+        };
+    }
+
+    /// <summary>目录可写探测（建临时文件），失败返回 false。</summary>
+    private static bool IoProbeWritable(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var probe = Path.Combine(dir, ".qc_w_" + Guid.NewGuid().ToString("N")[..8]);
+            File.WriteAllText(probe, "1");
+            File.Delete(probe);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 找已 remap 好的客户端 jar（intermediary 命名）。
+    ///
+    /// Fabric 首次启动会把混淆的客户端 jar remap 成 intermediary 命名，缓存在
+    /// &lt;gameDir&gt;/.fabric/remappedJars/minecraft-&lt;版本&gt;-&lt;loader&gt;/client-intermediary.jar。
+    /// 位置随 --gameDir 变化，所以两个可能的位置都找：游戏根目录、实例目录。
+    /// 找到的 jar 必须足够大（几 MB 起），避免把上次崩溃留下的 0 字节残骸喂给 Fabric。
+    /// </summary>
+    private string? FindRemappedClientJar(McInstance instance, ResolvedVersion resolved)
+    {
+        // 缓存目录名形如 minecraft-1.21.11-0.19.3，含「游戏版本」而不是实例名。
+        // 用 resolved 里的真实游戏版本匹配；实例名（1.21.11-Fabric 0.19.3）会匹配不上。
+        var gameVersion = instance.VersionId;
+        if (string.IsNullOrWhiteSpace(gameVersion))
+            gameVersion = resolved.JarVersion ?? resolved.Id;
+        var loaderTag = "minecraft-" + gameVersion;
+
+        var candidates = new[]
+        {
+            Path.Combine(instance.Dir, ".fabric", "remappedJars"),
+            Path.Combine(instance.GameDir, ".fabric", "remappedJars"),
+        };
+
+        foreach (var baseDir in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (!Directory.Exists(baseDir)) continue;
+                foreach (var dir in Directory.EnumerateDirectories(baseDir))
+                {
+                    // 目录名形如 minecraft-1.21.11-0.19.3，只要含游戏版本就认
+                    var dirName = Path.GetFileName(dir);
+                    if (!dirName.Contains(gameVersion, StringComparison.OrdinalIgnoreCase)) continue;
+                    var jar = Path.Combine(dir, "client-intermediary.jar");
+                    if (File.Exists(jar) && new FileInfo(jar).Length > 1024 * 1024)
+                        return jar;
+                }
+            }
+            catch (Exception ex) { Log.Debug("Launch", "查找 remap 缓存失败：" + ex.Message); }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 检查启动必需的本地文件是否齐全：客户端 jar、classpath 上的库、资源索引。
+    ///
+    /// 只在「目录不可写、跳过了自动补全」这条路径上用，目的是把
+    /// 「差什么」精确地说出来。文件全的话，即使目录只读也照样能玩。
+    /// </summary>
+    private List<string> FindMissingCriticalFiles(McInstance instance, ResolvedVersion resolved, string gameDir)
+    {
+        var missing = new List<string>();
+
+        // 客户端 jar
+        var jarVersion = resolved.JarVersion ?? resolved.Id;
+        var jarPath = Path.Combine(gameDir, "versions", jarVersion, jarVersion + ".jar");
+        if (!File.Exists(jarPath))
+            missing.Add($"客户端 jar：versions\\{jarVersion}\\{jarVersion}.jar");
+
+        // 资源索引
+        if (resolved.AssetIndex?.Id is { Length: > 0 } indexId)
+        {
+            var indexPath = Path.Combine(gameDir, "assets", "indexes", indexId + ".json");
+            if (!File.Exists(indexPath))
+                missing.Add($"资源索引：assets\\indexes\\{indexId}.json");
+        }
+
+        // classpath 上的核心库：只统计真正会被塞进 -cp 的那些
+        var libsMissing = 0;
+        string? firstMissing = null;
+        foreach (var lib in resolved.Libraries)
+        {
+            if (!GameService.MatchesRules(lib.Rules)) continue;
+            var path = TryLibraryPath(gameDir, lib, out var isNative);
+            if (path is null || isNative) continue;
+            if (!path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+            if (File.Exists(path)) continue;
+            libsMissing++;
+            firstMissing ??= Path.GetFileName(path);
+        }
+        if (libsMissing > 0)
+            missing.Add($"libraries：缺 {libsMissing} 个（例如 {firstMissing}）");
+
+        return missing;
+    }
+
+    /// <summary>
+    /// 给写入受限的实例搭一个「可写运行区」：数据目录下 runs/&lt;实例名&gt;/.minecraft，
+    /// assets / libraries / saves 用目录联接（junction）指回原位置（只读复用，不占空间），
+    /// 其余目录真实创建。返回 null 表示创建失败。
+    /// </summary>
+    private string? EnsureWritableRunArea(McInstance instance, ResolvedVersion resolved)
+    {
+        try
+        {
+            var runRoot = Path.Combine(Paths.DataDir, "runs", SanitizeDirName(instance.Name), ".minecraft");
+            Directory.CreateDirectory(runRoot);
+
+            // 大目录 junction 指回原位置（读取复用）；建不出来时后面有 classpath 兜底复制。
+            // assets 不需要 junction：BuildArgumentsAsync 会用 AssetDirOverride 把
+            // --assetsDir 直接指回原游戏目录（游戏只读 assets，无需可写）。
+            var librariesOk = false;
+            foreach (var link in new[] { "libraries", "saves" })
+            {
+                var linkPath = Path.Combine(runRoot, link);
+                var target = Path.Combine(instance.GameDir, link);
+                if (Directory.Exists(linkPath))
+                {
+                    // 已存在：junction 可用；普通目录（游戏建的）也留着别动用户数据
+                    if (link == "libraries") librariesOk = true;
+                    continue;
+                }
+                if (!Directory.Exists(target)) continue;
+                if (TryCreateJunction(linkPath, target) && link == "libraries") librariesOk = true;
+            }
+
+            // 关键兜底：libraries junction 失败（或没建）→ classpath 上没有 jar →
+            // KnotClient 找不到，游戏直接崩。每次启动都检查 loader jar 是否在位。
+            var loaderProbe = Path.Combine(runRoot, "libraries", "net", "fabricmc");
+            if (!librariesOk && !Directory.Exists(loaderProbe))
+            {
+                Log.Warn("Launch", "libraries junction 不可用，改为复制 classpath 上的 jar 到运行区");
+                CopyClasspathJars(instance, resolved, instance.GameDir, runRoot);
+            }
+
+            // 复制版本（jar/json）+ Fabric remap 缓存（跳过 remap 的关键）
+            var localVersions = Path.Combine(runRoot, "versions");
+            Directory.CreateDirectory(localVersions);
+            var localInst = Path.Combine(localVersions, instance.Name);
+            Directory.CreateDirectory(localInst);
+            foreach (var file in new[] { instance.Name + ".json", instance.Name + ".jar" })
+            {
+                var src = Path.Combine(instance.Dir, file);
+                var dst = Path.Combine(localInst, file);
+                if (File.Exists(src) && (!File.Exists(dst) || new FileInfo(dst).Length != new FileInfo(src).Length))
+                    File.Copy(src, dst, true);
+            }
+            // remap 缓存：Fabric 固定在 <gameDir>/.fabric/remappedJars 下找，
+            // 所以必须复制到运行区根目录的 .fabric（不是 versions/<实例>/.fabric）。
+            // 缓存目录名形如 minecraft-1.21.11-0.19.3（含游戏版本 + loader 版本），
+            // 用 instance.VersionId 匹配 —— 用实例名匹配不上（见 FindRemappedClientJar 同样的坑）。
+            // 两个来源都要试：游戏根目录、实例目录，找到有效缓存（>1MB 的成品 jar）为止。
+            var cacheVersion = instance.VersionId;
+            if (string.IsNullOrWhiteSpace(cacheVersion))
+                cacheVersion = resolved.JarVersion ?? resolved.Id;
+            foreach (var cacheSrc in new[]
+                     {
+                         Path.Combine(instance.Dir, ".fabric", "remappedJars"),
+                         Path.Combine(instance.GameDir, ".fabric", "remappedJars"),
+                     })
+            {
+                if (!Directory.Exists(cacheSrc)) continue;
+                try
+                {
+                    var copied = false;
+                    foreach (var sub in Directory.EnumerateDirectories(cacheSrc))
+                    {
+                        if (!Path.GetFileName(sub).Contains(cacheVersion, StringComparison.OrdinalIgnoreCase)) continue;
+                        // 只有真的有成品 jar（>1MB）才算有效缓存；只有 .tmp 残骸的不算
+                        var finalJar = Path.Combine(sub, "client-intermediary.jar");
+                        if (!File.Exists(finalJar) || new FileInfo(finalJar).Length <= 1024 * 1024) continue;
+                        var dstRoot = Path.Combine(runRoot, ".fabric", "remappedJars");
+                        var dstDir = Path.Combine(dstRoot, Path.GetFileName(sub));
+                        if (Directory.Exists(dstDir) && File.Exists(Path.Combine(dstDir, "client-intermediary.jar"))) { copied = true; break; }
+                        CopyDirectoryShallow(sub, dstDir);
+                        Log.Info("Launch", "已复制 Fabric remap 缓存到运行区：" + Path.GetFileName(sub));
+                        copied = true;
+                        break;
+                    }
+                    if (copied) break;
+                }
+                catch (Exception ex) { Log.Debug("Launch", "复制 remap 缓存失败：" + ex.Message); }
+            }
+
+            // 可写目录
+            foreach (var d in new[] { "config", "logs", "crash-reports", "resourcepacks", "shaderpacks", "screenshots", "mods", ".fabric", "tmp" })
+                Directory.CreateDirectory(Path.Combine(runRoot, d));
+
+            // 最终验证真的可写
+            var probe = Path.Combine(runRoot, ".qc_run_probe");
+            File.WriteAllText(probe, "1");
+            File.Delete(probe);
+            return runRoot;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Launch", "创建可写运行区失败：" + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>复制实例并把 GameDir 指到运行区（ContentRoot / Dir 都跟着变）。</summary>
+    private static McInstance CloneWithGameDir(McInstance source, string newGameDir)
+    {
+        return new McInstance
+        {
+            Name = source.Name,
+            GameDir = newGameDir,
+            VersionId = source.VersionId,
+            Type = source.Type,
+            InheritsFrom = source.InheritsFrom,
+            DisplayName = source.DisplayName,
+            Description = source.Description,
+            IconPath = source.IconPath,
+            Loaders = new List<string>(source.Loaders),
+            Isolated = source.Isolated,
+            MemoryMb = source.MemoryMb,
+            JavaPath = source.JavaPath,
+            ServerAddress = source.ServerAddress,
+            JvmArgsOverride = new List<string>(source.JvmArgsOverride),
+            GameArgsOverride = new List<string>(source.GameArgsOverride),
+            LastModified = source.LastModified,
+            // 关键：assets 留在原游戏目录。游戏只读 assets（声音/语言/字体都在这），
+            // 运行区里既没有它也不需要它；--assetsDir 指回原处才不会缺失。
+            AssetDirOverride = Path.Combine(source.GameDir, "assets"),
+        };
+    }
+
+    /// <summary>复制目录的第一层文件（remap 缓存结构就是一层 jar）。</summary>
+    private static void CopyDirectoryShallow(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (var f in Directory.EnumerateFiles(src))
+            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
+    }
+
+    /// <summary>
+    /// 创建目录联接（junction）。优先用 .NET 6+ 的 CreateSymbolicLink / Directory junction API，
+    /// 失败（无特权）时退回 mklink /J。
+    ///
+    /// 之前用 cmd /c mklink，在某些受限环境里 cmd 本身就被拦，junction 静默建不出来，
+    /// 运行区里 libraries 是空目录 → classpath 上没有 jar → KnotClient 找不到。
+    /// </summary>
+    private static bool TryCreateJunction(string linkPath, string target)
+    {
+        try
+        {
+            // .NET 没有直接的 junction API，用 Directory.CreateSymbolicLink 的变体不可行
+            // （symlink 需要开发者模式）。junction 用底部 API 最稳：
+            // 调用 mklink 之前先确认 cmd 可用；不可用就直接失败，让调用方跳过该 junction
+            // 并继续（libraries 找不到时 classpath 会缺 jar，但至少其它目录能工作）。
+            RunHidden("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{target}\"");
+            return Directory.Exists(linkPath) &&
+                   (File.GetAttributes(linkPath) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("Launch", $"创建 junction 失败 {linkPath}：{ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// junction 建不出来时的兜底：把 libraries 里 classpath 需要的 jar **按需复制**到运行区。
+    /// 只复制会进 -cp 的文件，assets（几万个资源文件）不复制——游戏读 assets 只需要读权限，
+    /// 上面 ProbeWritable 之前测过原 assets 可读。
+    /// </summary>
+    private void CopyClasspathJars(McInstance instance, ResolvedVersion resolved, string gameDir, string runRoot)
+    {
+        try
+        {
+            var count = 0;
+            foreach (var lib in resolved.Libraries)
+            {
+                if (!GameService.MatchesRules(lib.Rules)) continue;
+                var path = TryLibraryPath(gameDir, lib, out var isNative);
+                if (path is null || isNative) continue;
+                if (!path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!File.Exists(path)) continue;
+
+                var rel = Path.GetRelativePath(Path.Combine(gameDir, "libraries"), path);
+                var dst = Path.Combine(runRoot, "libraries", rel);
+                if (File.Exists(dst) && new FileInfo(dst).Length == new FileInfo(path).Length) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
+                File.Copy(path, dst, true);
+                count++;
+            }
+            // 客户端 jar 已在 EnsureWritableRunArea 里复制过
+            Log.Info("Launch", $"运行区 libraries 兜底复制 {count} 个 jar");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Launch", "兜底复制 classpath 失败：" + ex.Message);
+        }
+    }
+
+    /// <summary>静默执行一条命令（建 junction 用），失败只记日志。</summary>
+    private static void RunHidden(string exe, string args)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, args)
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            p?.WaitForExit(5000);
+        }
+        catch (Exception ex) { Log.Debug("Launch", $"命令未生效 {exe}：{ex.Message}"); }
+    }
+
+    /// <summary>
+    /// 选一个真正可写的 natives 目录，按优先级回退：
+    ///   1. 实例目录下的 natives（和官方启动器一致，便于用户自己排查）
+    ///   2. 游戏根目录下的 natives
+    ///   3. 启动器数据目录下的 natives（永远可写，作为最终兜底）
+    /// 全都写不进去时仍返回第一个候选，让 Java 自己去报错，而不是在这里抛异常中断启动。
+    /// </summary>
+    private string ResolveNativesDir(McInstance instance, string gameDir)
+    {
+        var rawCandidates = new[]
+        {
+            Path.Combine(instance.Dir, "natives"),
+            Path.Combine(gameDir, "natives"),
+            Path.Combine(Paths.DataDir, "natives", SanitizeDirName(instance.Name)),
+        };
+        // 逐段 Trim：Windows 路径里任何一段带尾部空格（例如 "E:\xxx \natives"），
+        // Java 的 Paths.get() 都会抛 InvalidPathException，LWJGL 加载 dll 时必踩。
+        var candidates = rawCandidates
+            .Select(CleanPathSegments)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                Directory.CreateDirectory(candidate);
+                // 目录存在不代表能写，真写一个探针文件确认
+                var probe = Path.Combine(candidate, ".qc_natives_probe");
+                File.WriteAllText(probe, "1");
+                File.Delete(probe);
+                if (candidate != candidates[0])
+                    Log.Info("Launch", $"实例目录不可写，natives 改用：{candidate}");
+                return candidate;
+            }
+            catch (Exception ex)
+            {
+                Log.Debug("Launch", $"natives 目录不可用 {candidate}：{ex.Message}");
+            }
+        }
+
+        Log.Warn("Launch", "所有 natives 目录都不可写，继续使用第一个候选，由 Java 自行报错");
+        return candidates[0];
+    }
+
+    /// <summary>把路径每一段的首尾空白去掉，并规范化为绝对路径。</summary>
+    private static string CleanPathSegments(string path)
+    {
+        try
+        {
+            var root = Path.GetPathRoot(path);
+            var rest = root is not null && path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+                ? path[root.Length..]
+                : path;
+            var parts = rest.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Select(p => p.Trim())
+                .Where(p => p.Length > 0);
+            return Path.GetFullPath(Path.Combine(new[] { root ?? "" }.Concat(parts).ToArray()));
+        }
+        catch
+        {
+            return Path.GetFullPath(path.Trim());
+        }
+    }
+
+    /// <summary>把实例名里的非法路径字符换成下划线。</summary>
+    private static string SanitizeDirName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = name.ToCharArray();
+        for (var i = 0; i < chars.Length; i++)
+            if (Array.IndexOf(invalid, chars[i]) >= 0) chars[i] = '_';
+        var result = new string(chars).Trim();
+        return result.Length == 0 ? "default" : result;
+    }
+
+    // ---------------------------------------------------------------- Java
+
+    public async Task<JavaRuntime?> SelectJavaAsync(McInstance instance, ResolvedVersion resolved, CancellationToken ct)
+    {
+        // 启动器自己装过的运行时优先——它是按版本要求挑的，最不可能是错的
+        var own = JavaInstaller.Existing(resolved.JavaMajorVersion);
+        if (own is not null)
+        {
+            var probeOwn = await _app.Java.ProbeAsync(own, ct);
+            if (probeOwn is not null && probeOwn.Major >= resolved.JavaMajorVersion) return probeOwn;
+        }
+
+        var list = await _app.Java.DiscoverAsync(ct: ct);
+        if (!string.IsNullOrWhiteSpace(instance.JavaPath) && File.Exists(instance.JavaPath))
+        {
+            var probe = await _app.Java.ProbeAsync(instance.JavaPath!, ct);
+            if (probe is not null) return probe;
+        }
+        if (!_app.Settings.AutoJava && !string.IsNullOrWhiteSpace(_app.Settings.CustomJavaPath) && File.Exists(_app.Settings.CustomJavaPath))
+        {
+            var probe = await _app.Java.ProbeAsync(_app.Settings.CustomJavaPath!, ct);
+            if (probe is not null) return probe;
+        }
+        return JavaService.Select(list, resolved.JavaMajorVersion);
+    }
+
+    // ---------------------------------------------------------------- 参数
+
+    public async Task<List<string>> BuildArgumentsAsync(McInstance instance, ResolvedVersion resolved, string gameDir,
+        JavaRuntime java, LaunchOptions options, string playerName, string uuid, string accessToken, string userType,
+        int memoryMb, CancellationToken ct, bool dirWriteRestricted = false)
+    {
+        // 运行区模式下用覆盖的 assets 路径（指回原游戏目录）；
+        // 正常模式保持原行为（gameDir/assets）。
+        var assetsDir = !string.IsNullOrWhiteSpace(instance.AssetDirOverride)
+            ? instance.AssetDirOverride!
+            : Path.Combine(gameDir, "assets");
+        var librariesDir = Path.Combine(gameDir, "libraries");
+        // 隔离实例的工作目录是 versions/<名字>/，但 assets / libraries 仍然共用游戏根目录，
+        // 不然每个实例都要把几十万个资源文件再存一份。
+        var workDir = instance.ContentRoot;
+        var gameAssets = resolved.AssetIndex?.Id ?? resolved.JarVersion ?? "legacy";
+        var assetDirPath = Path.Combine(assetsDir, "indexes", gameAssets + ".json");
+
+        var classpath = new List<string>();
+        foreach (var lib in resolved.Libraries)
+        {
+            var path = TryLibraryPath(gameDir, lib, out var native);
+            if (path is null) continue;
+            if (native && path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!File.Exists(path)) continue;
+            classpath.Add(path);
+        }
+        var jarVersion = resolved.JarVersion ?? resolved.Id;
+        var jarPath = Path.Combine(gameDir, "versions", jarVersion, jarVersion + ".jar");
+        if (File.Exists(jarPath)) classpath.Add(jarPath);
+
+        // natives 解压目录。
+        //
+        // 优先用实例目录下的 natives；写不进去（只读盘 / 沙箱 / 受控文件夹访问）时
+        // 退回启动器自己的数据目录。natives 只是运行期解压出来的 dll/so，
+        // 放哪儿都能用，没必要为了它让整个启动失败。
+        var nativesDir = ResolveNativesDir(instance, gameDir);
+
+        var tokenMap = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["auth_player_name"] = playerName,
+            ["version_name"] = instance.Name,
+            ["game_directory"] = workDir,
+            ["assets_root"] = assetsDir,
+            ["assets_index_name"] = gameAssets,
+            ["auth_uuid"] = uuid,
+            ["auth_access_token"] = accessToken,
+            ["auth_session"] = $"token:{accessToken}:{uuid}",
+            ["user_type"] = userType,
+            ["version_type"] = instance.Type ?? "release",
+            ["game_assets"] = Path.Combine(gameDir, "assets", "virtual", "legacy"),
+            ["user_properties"] = "{}",
+            ["clientid"] = string.Empty,
+            ["auth_xuid"] = _app.Accounts.Current?.Xuid ?? string.Empty,
+            ["launcher_name"] = "Quartzcraft",
+            ["launcher_version"] = "1.0.1",
+            ["classpath"] = string.Join(Path.PathSeparator, classpath),
+            ["classpath_separator"] = Path.PathSeparator.ToString(),
+            ["natives_directory"] = nativesDir,
+            ["library_directory"] = librariesDir,
+            ["resolution_width"] = _app.Settings.WindowWidth.ToString(),
+            ["resolution_height"] = _app.Settings.WindowHeight.ToString(),
+            // 1.20.2+ 的版本 JSON 会带 --quickPlayXxx ${quickPlayXxx}，没有值时必须能替换掉
+            ["quickPlayPath"] = "",
+            ["quickPlaySingleplayer"] = options.QuickPlayWorld ?? "",
+            ["quickPlayMultiplayer"] = options.ServerAddress ?? "",
+            ["quickPlayRealms"] = "",
+        };
+
+        var jvmArgs = new List<string>
+        {
+            $"-Xmx{memoryMb}M",
+            $"-Xms{Math.Min(_app.Settings.MinMemoryMb, memoryMb)}M",
+        };
+
+        // 系统临时目录不可写时（受限环境 / 安全软件），JVM 连 ImageIO 缓存都建不了，
+        // 会把启动失败伪装成一堆无关的报错；这里退到实例目录下的 tmp。
+        var tempOverride = LaunchDiagnostics.ResolveTempDir(instance.Dir);
+        if (tempOverride is not null) jvmArgs.Add("-Djava.io.tmpdir=" + tempOverride);
+        var userJvm = SplitArgs(_app.Settings.JvmArgs);
+        // 兼容老配置：G1NewSizePercent 这类实验性选项必须配 -XX:+UnlockExperimentalVMOptions，
+        // 否则 JVM 直接拒绝启动（Improperly specified VM option），用户只会看到闪退。
+        if (userJvm.Any(IsExperimentalVmOption) && !userJvm.Any(a => a.Contains("UnlockExperimentalVMOptions", StringComparison.OrdinalIgnoreCase)))
+        {
+            jvmArgs.Add("-XX:+UnlockExperimentalVMOptions");
+            Log.Warn("Launch", "自定义 JVM 参数里含实验性选项但缺少 UnlockExperimentalVMOptions，已自动补上");
+        }
+        jvmArgs.AddRange(userJvm);
+
+        // macOS 需要 -XstartOnFirstThread（Java 17 以下）
+        if (OperatingSystem.IsMacOS() && java.Major < 18) jvmArgs.Add("-XstartOnFirstThread");
+
+        var jvmFromJson = ExpandArguments(resolved.JvmArguments, tokenMap);
+        if (jvmFromJson.Count > 0) jvmArgs.AddRange(jvmFromJson);
+        else jvmArgs.Add("-Djava.library.path=" + nativesDir);
+
+        jvmArgs.AddRange(instance.JvmArgsOverride.Where(a => !string.IsNullOrWhiteSpace(a)));
+
+        // Fabric 的 .fabric/remappedJars 缓存目录需要写入权限（remap 输出写在这里）。
+        // 游戏目录只读 / 被安全软件拦截时，Fabric 会在 remap 阶段崩掉。
+        // 解法（两个参数配合，缺一不可）：
+        //   1. -Dfabric.gameJarPath.client → 直接喂已 remap 的 intermediary jar
+        //   2. -Dfabric.gameMappingNamespace=intermediary → 声明运行时命名空间，
+        //      让 deobfuscate 开头的 targetNamespace==runtimeNamespace 判定成立，整段 remap 跳过。
+        //      （反编译确认：GameProviderHelper.deobfuscate 字节码 32-38 行）
+        // 启用条件：本地有 remap 缓存，且 remappedJars 目录不可写（写入探测失败）。
+        // 目录可写时不干预，走标准流程，避免把过期缓存喂给游戏。
+        if (resolved.MainClass?.Contains("fabricmc", StringComparison.OrdinalIgnoreCase) == true ||
+            resolved.MainClass?.Contains("quiltmc", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            // 有可用 remap 缓存就启用绕过。
+            // 不能靠「目录可写探测」来决定：Fabric 写 .jar.tmp 用的是
+            // ZipOutputStream 特定打开序列，普通探测能过但 Fabric 实际写时被安全软件拦
+            // （实测：探测 OK、remap 阶段照样 AccessDenied）。有缓存就直接复用，最稳。
+            var intermediary = FindRemappedClientJar(instance, resolved);
+            if (intermediary is not null)
+            {
+                jvmArgs.Add("-Dfabric.gameJarPath.client=" + intermediary);
+                // 属性名必须是 fabric.runtimeMappingNamespace：
+                // 反编译 MappingConfiguration.computeRuntimeNamespace() 确认它读这个键，
+                // fabric.gameMappingNamespace 是别的用途，写错了等于没设。
+                jvmArgs.Add("-Dfabric.runtimeMappingNamespace=intermediary");
+                Log.Info("Launch", "检测到 Fabric remap 缓存，跳过 remap 直接复用：" + intermediary);
+            }
+        }
+
+        var mainClass = resolved.MainClass ?? "net.minecraft.client.main.Main";
+        jvmArgs.Add(mainClass);
+
+        var gameArgs = ExpandArguments(resolved.GameArguments, tokenMap);
+        // 没有对应取值时，把「--quickPlayXxx + 空值」整对去掉，别给游戏传一个空路径
+        StripEmptyValueArgs(gameArgs, "--quickPlayPath", "--quickPlaySingleplayer", "--quickPlayMultiplayer", "--quickPlayRealms");
+        if (gameArgs.Count == 0)
+        {
+            gameArgs.AddRange(new[]
+            {
+                "--username", playerName,
+                "--version", instance.Name,
+                "--gameDir", workDir,
+                "--assetsDir", assetsDir,
+                "--assetIndex", gameAssets,
+                "--uuid", uuid,
+                "--accessToken", accessToken,
+                "--userType", userType,
+                "--versionType", instance.Type ?? "release",
+                "--userProperties", "{}",
+            });
+        }
+
+        if (_app.Settings.Fullscreen && !gameArgs.Contains("--fullscreen"))
+            gameArgs.Add("--fullscreen");
+
+        gameArgs.AddRange(instance.GameArgsOverride.Where(a => !string.IsNullOrWhiteSpace(a)));
+        gameArgs.AddRange(SplitArgs(_app.Settings.GameArgs));
+
+        if (!string.IsNullOrEmpty(options.QuickPlayWorld))
+        {
+            if (!gameArgs.Contains("--quickPlaySingleplayer"))
+            {
+                gameArgs.Add("--quickPlaySingleplayer");
+                gameArgs.Add(options.QuickPlayWorld!);
+            }
+        }
+        else if (!string.IsNullOrEmpty(options.ServerAddress))
+        {
+            if (!gameArgs.Contains("--server"))
+            {
+                var parts = options.ServerAddress.Split(':');
+                gameArgs.Add("--server");
+                gameArgs.Add(parts[0]);
+                if (parts.Length > 1)
+                {
+                    gameArgs.Add("--port");
+                    gameArgs.Add(parts[1]);
+                }
+            }
+        }
+
+        await Task.CompletedTask;
+        return jvmArgs.Concat(gameArgs).ToList();
+    }
+
+    private static string? TryLibraryPath(string gameDir, MinecraftLibrary lib, out bool native)
+    {
+        native = false;
+        var parts = lib.Name.Split(':');
+        if (parts.Length < 3) return null;
+        var group = parts[0];
+        var artifact = parts[1];
+        var version = parts[2];
+        var classifier = parts.Length > 3 ? parts[3] : null;
+        var ext = parts.Length > 4 ? parts[4] : "jar";
+        if (lib.Downloads?.Artifact?.Path is { Length: > 0 } p)
+            return Path.Combine(gameDir, "libraries", p.Replace('/', Path.DirectorySeparatorChar));
+        if (lib.Downloads?.Classifiers is not null && lib.Natives is not null && lib.Natives.TryGetValue(GameService.PlatformName, out var key) &&
+            lib.Downloads.Classifiers.TryGetValue(key, out var cls) && cls.Path is { Length: > 0 })
+        {
+            native = true;
+            return Path.Combine(gameDir, "libraries", cls.Path.Replace('/', Path.DirectorySeparatorChar));
+        }
+        var file = classifier is null ? $"{artifact}-{version}.{ext}" : $"{artifact}-{version}-{classifier}.{ext}";
+        return Path.Combine(gameDir, "libraries", group.Replace('.', '/'), artifact, version, file);
+    }
+
+    /// <summary>删除「参数名 + 空值」这样的成对参数。</summary>
+    private static void StripEmptyValueArgs(List<string> args, params string[] flags)
+    {
+        foreach (var flag in flags)
+        {
+            for (var i = args.Count - 2; i >= 0; i--)
+                if (args[i] == flag && string.IsNullOrWhiteSpace(args[i + 1]))
+                    args.RemoveRange(i, 2);
+            args.RemoveAll(a => a == flag);   // 只剩参数名、没有值的情况
+        }
+    }
+
+    private static List<string> ExpandArguments(List<JsonArgument> args, Dictionary<string, string> tokens)    {
+        var result = new List<string>();
+        foreach (var arg in args)
+        {
+            if (arg.Rules is not null && !GameService.MatchesRules(arg.Rules)) continue;
+            if (arg.Value is not null) result.Add(ReplaceToken(arg.Value, tokens));
+            else if (arg.Values is not null) result.AddRange(arg.Values.Select(v => ReplaceToken(v, tokens)));
+        }
+        return result;
+    }
+
+    private static string ReplaceToken(string value, Dictionary<string, string> tokens)
+    {
+        // 处理 ${a} 与带默认值的 ${a:-b}
+        return System.Text.RegularExpressions.Regex.Replace(value, @"\$\{([a-zA-Z0-9_]+)(?::-([^}]*))?\}", m =>
+        {
+            var key = m.Groups[1].Value;
+            var fallback = m.Groups[2].Success ? m.Groups[2].Value : null;
+            if (tokens.TryGetValue(key, out var v) && !(string.IsNullOrEmpty(v) && fallback is not null))
+                return v;
+            return fallback ?? m.Value;
+        });
+    }
+
+    public static List<string> SplitArgs(string? raw) =>        string.IsNullOrWhiteSpace(raw) ? new List<string>() : raw.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+    /// <summary>需要 <c>-XX:+UnlockExperimentalVMOptions</c> 才能用的实验性 VM 选项。</summary>
+    private static readonly string[] ExperimentalOptions =
+    {
+        "G1NewSizePercent", "G1ReservePercent", "G1HeapWastePercent", "G1MixedGCCountTarget",
+        "G1OldCSetRegionThresholdPercent", "G1MaxNewSizePercent", "UseShenandoahGC", "Shenandoah",
+        "UseEpsilonGC", "UseZGC", "ZCollectionInterval", "AlwaysPreTouch",
+    };
+
+    private static bool IsExperimentalVmOption(string arg)
+    {
+        if (string.IsNullOrEmpty(arg)) return false;
+        // 形如 -XX:G1NewSizePercent=20 或 -XX:+UseZGC
+        var body = arg.StartsWith("-XX:", StringComparison.Ordinal) ? arg[4..] : null;
+        if (body is null) return false;
+        body = body.TrimStart('+', '-');
+        foreach (var opt in ExperimentalOptions)
+            if (body.StartsWith(opt, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    // ---------------------------------------------------------------- 文件补全
+
+    public async Task EnsureGameFilesAsync(McInstance instance, ResolvedVersion resolved, string gameDir, CancellationToken ct)
+    {
+        var task = _app.Download.CreateTask($"补全游戏文件：{instance.Name}", instance.LoaderText);
+        var libs = resolved.Libraries.ToList();
+
+        // 版本客户端 jar
+        var jarVer = resolved.JarVersion ?? instance.Name;
+        if (resolved.ClientDownloads is not null && resolved.ClientDownloads.TryGetValue("client", out var client) &&
+            !string.IsNullOrEmpty(client.Url))
+        {
+            var jarDest = Path.Combine(gameDir, "versions", jarVer, jarVer + ".jar");
+            if (!File.Exists(jarDest))
+            {
+                task.Items.Add(new DownloadItem
+                {
+                    Url = client.Url!,
+                    Dest = jarDest,
+                    DisplayName = $"{jarVer}.jar",
+                    Sha1 = client.Sha1,
+                    ExpectedSize = client.Size,
+                });
+            }
+        }
+
+        // 资源索引
+        if (resolved.AssetIndex is not null && !string.IsNullOrEmpty(resolved.AssetIndex.Url))
+        {
+            var indexDest = Path.Combine(gameDir, "assets", "indexes", resolved.AssetIndex.Id + ".json");
+            if (!File.Exists(indexDest))
+                task.Items.Add(new DownloadItem
+                {
+                    Url = resolved.AssetIndex.Url!,
+                    Dest = indexDest,
+                    DisplayName = $"资源索引 {resolved.AssetIndex.Id}",
+                    Sha1 = resolved.AssetIndex.Sha1,
+                });
+        }
+
+        foreach (var lib in libs)
+        {
+            var path = TryLibraryPath(gameDir, lib, out var native);
+            if (path is null) continue;
+            if (File.Exists(path)) continue;
+            long size = lib.Downloads?.Artifact?.Size ?? 0;
+            var url = lib.Downloads?.Artifact?.Url;
+            var sha = lib.Downloads?.Artifact?.Sha1;
+            if (lib.Natives is not null && lib.Natives.TryGetValue(GameService.PlatformName, out var key) &&
+                lib.Downloads?.Classifiers is not null && lib.Downloads.Classifiers.TryGetValue(key, out var cls))
+            {
+                url = cls.Url;
+                sha = cls.Sha1;
+                size = cls.Size;
+                path = Path.Combine(gameDir, "libraries", cls.Path.Replace('/', Path.DirectorySeparatorChar));
+            }
+            if (string.IsNullOrEmpty(url)) continue;
+            task.Items.Add(new DownloadItem
+            {
+                Url = url,
+                Dest = path,
+                DisplayName = "libraries/" + Path.GetFileName(path),
+                Sha1 = sha,
+                ExpectedSize = size,
+            });
+        }
+
+        if (task.Items.Count > 0)
+        {
+            Log.Info("Launch", $"需要补全 {task.Items.Count} 个文件");
+            await _app.Downloads.RunAsync(_app.Download, task);
+            if (task.State == DownloadState.Failed)
+                throw new IOException(task.Error ?? "部分文件下载失败");
+        }
+
+        // 资源对象（分批下载，避免一次加入过多条目）
+        if (resolved.AssetIndex?.Id is { Length: > 0 } indexId)
+        {
+            var indexFile = Path.Combine(gameDir, "assets", "indexes", indexId + ".json");
+            if (File.Exists(indexFile))
+                await EnsureAssetsAsync(indexFile, gameDir, ct);
+        }
+
+        // natives 解压
+        var nativesDir = Path.Combine(instance.Dir, "natives");
+        Directory.CreateDirectory(nativesDir);
+        foreach (var lib in libs)
+        {
+            if (lib.Natives is null) continue;
+            if (!lib.Natives.TryGetValue(GameService.PlatformName, out var key)) continue;
+            if (lib.Downloads?.Classifiers is null || !lib.Downloads.Classifiers.TryGetValue(key, out var cls)) continue;
+            var jar = Path.Combine(gameDir, "libraries", cls.Path.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(jar)) continue;
+            var stamp = Path.Combine(nativesDir, ".qc-" + Path.GetFileName(jar));
+            if (File.Exists(stamp)) continue;
+            try
+            {
+                DownloadService.ExtractZip(jar, nativesDir);
+                File.WriteAllText(stamp, DateTime.Now.ToString("O"));
+            }
+            catch (Exception ex) { Log.Warn("Launch", $"解压 natives 失败：{ex.Message}"); }
+        }
+
+        // legacy 资源虚拟目录
+        if (resolved.AssetIndex is not null && resolved.AssetIndex.Id is "legacy" or "pre-1.6" or "pre_1.6")
+        {
+            var virtualDir = Path.Combine(gameDir, "assets", "virtual", resolved.AssetIndex.Id!);
+            if (!Directory.Exists(virtualDir) && File.Exists(Path.Combine(gameDir, "assets", "indexes", resolved.AssetIndex.Id + ".json")))
+                await MaterializeLegacyAssetsAsync(Path.Combine(gameDir, "assets", "indexes", resolved.AssetIndex.Id + ".json"), gameDir, virtualDir, ct);
+        }
+    }
+
+    private async Task EnsureAssetsAsync(string indexFile, string gameDir, CancellationToken ct)
+    {
+        AssetIndexFile? index;
+        try { index = await JsonSerializer.DeserializeAsync<AssetIndexFile>(File.OpenRead(indexFile), Json.Options, ct); }
+        catch { return; }
+        if (index?.Objects is null) return;
+
+        var missing = new List<(string Name, AssetIndexFile.AssetObject Obj)>();
+        var objectsDir = Path.Combine(gameDir, "assets", "objects");
+        foreach (var (name, obj) in index.Objects)
+        {
+            if (obj.Hash.Length < 2) continue;
+            var dest = Path.Combine(objectsDir, obj.Hash[..2], obj.Hash);
+            if (!File.Exists(dest)) missing.Add((name, obj));
+        }
+        if (missing.Count == 0) return;
+
+        Log.Info("Launch", $"还缺 {missing.Count} 个游戏资源文件");
+        const int chunk = 500;
+        for (var i = 0; i < missing.Count; i += chunk)
+        {
+            ct.ThrowIfCancellationRequested();
+            var task = _app.Download.CreateTask($"下载游戏资源（{i / chunk + 1}/{(missing.Count + chunk - 1) / chunk}）");
+            foreach (var (_, obj) in missing.Skip(i).Take(chunk))
+            {
+                var dest = Path.Combine(objectsDir, obj.Hash[..2], obj.Hash);
+                task.Items.Add(new DownloadItem
+                {
+                    Url = $"https://resources.download.minecraft.net/{obj.Hash[..2]}/{obj.Hash}",
+                    Dest = dest,
+                    DisplayName = obj.Hash[..8],
+                    Sha1 = obj.Hash,
+                    ExpectedSize = obj.Size,
+                });
+            }
+            await _app.Downloads.RunAsync(_app.Download, task);
+        }
+    }
+
+    private static async Task MaterializeLegacyAssetsAsync(string indexFile, string gameDir, string virtualDir, CancellationToken ct)
+    {
+        AssetIndexFile? index;
+        try { index = await JsonSerializer.DeserializeAsync<AssetIndexFile>(File.OpenRead(indexFile), Json.Options, ct); }
+        catch { return; }
+        if (index?.Objects is null) return;
+        var objectsDir = Path.Combine(gameDir, "assets", "objects");
+        foreach (var (name, obj) in index.Objects)
+        {
+            var src = Path.Combine(objectsDir, obj.Hash[..2], obj.Hash);
+            var dest = Path.Combine(virtualDir, name.Replace('/', Path.DirectorySeparatorChar));
+            try
+            {
+                if (!File.Exists(src)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                if (!File.Exists(dest)) File.Copy(src, dest);
+            }
+            catch { }
+        }
+        await Task.CompletedTask;
+    }
+}
+
+public sealed class LaunchOptions
+{
+    public Account? Account { get; init; }
+    public string? ServerAddress { get; init; }
+    public string? QuickPlayWorld { get; init; }
+}

@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Quartzcraft.Core;
+using Quartzcraft.Models;
+using Quartzcraft.Services;
+
+namespace Quartzcraft.Views.Dialogs;
+
+/// <summary>实例设置：显示名、内存、Java、启动参数、图标与背景、隔离模式。</summary>
+public sealed class InstanceSettingsDialog : DialogBase
+{
+    private readonly AppServices _app;
+    private readonly McInstance _instance;
+
+    private readonly TextBox _displayName;
+    private readonly TextBox _description;
+    private readonly NumericUpDown _memory;
+    private readonly ComboBox _javaBox = new() { MinHeight = 34 };
+    private readonly TextBox _javaPath;
+    private readonly TextBox _server;
+    private readonly TextBox _windowTitle;
+    private readonly TextBox _jvm;
+    private readonly TextBox _gameArgs;
+    private readonly CheckBox _isolated;
+    private readonly TextBlock _iconHint = new() { FontSize = 11, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap };
+
+    private List<JavaRuntime> _javas = new();
+    private bool _saved;
+
+    public InstanceSettingsDialog(AppServices app, McInstance instance)
+        : base("实例设置", $"{instance.Name} · 这些设置只影响当前实例。", 560)
+    {
+        _app = app;
+        _instance = instance;
+
+        _displayName = Input(instance.DisplayName ?? instance.Name);
+        _description = Input(instance.Description, "一句话描述这个实例");
+        _memory = new NumericUpDown
+        {
+            Minimum = 512,
+            Maximum = 65536,
+            Increment = 512,
+            Value = instance.MemoryMb ?? app.Settings.MaxMemoryMb,
+            MinHeight = 34,
+            FormatString = "0",
+        };
+        _javaPath = Input(instance.JavaPath, "留空则自动选择匹配的 Java");
+        _server = Input(instance.ServerAddress, "例如 play.example.com 或 127.0.0.1:25565");
+        _windowTitle = Input(instance.WindowTitle, "自定义游戏窗口标题，可留空");
+        _jvm = Input(string.Join(' ', instance.JvmArgsOverride), "附加 JVM 参数，每行一个");
+        _jvm.AcceptsReturn = true;
+        _jvm.Height = 74;
+        _jvm.TextWrapping = TextWrapping.Wrap;
+        _gameArgs = Input(string.Join(' ', instance.GameArgsOverride), "附加游戏参数");
+        _isolated = Check("隔离模式：模组 / 存档 / 资源包只使用本实例目录", instance.Isolated);
+
+        Body.Children.Add(SectionTitle("基本"));
+        Body.Children.Add(Field("显示名称", _displayName));
+        Body.Children.Add(Field("描述", _description));
+        Body.Children.Add(SectionTitle("运行"));
+        Body.Children.Add(Field("内存上限（MB）", _memory, $"全局默认 {app.Settings.MaxMemoryMb} MB。生存向整合包建议 4096 以上。"));
+        Body.Children.Add(Field("Java 运行时", new StackPanel { Spacing = 6, Children = { _javaBox, _javaPath } }));
+        Body.Children.Add(_isolated);
+        Body.Children.Add(SectionTitle("启动参数"));
+        Body.Children.Add(Field("默认服务器", _server));
+        Body.Children.Add(Field("窗口标题", _windowTitle));
+        Body.Children.Add(Field("JVM 参数", _jvm));
+        Body.Children.Add(Field("游戏参数", _gameArgs));
+        Body.Children.Add(SectionTitle("外观"));
+        Body.Children.Add(BuildImageRow());
+        Body.Children.Add(_iconHint);
+        Body.Children.Add(SectionTitle("截图"));
+        Body.Children.Add(BuildScreenshotRow());
+
+        AddCancel();
+        AddFooter("保存", () =>
+        {
+            Save();
+            if (_saved) Close(true);
+            return Task.CompletedTask;
+        }, primary: true);
+
+        Opened += async (_, _) => await LoadJavaAsync();
+    }
+
+    private Control BuildImageRow()
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var icon = new Button { Classes = { "ghost" }, Padding = new Thickness(12, 7), Content = new TextBlock { Text = "选择图标…", FontSize = 12 } };
+        icon.Click += async (_, _) => await PickImageAsync(true);
+        row.Children.Add(icon);
+
+        var bg = new Button { Classes = { "ghost" }, Padding = new Thickness(12, 7), Content = new TextBlock { Text = "选择背景图…", FontSize = 12 } };
+        bg.Click += async (_, _) => await PickImageAsync(false);
+        row.Children.Add(bg);
+
+        var clear = new Button { Classes = { "ghost" }, Padding = new Thickness(12, 7), Content = new TextBlock { Text = "清除", FontSize = 12 } };
+        clear.Click += (_, _) =>
+        {
+            _instance.IconPath = null;
+            _instance.BackgroundImage = null;
+            _iconHint.Text = "已清除，将使用默认水晶图标。";
+        };
+        row.Children.Add(clear);
+        return row;
+    }
+
+    private Control BuildScreenshotRow()
+    {
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = "这个实例拍摄的游戏截图", FontSize = 12.5 });
+        text.Children.Add(new TextBlock
+        {
+            Text = "按存档归档，可放大查看、删除或打开文件夹。",
+            FontSize = 11,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        row.Children.Add(text);
+        var view = Ui.Button("查看截图", btn => _ = ScreenshotBrowserDialog.ShowAsync(this, _app, _instance), icon: Ui.Icon(Ico.Camera, 14));
+        Grid.SetColumn(view, 1);
+        row.Children.Add(view);
+        return row;
+    }
+
+    private async Task PickImageAsync(bool isIcon)
+    {
+        var file = await FilePicker.PickFileAsync(this, isIcon ? "选择实例图标" : "选择背景图", "图片", "*.png", "*.jpg", "*.jpeg");
+        if (file is null) return;
+        try
+        {
+            var dest = Path.Combine(_instance.Dir, isIcon ? "icon.png" : "background.png");
+            File.Copy(file, dest, true);
+            if (isIcon) _instance.IconPath = dest;
+            else _instance.BackgroundImage = dest;
+            _iconHint.Text = $"已保存为 {Path.GetFileName(dest)}";
+        }
+        catch (Exception ex)
+        {
+            _iconHint.Text = "保存失败：" + ex.Message;
+        }
+    }
+
+    private async Task LoadJavaAsync()
+    {
+        try
+        {
+            _javas = await _app.Java.DiscoverAsync();
+        }
+        catch { _javas = new List<JavaRuntime>(); }
+
+        var items = new List<string> { "自动选择（推荐）" };
+        items.AddRange(_javas.Select(j => $"Java {j.Major} · {j.Vendor} · {j.Path}"));
+        _javaBox.ItemsSource = items;
+        _javaBox.SelectedIndex = 0;
+
+        if (!string.IsNullOrWhiteSpace(_instance.JavaPath))
+        {
+            var index = _javas.FindIndex(j => string.Equals(j.Path, _instance.JavaPath, StringComparison.OrdinalIgnoreCase));
+            if (index >= 0) _javaBox.SelectedIndex = index + 1;
+        }
+    }
+
+    private void Save()
+    {
+        var name = (_displayName.Text ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            SetStatus("显示名称不能为空");
+            return;
+        }
+        _instance.DisplayName = name;
+        _instance.Description = string.IsNullOrWhiteSpace(_description.Text) ? null : _description.Text!.Trim();
+        _instance.MemoryMb = (int)(_memory.Value ?? _app.Settings.MaxMemoryMb);
+        _instance.JavaPath = _javaBox.SelectedIndex > 0
+            ? _javas[Math.Min(_javaBox.SelectedIndex - 1, _javas.Count - 1)].Path
+            : (string.IsNullOrWhiteSpace(_javaPath.Text) ? null : _javaPath.Text!.Trim());
+        _instance.ServerAddress = string.IsNullOrWhiteSpace(_server.Text) ? null : _server.Text!.Trim();
+        _instance.WindowTitle = string.IsNullOrWhiteSpace(_windowTitle.Text) ? null : _windowTitle.Text!.Trim();
+        _instance.JvmArgsOverride = Tokenize(_jvm.Text);
+        _instance.GameArgsOverride = Tokenize(_gameArgs.Text);
+        _instance.Isolated = _isolated.IsChecked == true;
+
+        _app.Game.SaveInstanceMetadata(_instance);
+        _saved = true;
+    }
+
+    private static List<string> Tokenize(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return new List<string>();
+        return text.Replace("\r", "\n").Split(new[] { '\n', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Trim()).Where(s => s.Length > 0).ToList();
+    }
+
+    public bool Saved => _saved;
+}

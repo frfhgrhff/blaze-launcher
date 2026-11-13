@@ -1,0 +1,483 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Quartzcraft.Core;
+using Quartzcraft.Models;
+
+namespace Quartzcraft.Services;
+
+/// <summary>版本安装：原版、Fabric、Quilt、Forge、NeoForge、OptiFine（安装器方式）。</summary>
+public sealed class VersionInstaller
+{
+    private readonly AppServices _app;
+
+    public VersionInstaller(AppServices app) => _app = app;
+
+    public sealed class InstallRequest
+    {
+        public string GameDir { get; set; } = "";
+        public string McVersion { get; set; } = "";
+        public string Type { get; set; } = "vanilla";
+        public string? LoaderVersion { get; set; }
+        public string? CustomName { get; set; }
+    }
+
+    public async Task<string> InstallAsync(InstallRequest request, Action<string>? log = null, CancellationToken ct = default)
+    {
+        FsGuard.EnsureOrThrow(Path.Combine(request.GameDir, "versions"));
+        object lockObj = InstallLocks.GetOrAdd(request.GameDir, _ => new object());
+        await Task.CompletedTask;
+
+        switch (request.Type.ToLowerInvariant())
+        {
+            case "fabric":
+                return await InstallFabricAsync(request, log, ct);
+            case "quilt":
+                return await InstallQuiltAsync(request, log, ct);
+            case "forge":
+                return await InstallForgeAsync(request, "forge", log, ct);
+            case "neoforge":
+                return await InstallForgeAsync(request, "neoforge", log, ct);
+            case "optifine":
+                return await InstallOptifineAsync(request, log, ct);
+            default:
+                return await InstallVanillaAsync(request, log, ct);
+        }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> InstallLocks = new();
+
+    // ------------------------------------------------------------ 原版
+
+    public async Task<string> InstallVanillaAsync(InstallRequest request, Action<string>? log = null, CancellationToken ct = default)
+    {
+        log?.Invoke("获取版本清单…");
+        var manifest = await _app.Game.LoadManifestAsync(false, ct);
+        var entry = manifest.Versions?.FirstOrDefault(v => v.Id == request.McVersion)
+                     ?? throw new InvalidDataException($"版本清单中没有 {request.McVersion}");
+
+        log?.Invoke($"下载 {entry.Id} 的版本信息…");
+        var jsonText = await _app.Download.GetStringAsync(entry.Url!, ct);
+
+        var dir = Path.Combine(request.GameDir, "versions", entry.Id);
+        FsGuard.EnsureOrThrow(dir);
+        await File.WriteAllTextAsync(Path.Combine(dir, entry.Id + ".json"), jsonText, ct);
+
+        // 下载客户端 jar
+        using var doc = System.Text.Json.JsonDocument.Parse(jsonText);
+        if (doc.RootElement.TryGetProperty("downloads", out var downloads) && downloads.TryGetProperty("client", out var client))
+        {
+            var url = client.GetProperty("url").GetString()!;
+            var sha = client.TryGetProperty("sha1", out var s) ? s.GetString() : null;
+            var jarPath = Path.Combine(dir, entry.Id + ".jar");
+            if (!File.Exists(jarPath) || (sha is not null && !await DownloadService.VerifySha1Async(jarPath, sha, ct)))
+            {
+                log?.Invoke($"下载 {entry.Id}.jar…");
+                await _app.Downloads.DownloadSingleAsync(_app.Download, new DownloadItem
+                {
+                    Url = url, Dest = jarPath, DisplayName = entry.Id + ".jar", Sha1 = sha,
+                }, $"下载 {entry.Id} 客户端");
+            }
+        }
+
+        // 立即校验并补齐全部依赖文件（不给用户留“启动时才下载”的坑）
+        try
+        {
+            var instance = new McInstance { Name = entry.Id, GameDir = request.GameDir };
+            var resolved = await _app.Game.ResolveAsync(instance, ct);
+            log?.Invoke("校验游戏文件…");
+            await _app.Launch.EnsureGameFilesAsync(instance, resolved, request.GameDir, ct);
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"文件校验失败：{ex.Message}");
+            Log.Warn("Install", $"游戏文件预校验失败：{ex.Message}");
+        }
+
+        log?.Invoke("安装完成");
+        return await CreateNamedVariantAsync(request, entry.Id, log, ct);
+    }
+
+    /// <summary>
+    /// 原版装完后如果用户指定了自定义实例名，就在 versions/&lt;自定义名&gt;/ 下生成一个「瘦版本 JSON」：
+    /// 只声明 id 与 inheritsFrom，jar 与依赖全部继承基版本。
+    /// 这样同一个游戏版本可以并存多个互不干扰的实例（不同模组组合），而不是共用一个目录。
+    /// </summary>
+    private static Task<string> CreateNamedVariantAsync(InstallRequest request, string baseId, Action<string>? log, CancellationToken ct) =>
+        CreateVariantAsync(request.GameDir, baseId, request.CustomName, log, ct);
+
+    /// <summary>基于已有版本生成一个「瘦版本」实例目录（forge / neoforge 这类安装器自带名字的版本也能用）。</summary>
+    public static async Task<string> CreateVariantAsync(string gameDir, string baseId, string? customName, Action<string>? log, CancellationToken ct)
+    {
+        var custom = customName?.Trim();
+        if (string.IsNullOrEmpty(custom) || string.Equals(custom, baseId, StringComparison.OrdinalIgnoreCase))
+            return baseId;
+        if (custom.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            throw new InvalidDataException($"实例名包含非法字符：{custom}");
+
+        var dir = Path.Combine(gameDir, "versions", custom);
+        FsGuard.EnsureOrThrow(dir);
+        var jsonPath = Path.Combine(dir, custom + ".json");
+        if (File.Exists(jsonPath))
+        {
+            log?.Invoke($"实例 {custom} 已存在，沿用现有配置");
+            return custom;
+        }
+
+        var thin = new Dictionary<string, object?>
+        {
+            ["id"] = custom,
+            ["inheritsFrom"] = baseId,
+            ["type"] = "release",
+            ["time"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+            ["releaseTime"] = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+        };
+        await File.WriteAllTextAsync(jsonPath, System.Text.Json.JsonSerializer.Serialize(thin,
+            new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), ct);
+        log?.Invoke($"已创建独立实例 {custom}（基于 {baseId}，模组与存档互不影响）");
+        return custom;
+    }
+
+    // ------------------------------------------------------------ Fabric / Quilt
+
+    /// <summary>
+    /// Fabric 安装：完全自己走官方元数据接口，不依赖任何外部安装器进程。
+    ///
+    /// 流程与 Fabric 官方安装器的行为一致，但只做服务端能验证的部分：
+    ///   1. /v2/versions/loader/{mc}      取加载器列表，挑一个稳定版
+    ///   2. /v2/versions/loader/{mc}/{loader}/profile/json
+    ///      拿到一份「带 inheritsFrom 的瘦版本 JSON」，里面已经写好 mainClass、libraries 与启动参数
+    ///   3. 该 JSON 直接落到 versions/{id}/{id}.json
+    ///   4. 确保被继承的原版版本已完整装好（jar + libraries + assets）
+    ///
+    /// 这样即使 meta 接口只返回 unstable 版本、或者用户选的加载器没有 stable 标记，也能装下去。
+    /// </summary>
+    private async Task<string> InstallFabricAsync(InstallRequest request, Action<string>? log, CancellationToken ct)
+    {
+        log?.Invoke("获取 Fabric 加载器列表…");
+        var loadersJson = await _app.Download.GetStringAsync(
+            $"https://meta.fabricmc.net/v2/versions/loader/{Uri.EscapeDataString(request.McVersion)}", ct);
+
+        var candidates = new List<(string Version, bool Stable)>();
+        using (var loadersDoc = System.Text.Json.JsonDocument.Parse(loadersJson))
+        {
+            if (loadersDoc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array ||
+                loadersDoc.RootElement.GetArrayLength() == 0)
+                throw new InvalidOperationException($"Fabric 没有支持 {request.McVersion} 的加载器版本");
+
+            foreach (var entry in loadersDoc.RootElement.EnumerateArray())
+            {
+                if (!entry.TryGetProperty("loader", out var loader)) continue;
+                var ver = loader.TryGetProperty("version", out var v) ? v.GetString() : null;
+                if (string.IsNullOrWhiteSpace(ver)) continue;
+                var stable = loader.TryGetProperty("stable", out var st) && st.ValueKind == System.Text.Json.JsonValueKind.True;
+                candidates.Add((ver!, stable));
+            }
+        }
+        if (candidates.Count == 0) throw new InvalidOperationException($"Fabric 没有支持 {request.McVersion} 的加载器版本");
+
+        var wanted = request.LoaderVersion;
+        string loaderVersion;
+        if (!string.IsNullOrWhiteSpace(wanted) && wanted != "latest")
+        {
+            loaderVersion = candidates.Any(c => c.Version == wanted)
+                ? wanted!
+                : throw new InvalidOperationException($"Fabric 加载器 {wanted} 不支持 {request.McVersion}");
+            log?.Invoke($"使用指定加载器 {loaderVersion}");
+        }
+        else
+        {
+            loaderVersion = candidates.FirstOrDefault(c => c.Stable).Version
+                            ?? candidates[0].Version;
+            log?.Invoke($"选择最新稳定加载器 {loaderVersion}");
+        }
+
+        log?.Invoke("拉取 Fabric 版本描述…");
+        var profileJson = await _app.Download.GetStringAsync(
+            $"https://meta.fabricmc.net/v2/versions/loader/{Uri.EscapeDataString(request.McVersion)}" +
+            $"/{Uri.EscapeDataString(loaderVersion)}/profile/json", ct);
+
+        // 落盘前先校验：这份 JSON 必须有 mainClass 与 libraries，否则写进去也启动不了
+        using (var check = System.Text.Json.JsonDocument.Parse(profileJson))
+        {
+            var root = check.RootElement;
+            if (!root.TryGetProperty("mainClass", out var mcEl) || string.IsNullOrWhiteSpace(mcEl.GetString()))
+                throw new InvalidDataException("Fabric 返回的版本描述缺少 mainClass，已中止安装（未写入任何文件）");
+            if (!root.TryGetProperty("libraries", out var libsEl) ||
+                libsEl.ValueKind != System.Text.Json.JsonValueKind.Array || libsEl.GetArrayLength() == 0)
+                throw new InvalidDataException("Fabric 返回的版本描述缺少 libraries，已中止安装（未写入任何文件）");
+        }
+
+        var defaultId = $"fabric-loader-{loaderVersion}-{request.McVersion}";
+        var id = string.IsNullOrWhiteSpace(request.CustomName) ? defaultId : request.CustomName!.Trim();
+        var dir = Path.Combine(request.GameDir, "versions", id);
+        FsGuard.EnsureOrThrow(dir);
+
+        // 自定义实例名时把 profile 里的 id 一起改掉，否则游戏里显示的版本名会对不上
+        var finalJson = id == defaultId ? profileJson : RetitleProfileJson(profileJson, id);
+        await File.WriteAllTextAsync(Path.Combine(dir, id + ".json"), finalJson, ct);
+        log?.Invoke($"已写入 Fabric 版本 {id}（加载器 {loaderVersion}）");
+
+        // 被继承的原版必须完整，否则 Fabric 起不来；这里在写完之后补，避免原版装失败时留下半成品
+        await EnsureInheritedBaseAsync(request.GameDir, request.McVersion, log, ct);
+        return id;
+    }
+
+    /// <summary>Quilt 安装：与 Fabric 同构，走 Quilt 官方 meta v3。</summary>
+    private async Task<string> InstallQuiltAsync(InstallRequest request, Action<string>? log, CancellationToken ct)
+    {
+        log?.Invoke("获取 Quilt 加载器列表…");
+        var loaderJson = await _app.Download.GetStringAsync("https://meta.quiltmc.org/v3/versions/loader", ct);
+
+        var versions = new List<string>();
+        using (var doc = System.Text.Json.JsonDocument.Parse(loaderJson))
+        {
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var entry in doc.RootElement.EnumerateArray())
+                {
+                    // Quilt 的条目形如 {"separator":"...","build":1,"maven":"...","version":"0.27.0"}
+                    var ver = entry.TryGetProperty("version", out var v) ? v.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(ver)) versions.Add(ver!);
+                }
+            }
+        }
+        if (versions.Count == 0) throw new InvalidOperationException("无法获取 Quilt 加载器列表（meta.quiltmc.org 无响应）");
+
+        var wanted = request.LoaderVersion;
+        var loaderVersion = string.IsNullOrWhiteSpace(wanted) || wanted == "latest"
+            ? PickHighestVersion(versions)
+            : wanted!;
+        log?.Invoke($"选择 Quilt 加载器 {loaderVersion}");
+
+        log?.Invoke("拉取 Quilt 版本描述…");
+        var profile = await _app.Download.GetStringAsync(
+            $"https://meta.quiltmc.org/v3/versions/loader/{Uri.EscapeDataString(request.McVersion)}" +
+            $"/{Uri.EscapeDataString(loaderVersion)}/profile/json", ct);
+
+        using (var check = System.Text.Json.JsonDocument.Parse(profile))
+        {
+            var root = check.RootElement;
+            if (!root.TryGetProperty("mainClass", out var mcEl) || string.IsNullOrWhiteSpace(mcEl.GetString()))
+                throw new InvalidDataException("Quilt 返回的版本描述缺少 mainClass，已中止安装（未写入任何文件）");
+            if (!root.TryGetProperty("libraries", out var libsEl) ||
+                libsEl.ValueKind != System.Text.Json.JsonValueKind.Array || libsEl.GetArrayLength() == 0)
+                throw new InvalidDataException("Quilt 返回的版本描述缺少 libraries，已中止安装（未写入任何文件）");
+        }
+
+        var defaultId = $"quilt-loader-{loaderVersion}-{request.McVersion}";
+        var id = string.IsNullOrWhiteSpace(request.CustomName) ? defaultId : request.CustomName!.Trim();
+        var dir = Path.Combine(request.GameDir, "versions", id);
+        FsGuard.EnsureOrThrow(dir);
+
+        var finalJson = id == defaultId ? profile : RetitleProfileJson(profile, id);
+        await File.WriteAllTextAsync(Path.Combine(dir, id + ".json"), finalJson, ct);
+        log?.Invoke($"已写入 Quilt 版本 {id}（加载器 {loaderVersion}）");
+
+        await EnsureInheritedBaseAsync(request.GameDir, request.McVersion, log, ct);
+        return id;
+    }
+
+    /// <summary>把 profile JSON 的 id 换成自定义实例名，其余字段原样保留。</summary>
+    private static string RetitleProfileJson(string json, string newId)
+    {
+        try
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(json);
+            if (node is System.Text.Json.Nodes.JsonObject obj) obj["id"] = newId;
+            return node?.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) ?? json;
+        }
+        catch
+        {
+            return json;
+        }
+    }
+
+    /// <summary>从一堆版本号里挑最大的（按数字段比较，避免 0.9 vs 0.27 的字典序陷阱）。</summary>
+    private static string PickHighestVersion(IEnumerable<string> versions)
+    {
+        var best = "";
+        var bestParts = Array.Empty<int>();
+        foreach (var v in versions)
+        {
+            var core = v.Split('-', '+')[0];
+            var parts = core.Split('.')
+                .Select(p => int.TryParse(new string(p.TakeWhile(char.IsDigit).ToArray()), out var n) ? n : 0)
+                .ToArray();
+            if (CompareParts(parts, bestParts) > 0)
+            {
+                best = v;
+                bestParts = parts;
+            }
+        }
+        return string.IsNullOrEmpty(best) ? versions.First() : best;
+    }
+
+    private static int CompareParts(int[] a, int[] b)
+    {
+        for (var i = 0; i < Math.Max(a.Length, b.Length); i++)
+        {
+            var x = i < a.Length ? a[i] : 0;
+            var y = i < b.Length ? b[i] : 0;
+            if (x != y) return x.CompareTo(y);
+        }
+        return 0;
+    }
+
+    /// <summary>确保被继承的原版版本存在且文件完整；已装好则直接跳过（不重复下载）。</summary>
+    private async Task EnsureInheritedBaseAsync(string gameDir, string mcVersion, Action<string>? log, CancellationToken ct)
+    {
+        var baseJson = Path.Combine(gameDir, "versions", mcVersion, mcVersion + ".json");
+        if (!File.Exists(baseJson))
+        {
+            log?.Invoke($"补齐被继承的原版版本 {mcVersion}…");
+            await InstallVanillaAsync(new InstallRequest { GameDir = gameDir, McVersion = mcVersion }, log, ct);
+            return;
+        }
+
+        // JSON 在但 jar 不在（用户手删过 / 装的时候断了）：也补一遍
+        var baseJar = Path.Combine(gameDir, "versions", mcVersion, mcVersion + ".jar");
+        if (!File.Exists(baseJar))
+        {
+            log?.Invoke($"原版 {mcVersion} 缺少客户端 jar，正在补齐…");
+            await InstallVanillaAsync(new InstallRequest { GameDir = gameDir, McVersion = mcVersion }, log, ct);
+        }
+        else
+        {
+            log?.Invoke($"原版基座 {mcVersion} 已就绪，跳过重复下载");
+        }
+    }
+
+    // ------------------------------------------------------------ Forge / NeoForge
+
+    private async Task<string> InstallForgeAsync(InstallRequest request, string kind, Action<string>? log, CancellationToken ct)
+    {
+        string url;
+        string loaderVersion = request.LoaderVersion ?? "latest";
+        if (kind == "neoforge")
+        {
+            var xml = await _app.Download.GetStringAsync("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml", ct);
+            var all = System.Text.RegularExpressions.Regex.Matches(xml, "<version>([^<]+)</version>").Select(m => m.Groups[1].Value).ToList();
+            var prefix = request.McVersion.StartsWith("1.21") ? request.McVersion[2..] : request.McVersion;
+            if (loaderVersion == "latest")
+                loaderVersion = all.LastOrDefault(v => v.StartsWith(prefix + ".", StringComparison.Ordinal))
+                                ?? throw new InvalidOperationException($"找不到适配 {request.McVersion} 的 NeoForge");
+            url = $"https://maven.neoforged.net/releases/net/neoforged/neoforge/{loaderVersion}/neoforge-{loaderVersion}-installer.jar";
+        }
+        else
+        {
+            var promos = await _app.Download.GetStringAsync("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json", ct);
+            using var doc = System.Text.Json.JsonDocument.Parse(promos);
+            var promosEl = doc.RootElement.GetProperty("promos");
+            if (loaderVersion == "latest")
+            {
+                if (promosEl.TryGetProperty(request.McVersion + "-recommended", out var rec)) loaderVersion = rec.GetString()!;
+                else if (promosEl.TryGetProperty(request.McVersion + "-latest", out var lat)) loaderVersion = lat.GetString()!;
+                else throw new InvalidOperationException($"找不到适配 {request.McVersion} 的 Forge");
+            }
+            url = $"https://maven.minecraftforge.net/net/minecraftforge/forge/{request.McVersion}-{loaderVersion}/forge-{request.McVersion}-{loaderVersion}-installer.jar";
+        }
+
+        log?.Invoke($"下载安装器：{Path.GetFileName(url)}");
+        var installerName = Path.GetFileName(url);
+        var cacheDir = Paths.EnsureDir(Path.Combine(Paths.CacheDir, "installers"));
+        var installerPath = Path.Combine(cacheDir, installerName);
+        if (!File.Exists(installerPath))
+            await _app.Downloads.DownloadSingleAsync(_app.Download, new DownloadItem
+            {
+                Url = url, Dest = installerPath, DisplayName = installerName
+            }, $"下载 {kind} 安装器 {loaderVersion}");
+
+        if (!Directory.Exists(Path.Combine(request.GameDir, "versions", request.McVersion)))
+            await InstallVanillaAsync(new InstallRequest { GameDir = request.GameDir, McVersion = request.McVersion }, log, ct);
+
+        var java = JavaService.Select(await _app.Java.DiscoverAsync(), 17)
+                   ?? throw new InvalidOperationException($"{kind} 安装需要 Java 17 或更高版本，请先在设置中安装 / 指定 Java。");
+
+        log?.Invoke($"运行安装器（Java {java.Major}，可能需要几分钟）…");
+        var rp = ProcessLauncher.StartJava(java.Path, new[] { "-jar", installerPath, "--installClient", request.GameDir }, request.GameDir, log);
+        var exitCode = await Task.Run(() => { rp.Process.WaitForExit(); return rp.Process.ExitCode; }, ct);
+        log?.Invoke($"安装器退出码：{exitCode}");
+        if (exitCode != 0) throw new InvalidOperationException($"{kind} 安装器返回 {exitCode}，请查看上方输出");
+
+        var expected = kind == "neoforge"
+            ? $"neoforge-{loaderVersion}"
+            : $"forge-{request.McVersion}-{loaderVersion}";
+        var versionsDir = Path.Combine(request.GameDir, "versions");
+        var found = Directory.Exists(versionsDir)
+            ? Directory.EnumerateDirectories(versionsDir).Select(Path.GetFileName)
+                .FirstOrDefault(n => n is not null && n.Contains(loaderVersion) && (kind == "neoforge" ? n.StartsWith("neoforge", StringComparison.OrdinalIgnoreCase) : n.StartsWith("forge", StringComparison.OrdinalIgnoreCase)))
+            : null;
+        log?.Invoke($"安装完成：{found ?? expected}");
+        return found ?? expected;
+    }
+
+    // ------------------------------------------------------------ OptiFine
+
+    private async Task<string> InstallOptifineAsync(InstallRequest request, Action<string>? log, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.LoaderVersion))
+            throw new InvalidOperationException("OptiFine 需要提供安装包下载地址或本地路径");
+        var source = request.LoaderVersion!;
+        var installerPath = source;
+        if (source.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            var cacheDir = Paths.EnsureDir(Path.Combine(Paths.CacheDir, "installers"));
+            installerPath = Path.Combine(cacheDir, Path.GetFileName(new Uri(source).AbsolutePath));
+            if (!File.Exists(installerPath))
+                await _app.Downloads.DownloadSingleAsync(_app.Download, new DownloadItem { Url = source, Dest = installerPath, DisplayName = "OptiFine 安装器" }, "下载 OptiFine 安装器");
+        }
+        if (!File.Exists(installerPath)) throw new FileNotFoundException("找不到 OptiFine 安装包", installerPath);
+
+        var java = JavaService.Select(await _app.Java.DiscoverAsync(), 8)
+                   ?? throw new InvalidOperationException("需要 Java 8 或更高版本");
+        var rp = ProcessLauncher.StartJava(java.Path, new[] { "-jar", installerPath }, request.GameDir, log);
+        var code = await Task.Run(() => { rp.Process.WaitForExit(); return rp.Process.ExitCode; }, ct);
+        log?.Invoke($"OptiFine 安装器退出码：{code}");
+        return "optifine";
+    }
+
+    // ------------------------------------------------------------ 列表数据
+
+    public async Task<List<string>> GetFabricLoaderVersionsAsync(string mcVersion, CancellationToken ct = default)
+    {
+        var json = await _app.Download.GetStringAsync($"https://meta.fabricmc.net/v2/versions/loader/{mcVersion}", ct);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        return doc.RootElement.EnumerateArray()
+            .Select(e => e.GetProperty("loader").GetProperty("version").GetString() ?? "")
+            .Where(v => v.Length > 0).ToList();
+    }
+
+    /// <summary>Quilt 加载器版本列表（供创建实例对话框下拉用）。</summary>
+    public async Task<List<string>> GetQuiltLoaderVersionsAsync(CancellationToken ct = default)
+    {
+        var json = await _app.Download.GetStringAsync("https://meta.quiltmc.org/v3/versions/loader", ct);
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        return doc.RootElement.EnumerateArray()
+            .Select(e => e.TryGetProperty("version", out var v) ? v.GetString() ?? "" : "")
+            .Where(v => v.Length > 0)
+            .ToList();
+    }
+
+    /// <summary>该游戏版本在 Fabric 元数据里是否存在（用来提前判断「不支持」而不是等安装失败）。</summary>
+    public async Task<bool> FabricSupportsAsync(string mcVersion, CancellationToken ct = default)
+    {
+        try
+        {
+            var json = await _app.Download.GetStringAsync($"https://meta.fabricmc.net/v2/versions/loader/{mcVersion}", ct, 1);
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0;
+        }
+        catch { return false; }
+    }
+
+    public async Task<List<string>> GetGameVersionsAsync(CancellationToken ct = default)
+    {
+        var manifest = await _app.Game.LoadManifestAsync(false, ct);
+        return manifest.Versions?.Select(v => v.Id).ToList() ?? new List<string>();
+    }
+}

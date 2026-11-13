@@ -1,0 +1,959 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Quartzcraft.Core;
+using Quartzcraft.Models;
+using Quartzcraft.Services;
+using Quartzcraft.Views.Dialogs;
+
+namespace Quartzcraft.Views.Pages;
+
+/// <summary>
+/// 设置页：外观 / 启动 / Java / 账号 / 下载 / 联机 / 其他，含设置导出导入（对应 G02）。
+/// </summary>
+public sealed class SettingsPage : PageBase
+{
+    private readonly StackPanel _nav = new() { Spacing = 4 };
+    private readonly StackPanel _content = new() { Spacing = 14 };
+    private readonly ScrollViewer _contentScroll;
+    private int _section;
+
+    private static readonly (string Title, string Icon)[] Sections =
+    {
+        ("外观", Ico.Sparkle),
+        ("启动", Ico.Play),
+        ("Java", Ico.Java),
+        ("下载", Ico.Download),
+        ("联机", Ico.Link),
+        ("其他", Ico.Settings),
+        ("关于", Ico.Info),
+    };
+
+    public SettingsPage(AppServices app, MainWindow shell) : base(app, shell)
+    {
+        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("200,*") };
+        var left = new StackPanel { Spacing = 10, Margin = new Thickness(24, 8, 10, 20) };
+        var title = new StackPanel { Spacing = 2 };
+        title.Children.Add(new TextBlock { Text = "设置", FontSize = 22, FontWeight = FontWeight.Bold });
+        title.Children.Add(new TextBlock { Text = "所有改动即时保存到本机", FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") });
+        left.Children.Add(title);
+        for (var i = 0; i < Sections.Length; i++)
+        {
+            var index = i;
+            var button = new Button
+            {
+                Classes = { "ghost" },
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(10, 8),
+                CornerRadius = new CornerRadius(10),
+                Tag = index,
+            };
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
+            line.Children.Add(Ui.Icon(Sections[i].Icon, 16, index == 0 ? "AccentBrush" : "TextSecondaryBrush"));
+            line.Children.Add(new TextBlock { Text = Sections[i].Title, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
+            button.Content = line;
+            button.Click += (_, _) => { _section = index; Render(); };
+            _nav.Children.Add(button);
+        }
+        left.Children.Add(_nav);
+        root.Children.Add(left);
+
+        _contentScroll = new ScrollViewer
+        {
+            Content = _content,
+            Padding = new Thickness(6, 8, 28, 28),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        Grid.SetColumn(_contentScroll, 1);
+        root.Children.Add(_contentScroll);
+        Content = root;
+    }
+
+    public override Task LoadAsync()
+    {
+        Render();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>按标题跳转到某个分区（如「下载」「Java」），供其它页面做深链接。</summary>
+    public void ShowSection(string title)
+    {
+        var index = Array.FindIndex(Sections, s => string.Equals(s.Title, title, StringComparison.OrdinalIgnoreCase));
+        if (index < 0) return;
+        _section = index;
+        Render();
+    }
+
+    // ---------------------------------------------------------------- 渲染
+
+    private void Render()
+    {
+        foreach (var button in _nav.Children.OfType<Button>())
+        {
+            var on = button.Tag is int i && i == _section;
+            button.Background = on ? Ui.Res("AccentBrushSofter") : Brushes.Transparent;
+            if (button.Content is StackPanel sp && sp.Children.Count == 2)
+            {
+                ((IconShape)sp.Children[0]).IconBrush = on ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush");
+                ((TextBlock)sp.Children[1]).Foreground = on ? Ui.Res("AccentBrush") : Ui.Res("TextPrimaryBrush");
+                ((TextBlock)sp.Children[1]).FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
+            }
+        }
+
+        _content.Children.Clear();
+        switch (_section)
+        {
+            case 0: RenderAppearance(); break;
+            case 1: RenderLaunch(); break;
+            case 2: RenderJava(); break;
+            case 3: RenderDownload(); break;
+            case 4: RenderLink(); break;
+            case 5: RenderOther(); break;
+            default: RenderAbout(); break;
+        }
+    }
+
+    private void Save() => App.Settings.Save();
+
+    private Control SectionCard(string title, string? subtitle, params Control[] rows)
+    {
+        var stack = new StackPanel { Spacing = 12 };
+        var head = new StackPanel { Spacing = 2 };
+        head.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold });
+        if (!string.IsNullOrEmpty(subtitle))
+            head.Children.Add(new TextBlock { Text = subtitle, FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(head);
+        foreach (var row in rows) stack.Children.Add(row);
+        return Ui.Card(stack, "18");
+    }
+
+    private static Control Row(string label, string? hint, Control control)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Stretch };
+        text.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeight.Medium });
+        if (!string.IsNullOrEmpty(hint))
+            text.Children.Add(new TextBlock
+            {
+                Text = hint,
+                FontSize = 11,
+                Foreground = Ui.Res("TextMutedBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Left,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                MaxWidth = 420,
+            });
+        grid.Children.Add(text);
+        control.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(control, 1);
+        grid.Children.Add(control);
+        return grid;
+    }
+
+    private Control ToggleRow(string label, string hint, bool value, Action<bool> onChange)
+    {
+        var toggle = new ToggleSwitch { IsChecked = value, OnContent = "", OffContent = "" };
+        toggle.IsCheckedChanged += (_, _) => onChange(toggle.IsChecked == true);
+        return Row(label, hint, toggle);
+    }
+
+    private TextBox TextSetting(string value, int width = 320, string? watermark = null)
+    {
+        var box = new TextBox { Text = value, Width = width, MinHeight = 34, Watermark = watermark };
+        return box;
+    }
+
+    private static NumericUpDown Number(double value, double min, double max, double step, double width = 130) => new()
+    {
+        Value = (decimal)value,
+        Minimum = (decimal)min,
+        Maximum = (decimal)max,
+        Increment = (decimal)step,
+        Width = width,
+        MinHeight = 34,
+        FormatString = "0",
+    };
+
+    // ---------------------------------------------------------------- 外观
+
+    private void RenderAppearance()
+    {
+        var themeBox = new ComboBox
+        {
+            ItemsSource = new List<string> { "深色", "浅色", "跟随系统" },
+            SelectedIndex = App.Settings.Theme switch { "light" => 1, "system" => 2, _ => 0 },
+            Width = 150,
+            MinHeight = 34,
+        };
+        themeBox.SelectionChanged += (_, _) =>
+        {
+            App.Settings.Theme = themeBox.SelectedIndex switch { 1 => "light", 2 => "system", _ => "dark" };
+            App.Theme.Apply();
+            Save();
+            Shell.Navigate(NavKey.Settings);
+        };
+
+        var swatches = new WrapPanel { MaxWidth = 380 };
+        foreach (var (key, name, hex) in ThemeService.Presets)
+        {
+            var selected = string.Equals(App.Settings.AccentColor, hex, StringComparison.OrdinalIgnoreCase);
+            var dot = new Border
+            {
+                Width = 30,
+                Height = 30,
+                CornerRadius = new CornerRadius(9),
+                Background = new SolidColorBrush(Color.Parse(hex)),
+                Margin = new Thickness(0, 0, 8, 8),
+                BorderBrush = selected ? Ui.Res("TextPrimaryBrush") : Brushes.Transparent,
+                BorderThickness = new Thickness(selected ? 2 : 0),
+                Cursor = new Cursor(StandardCursorType.Hand),
+            };
+            ToolTip.SetTip(dot, name);
+            dot.PointerPressed += (_, _) =>
+            {
+                App.Settings.AccentColor = hex;
+                App.Theme.Apply();
+                Save();
+                Render();
+            };
+            swatches.Children.Add(dot);
+        }
+
+        var scale = Number(App.Settings.UiScale * 100, 80, 140, 5, 110);
+        scale.ValueChanged += (_, _) =>
+        {
+            App.Settings.UiScale = (double)(scale.Value ?? 100) / 100.0;
+            Save();
+        };
+
+        _content.Children.Add(SectionCard("外观", "主题、强调色与动效",
+            Row("主题", "深色适合长时间使用，浅色在强光下更清楚。", themeBox),
+            Row("强调色", "会应用到按钮、图标与选中态。", swatches),
+            ToggleRow("界面动效", "关闭后减少过渡动画，老机器更省资源。", App.Settings.Animations, v => { App.Settings.Animations = v; Anim.Enabled = v; Save(); }),
+            ToggleRow("侧边栏显示文字", "只保留图标可以让侧栏更窄。", App.Settings.ShowSidebarLabels, v => { App.Settings.ShowSidebarLabels = v; Save(); }),
+            Row("界面缩放（%）", "高 DPI 屏可以适当调大。", scale)));
+
+        RenderWallpaper();
+    }
+
+    // ---------------------------------------------------------------- 壁纸 / 毛玻璃
+
+    private void RenderWallpaper()
+    {
+        var hasWallpaper = !string.IsNullOrWhiteSpace(App.Settings.BackgroundPath) && File.Exists(App.Settings.BackgroundPath);
+
+        // 预览缩略图
+        Control preview;
+        if (hasWallpaper && ImageUtil.Load(App.Settings.BackgroundPath!) is { } bmp)
+        {
+            preview = new Border
+            {
+                Width = 220,
+                Height = 124,
+                CornerRadius = new CornerRadius(12),
+                ClipToBounds = true,
+                BorderThickness = new Thickness(1),
+                BorderBrush = Ui.Res("BorderBrushSoft"),
+                Child = new Image { Source = bmp, Stretch = Stretch.UniformToFill },
+            };
+        }
+        else
+        {
+            preview = new Border
+            {
+                Width = 220,
+                Height = 124,
+                CornerRadius = new CornerRadius(12),
+                Background = Ui.Res("Panel2Brush"),
+                BorderThickness = new Thickness(1),
+                BorderBrush = Ui.Res("BorderBrushSoft"),
+                Child = new StackPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Spacing = 6,
+                    Children =
+                    {
+                        Ui.Icon(Ico.Image, 24, "TextMutedBrush"),
+                        new TextBlock
+                        {
+                            Text = "未设置壁纸",
+                            FontSize = 11,
+                            Foreground = Ui.Res("TextMutedBrush"),
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                        },
+                    },
+                },
+            };
+        }
+
+        var pick = Ui.Button("选择壁纸…", async _ =>
+        {
+            var file = await FilePicker.PickFileAsync(Shell, "选择壁纸图片", "图片", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp");
+            if (file is null) return;
+            App.Settings.BackgroundPath = file;
+            Save();
+            Shell.ApplyBackdrop();
+            Render();
+            Toast.Show(this, "壁纸已应用", ToastKind.Success);
+        }, accent: true, icon: Ui.Icon(Ico.Image, 14, "TextPrimaryBrush"));
+
+        var clear = Ui.Button("清除", _ =>
+        {
+            App.Settings.BackgroundPath = null;
+            Save();
+            Shell.ApplyBackdrop();
+            Render();
+        }, icon: Ui.Icon(Ico.Close, 13));
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { pick, clear },
+        };
+        ToolTip.SetTip(clear, "恢复纯色背景");
+
+        var blurText = new TextBlock
+        {
+            Text = $"{App.Settings.BackgroundBlur:0}",
+            FontSize = 12.5,
+            FontWeight = FontWeight.Bold,
+            Foreground = Ui.Res("AccentBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 34,
+            TextAlignment = TextAlignment.Right,
+        };
+        var blur = new Slider
+        {
+            Minimum = 0,
+            Maximum = 60,
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            Value = Math.Clamp(App.Settings.BackgroundBlur, 0, 60),
+            Width = 200,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        blur.ValueChanged += (_, _) =>
+        {
+            App.Settings.BackgroundBlur = blur.Value;
+            blurText.Text = $"{blur.Value:0}";
+            Save();
+            Shell.ApplyBackdrop();
+        };
+
+        var dimText = new TextBlock
+        {
+            Text = $"{App.Settings.BackgroundDim * 100:0}%",
+            FontSize = 12.5,
+            FontWeight = FontWeight.Bold,
+            Foreground = Ui.Res("AccentBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 42,
+            TextAlignment = TextAlignment.Right,
+        };
+        var dim = new Slider
+        {
+            Minimum = 0,
+            Maximum = 85,
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            Value = Math.Clamp(App.Settings.BackgroundDim * 100, 0, 85),
+            Width = 200,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        dim.ValueChanged += (_, _) =>
+        {
+            App.Settings.BackgroundDim = dim.Value / 100.0;
+            dimText.Text = $"{dim.Value:0}%";
+            Save();
+            Shell.ApplyBackdrop();
+        };
+
+        var opacityText = new TextBlock
+        {
+            Text = $"{App.Settings.PanelOpacity * 100:0}%",
+            FontSize = 12.5,
+            FontWeight = FontWeight.Bold,
+            Foreground = Ui.Res("AccentBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            MinWidth = 42,
+            TextAlignment = TextAlignment.Right,
+        };
+        var opacity = new Slider
+        {
+            Minimum = 15,
+            Maximum = 100,
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            Value = Math.Clamp(App.Settings.PanelOpacity * 100, 15, 100),
+            Width = 200,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        opacity.ValueChanged += (_, _) =>
+        {
+            App.Settings.PanelOpacity = opacity.Value / 100.0;
+            opacityText.Text = $"{opacity.Value:0}%";
+            Save();
+            Shell.ApplyBackdrop();
+        };
+
+        static StackPanel SliderRow(Slider slider, TextBlock value)
+            => new() { Orientation = Orientation.Horizontal, Spacing = 10, Children = { slider, value } };
+
+        _content.Children.Add(SectionCard("壁纸与毛玻璃", "让启动器透出桌面背景：低不透明度 + 模糊 + 压暗",
+            Row("桌面壁纸", "推荐 1920×1080 以上的 PNG / JPG；不会复制图片，只记住路径。", new StackPanel { Spacing = 10, Children = { preview, buttons } }),
+            ToggleRow("动态壁纸", "壁纸会缓慢平移与呼吸缩放，看起来像在动；纯变换动画，几乎不占 CPU。", App.Settings.DynamicWallpaper, v =>
+            {
+                App.Settings.DynamicWallpaper = v;
+                Save();
+                Shell.ApplyBackdrop();
+            }),
+            Row("背景模糊", "数值越大越糊，透过面板只能看到色块，文字更清楚。", SliderRow(blur, blurText)),
+            Row("背景压暗", "壁纸太亮时调高，避免和文字抢注意力。", SliderRow(dim, dimText)),
+            Row("面板不透明度", "调低才能看到壁纸；过低会牺牲可读性。", SliderRow(opacity, opacityText)),
+            ToggleRow("系统亚克力模糊", "Windows 11 上效果最好；系统不支持时会自动退回自绘模糊。", App.Settings.AcrylicBlur, v =>
+            {
+                App.Settings.AcrylicBlur = v;
+                Save();
+                Shell.ApplyBackdrop();
+            }),
+            ToggleRow("最大化后等比缩放", "开启后整个界面按比例放大，元素比例一丝不变。", App.Settings.LayoutScale, v =>
+            {
+                App.Settings.LayoutScale = v;
+                Save();
+                Shell.ApplyLayoutScale();
+            })));
+    }
+
+    // ---------------------------------------------------------------- 启动
+
+    private McInstance? CurrentInstance()
+    {
+        var name = App.Settings.SelectedInstance;
+        if (!string.IsNullOrEmpty(name))
+        {
+            var found = App.Instances.FindByName(name!);
+            if (found is not null) return found;
+        }
+        return App.Instances.Instances.FirstOrDefault();
+    }
+
+    private void RenderLaunch()
+    {
+        var advice = MemoryAdvisor.Recommend(MemoryAdvisor.CountMods(CurrentInstance()?.ContentRoot ?? ""));
+        var memoryValue = App.Settings.SmartMemory ? advice.MemoryMb : App.Settings.MaxMemoryMb;
+
+        var memoryText = new TextBlock
+        {
+            Text = $"{memoryValue / 1024.0:0.#} GB",
+            FontSize = 12.5,
+            FontWeight = FontWeight.Bold,
+            Foreground = Ui.Res("AccentBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Right,
+            MinWidth = 62,
+        };
+        var memory = new Slider
+        {
+            Minimum = 512,
+            Maximum = 32768,
+            TickFrequency = 512,
+            IsSnapToTickEnabled = true,
+            Value = Math.Clamp(memoryValue, 512, 32768),
+            Width = 218,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var guard = false;   // 程序改滑杆时不要误判成「用户手动拖动」
+        memory.ValueChanged += (_, _) =>
+        {
+            memoryText.Text = $"{memory.Value / 1024.0:0.#} GB";
+            if (guard) return;
+            App.Settings.MaxMemoryMb = (int)memory.Value;
+            // 手动拖过就退出智能模式，否则拖了也会被下次启动覆盖，用户会以为滑杆坏了
+            App.Settings.SmartMemory = false;
+            Save();
+        };
+
+        var smartToggle = new ToggleSwitch
+        {
+            IsChecked = App.Settings.SmartMemory,
+            OnContent = "开",
+            OffContent = "关",
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        smartToggle.IsCheckedChanged += (_, _) =>
+        {
+            App.Settings.SmartMemory = smartToggle.IsChecked == true;
+            if (App.Settings.SmartMemory)
+            {
+                var a = MemoryAdvisor.Recommend(MemoryAdvisor.CountMods(CurrentInstance()?.ContentRoot ?? ""));
+                guard = true;
+                memory.Value = a.MemoryMb;
+                guard = false;
+                App.Settings.MaxMemoryMb = a.MemoryMb;
+                memoryText.Text = $"{a.MemoryMb / 1024.0:0.#} GB";
+            }
+            Save();
+        };
+
+        var memoryRight = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        memoryRight.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Children = { memory, memoryText },
+        });
+        memoryRight.Children.Add(new TextBlock
+        {
+            Text = advice.Reason + (App.Settings.SmartMemory ? "（当前生效）" : ""),
+            FontSize = 11,
+            Foreground = Ui.Res("TextMutedBrush"),
+        });
+
+        var minMemory = Number(App.Settings.MinMemoryMb, 256, 8192, 256);
+        minMemory.ValueChanged += (_, _) => { App.Settings.MinMemoryMb = (int)(minMemory.Value ?? 512); Save(); };
+
+        var jvm = TextSetting(App.Settings.JvmArgs, 380);
+        jvm.AcceptsReturn = true;
+        jvm.Height = 76;
+        jvm.TextWrapping = TextWrapping.Wrap;
+        jvm.LostFocus += (_, _) => { App.Settings.JvmArgs = jvm.Text ?? ""; Save(); };
+
+        var gameArgs = TextSetting(App.Settings.GameArgs, 380);
+        gameArgs.LostFocus += (_, _) => { App.Settings.GameArgs = gameArgs.Text ?? ""; Save(); };
+
+        var dirPanel = new StackPanel { Spacing = 6 };
+        foreach (var dir in App.Settings.GameDirs.ToList())
+        {
+            var line = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Width = 380 };
+            line.Children.Add(new TextBlock
+            {
+                Text = dir,
+                FontSize = 11.5,
+                Foreground = Ui.Res("TextSecondaryBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var remove = new Button { Classes = { "icon" }, Width = 26, Height = 26, Content = Ui.Icon(Ico.Trash, 13, "DangerBrush") };
+            ToolTip.SetTip(remove, "移除这个目录（不会删除文件）");
+            remove.Click += (_, _) =>
+            {
+                App.Settings.GameDirs.Remove(dir);
+                Save();
+                Render();
+            };
+            Grid.SetColumn(remove, 1);
+            line.Children.Add(remove);
+            dirPanel.Children.Add(line);
+        }
+        var addDir = Ui.Button("添加游戏目录…", async _ =>
+        {
+            var dir = await FilePicker.PickFolderAsync(Shell, "选择 .minecraft 目录");
+            if (dir is null) return;
+            if (!App.Settings.GameDirs.Contains(dir)) App.Settings.GameDirs.Add(dir);
+            if (App.Settings.GameDirs.Count == 1) { }
+            Save();
+            await App.Instances.ScanAsync();
+            Render();
+        }, icon: Ui.Icon(Ico.Plus, 14));
+        dirPanel.Children.Add(addDir);
+
+        var fixPerm = Ui.Button("修复目录权限", _ =>
+        {
+            var ok = 0;
+            foreach (var dir in App.Settings.GameDirs.ToList())
+                if (FsGuard.TryGrant(dir)) ok++;
+            if (FsGuard.TryGrant(Paths.DataDir)) ok++;
+            Toast.Show(this, ok > 0
+                ? $"已给 {ok} 个目录补了写权限。如果还是失败，请把 Quartzcraft 加进火绒 / 毒霸 / 360 的信任列表。"
+                : "补权限没生效。请手动把启动器加入安全软件白名单，或把游戏目录换到 D 盘。",
+                ok > 0 ? ToastKind.Info : ToastKind.Warning, 8000);
+        }, icon: Ui.Icon(Ico.Shield, 14));
+        dirPanel.Children.Add(fixPerm);
+
+        _content.Children.Add(SectionCard("启动", "内存、参数与游戏目录",
+            Row("游戏目录", "实例都从这些目录里扫描；可以添加多个。", dirPanel),
+            Row("智能分配内存", "按物理内存和模组数量自动推算，拖动下面的滑杆会自动关闭。", smartToggle),
+            Row("最大内存", "整合包建议 4G 以上，但一定要给系统留出余量。", memoryRight),
+            Row("最小内存（MB）", "一般保持 512 即可。", minMemory),
+            Row("JVM 参数", "每行一条，会追加到自动生成的参数后面。", jvm),
+            Row("游戏参数", "例如 -fullscreen。", gameArgs),
+            ToggleRow("全屏启动", "启动时直接进入全屏。", App.Settings.Fullscreen, v => { App.Settings.Fullscreen = v; Save(); }),
+            ToggleRow("显示游戏控制台", "启动后在实例页保留游戏输出窗口。", App.Settings.ShowGameConsole, v => { App.Settings.ShowGameConsole = v; Save(); }),
+            ToggleRow("启动前检查文件完整性", "每次启动前对一遍 libraries / 客户端 jar / 资源索引，缺什么补什么。", App.Settings.AutoVerifyFiles, v => { App.Settings.AutoVerifyFiles = v; Save(); }),
+            ToggleRow("缺少 Java 时自动安装", "没有匹配的 Java 时自动从 Adoptium 下载一个（不装进系统，只放在启动器数据目录）。", App.Settings.AutoCheckJava, v => { App.Settings.AutoCheckJava = v; Save(); })));
+    }
+
+    // ---------------------------------------------------------------- Java
+
+    private void RenderJava()
+    {
+        var list = new StackPanel { Spacing = 8, Width = 460 };
+        var runtimes = App.Java.Cached;
+        if (runtimes.Count == 0)
+        {
+            list.Children.Add(new TextBlock
+            {
+                Text = "还没有检测到 Java。点「重新检测」，或手动指定 java 可执行文件。",
+                FontSize = 11.5,
+                Foreground = Ui.Res("TextMutedBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        foreach (var rt in runtimes)
+        {
+            var row = new Border { Classes = { "card2" }, Child = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") } };
+            var info = new StackPanel { Spacing = 2 };
+            info.Children.Add(new TextBlock { Text = $"Java {rt.Major} · {rt.Vendor}", FontSize = 12.5, FontWeight = FontWeight.Medium });
+            info.Children.Add(new TextBlock
+            {
+                Text = rt.Path,
+                FontSize = 10.5,
+                Foreground = Ui.Res("TextMutedBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 380,
+            });
+            ((Grid)row.Child!).Children.Add(info);
+            list.Children.Add(row);
+        }
+
+        var custom = TextSetting(App.Settings.CustomJavaPath ?? "", 460, "留空则自动选择");
+        custom.LostFocus += (_, _) => { App.Settings.CustomJavaPath = string.IsNullOrWhiteSpace(custom.Text) ? null : custom.Text!.Trim(); Save(); };
+
+        var browse = Ui.Button("选择 java 可执行文件…", async _ =>
+        {
+            var file = await FilePicker.PickFileAsync(Shell, "选择 java", "可执行文件", "*");
+            if (file is null) return;
+            App.Settings.CustomJavaPath = file;
+            App.Settings.AutoJava = false;
+            Save();
+            Render();
+        }, icon: Ui.Icon(Ico.Folder, 14));
+
+        // —— 直接下载：按主版本挑一个，从 Adoptium 拉 zip，解到数据目录下，不动系统环境
+        var majorBox = new ComboBox
+        {
+            ItemsSource = new List<string> { "Java 8", "Java 11", "Java 16", "Java 17", "Java 21", "Java 25" },
+            SelectedIndex = 4,
+            Width = 130,
+            MinHeight = 34,
+        };
+        var downloadBtn = Ui.Button("直接下载", async b =>
+        {
+            var majors = new[] { 8, 11, 16, 17, 21, 25 };
+            var major = majors[Math.Clamp(majorBox.SelectedIndex, 0, majors.Length - 1)];
+            b.IsEnabled = false;
+            try
+            {
+                Toast.Show(this, $"开始下载 Java {major}…", ToastKind.Info, 4000);
+                var path = await JavaInstaller.InstallAsync(major, m => Log.Info("Java", m));
+                if (path is null)
+                {
+                    Toast.Show(this, $"Java {major} 下载失败，可以稍后重试或手动指定路径", ToastKind.Error, 6000);
+                    return;
+                }
+                App.Settings.CustomJavaPath = path;
+                App.Settings.AutoJava = false;
+                Save();
+                await App.Java.DiscoverAsync(true);
+                Toast.Show(this, $"Java {major} 已就绪", ToastKind.Success);
+                Render();
+            }
+            catch (Exception ex)
+            {
+                Toast.Show(this, "下载失败：" + ex.Message, ToastKind.Error, 7000);
+            }
+            finally { b.IsEnabled = true; }
+        }, accent: true, icon: Ui.Icon(Ico.Download, 14, "TextPrimaryBrush"));
+
+        // —— 全盘检测：扫常见安装位置 + 各盘符下的 JDK 目录，可能慢十几秒
+        var scanBtn = Ui.Button("全盘检测", async b =>
+        {
+            b.IsEnabled = false;
+            try
+            {
+                Toast.Show(this, "正在全盘搜索 Java，可能要十几秒…", ToastKind.Info, 5000);
+                var found = await App.Java.DiscoverAsync(true, deep: true);
+                Toast.Show(this, found.Count == 0
+                    ? "没有在本机找到任何 Java，可以点「直接下载」装一个"
+                    : $"找到 {found.Count} 个 Java 运行时", found.Count == 0 ? ToastKind.Warning : ToastKind.Success, 6000);
+                Render();
+            }
+            catch (Exception ex)
+            {
+                Toast.Show(this, "检测失败：" + ex.Message, ToastKind.Error, 6000);
+            }
+            finally { b.IsEnabled = true; }
+        }, icon: Ui.Icon(Ico.Search, 14));
+
+        var downloadRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { majorBox, downloadBtn, scanBtn },
+        };
+
+        _content.Children.Add(SectionCard("Java 运行时", "游戏启动前会按版本要求自动匹配 Java；缺了会自动装",
+            Row("已检测到的 Java", null, list),
+            Row("装一个 Java", "从 Adoptium（Eclipse Temurin）下载，免登录免 Key；只解压到启动器数据目录，不写系统环境变量，也不影响其它启动器。", downloadRow),
+            ToggleRow("自动选择 Java", "关闭后优先使用下面的手动路径。", App.Settings.AutoJava, v => { App.Settings.AutoJava = v; Save(); }),
+            Row("手动指定路径", "适用于自带的 JDK 或 jlinked 运行时。", custom),
+            Row("", null, new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    browse,
+                    Ui.Button("重新检测", async _ => { await App.Java.DiscoverAsync(true); Render(); }, icon: Ui.Icon(Ico.Refresh, 14)),
+                },
+            })));
+    }
+
+    // ---------------------------------------------------------------- 下载
+
+    private void RenderDownload()
+    {
+        var sources = new[] { ("auto", "自动（优先官方，失败换镜像）"), ("official", "仅官方"), ("mirror", "仅镜像"), ("thirdparty", "第三方镜像") };
+        var sourceBox = new ComboBox
+        {
+            ItemsSource = sources.Select(s => s.Item2).ToList(),
+            SelectedIndex = Math.Max(0, Array.FindIndex(sources, s => s.Item1 == App.Settings.DownloadSource)),
+            Width = 260,
+            MinHeight = 34,
+        };
+        sourceBox.SelectionChanged += (_, _) =>
+        {
+            App.Settings.DownloadSource = sources[Math.Max(0, sourceBox.SelectedIndex)].Item1;
+            Save();
+        };
+
+        var cfKey = TextSetting(App.Settings.CurseForgeApiKey ?? "", 380, "留空则只用 Modrinth");
+        cfKey.LostFocus += (_, _) =>
+        {
+            var key = cfKey.Text?.Trim();
+            App.Settings.CurseForgeApiKey = string.IsNullOrWhiteSpace(key) ? null : key;
+            Save();
+            Toast.Show(this, string.IsNullOrEmpty(App.Settings.CurseForgeApiKey) ? "已切换为仅 Modrinth" : "已保存 CurseForge Key", ToastKind.Success);
+        };
+
+        var threadText = new TextBlock
+        {
+            Text = App.Settings.DownloadThreads.ToString(),
+            FontSize = 12.5,
+            FontWeight = FontWeight.Bold,
+            Foreground = Ui.Res("AccentBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Right,
+            MinWidth = 40,
+        };
+        var threads = new Slider
+        {
+            Minimum = 1,
+            Maximum = 128,
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            Value = Math.Clamp(App.Settings.DownloadThreads, 1, 128),
+            Width = 218,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var threadsRight = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { threads, threadText },
+        };
+        threads.ValueChanged += (_, _) =>
+        {
+            App.Settings.DownloadThreads = (int)threads.Value;
+            threadText.Text = App.Settings.DownloadThreads.ToString();
+            App.Download.Threads = App.Settings.DownloadThreads;
+            Save();
+        };
+
+        var limit = Number(App.Settings.SpeedLimitMb <= 0 ? 10 : App.Settings.SpeedLimitMb, 1, 200, 1);
+        limit.IsEnabled = App.Settings.EnableSpeedLimit;
+        limit.ValueChanged += (_, _) => { App.Settings.SpeedLimitMb = (double)(limit.Value ?? 0); Save(); };
+
+        _content.Children.Add(SectionCard("下载", "下载源、并发与限速",
+            Row("下载源", "官方源被限速时可以换镜像；第三方镜像更新可能滞后。", sourceBox),
+            Row("并发线程", "默认 85，机械硬盘或小水管可以降到 16–32。", threadsRight),
+            ToggleRow("启用限速", "局域网共享带宽时很有用。", App.Settings.EnableSpeedLimit, v =>
+            {
+                App.Settings.EnableSpeedLimit = v;
+                limit.IsEnabled = v;
+                Save();
+            }),
+            Row("限速（MB/s）", "每天花在下载上的时间会因为限速变长。", limit),
+            Row("资源来源", "模组 / 整合包 / 资源包 / 光影走 Modrinth；地图与投影走 CurseForge 社区镜像。两条都不需要 Key。",
+                Ui.Pill(CurseForgeService.HasKey ? "Modrinth + CurseForge 官方" : "Modrinth + CurseForge 镜像", "AccentBrush", "AccentBrushSoft")),
+            Row("CurseForge API Key（可选）", "留空即走社区镜像，搜索与下载都正常，只是镜像比官方慢一点；填了 Key 才走官方接口。", cfKey)));
+    }
+
+    // ---------------------------------------------------------------- 联机
+
+    private void RenderLink()
+    {
+        var name = TextSetting(App.Settings.PlayerName, 240);
+        name.LostFocus += (_, _) => { App.Settings.PlayerName = name.Text?.Trim() ?? ""; Save(); };
+
+        var version = TextSetting(App.Settings.TerracottaVersion, 160, "latest");
+        version.LostFocus += (_, _) => { App.Settings.TerracottaVersion = string.IsNullOrWhiteSpace(version.Text) ? "latest" : version.Text!.Trim(); Save(); };
+
+        var serverArgs = TextSetting(App.Settings.ServerJavaArgs, 380);
+        serverArgs.LostFocus += (_, _) => { App.Settings.ServerJavaArgs = serverArgs.Text ?? ""; Save(); };
+
+        _content.Children.Add(SectionCard("联机与服务端", "陶瓦联机与本机服务端参数",
+            ToggleRow("启用陶瓦联机", "关闭后联机页只显示说明，不发起任何网络请求。", App.Settings.EnableTerracotta, v => { App.Settings.EnableTerracotta = v; Save(); }),
+            Row("联机昵称", "开房与加入房间时使用的名字。", name),
+            Row("陶瓦版本", "留 latest 自动取最新发布版。", version),
+            Row("服务端 JVM 参数", "服务端启动时追加，例如 -Xmx4G。", serverArgs),
+            Row("", null, Ui.Button("打开联机页", _ => Shell.Navigate(NavKey.Link), icon: Ui.Icon(Ico.Link, 14)))));
+    }
+
+    // ---------------------------------------------------------------- 其他
+
+    private void RenderOther()
+    {
+        var actions = new WrapPanel();
+        actions.Children.Add(Ui.Button("导出设置…", b => _ = ExportSettingsAsync(), accent: true, icon: Ui.Icon(Ico.Upload, 14, "TextPrimaryBrush")));
+        actions.Children.Add(Ui.Button("导入设置…", b => _ = ImportSettingsAsync(), icon: Ui.Icon(Ico.Download, 14)));
+        actions.Children.Add(Ui.Button("打开数据目录", _ => global::Quartzcraft.App.OpenUrl(Paths.DataDir), icon: Ui.Icon(Ico.Folder, 14)));
+        actions.Children.Add(Ui.Button("打开日志目录", _ => global::Quartzcraft.App.OpenUrl(Paths.LogsDir), icon: Ui.Icon(Ico.Console, 14)));
+        actions.Children.Add(Ui.Button("打开缓存目录", _ => global::Quartzcraft.App.OpenUrl(Paths.CacheDir), icon: Ui.Icon(Ico.Box, 14)));
+
+        _content.Children.Add(SectionCard("其他", "设置迁移与本地数据",
+            Row("设置导出 / 导入", "导出为 JSON，不含账号与登录信息；导入前会校验结构。", actions),
+            ToggleRow("启动时检查更新", "只提示，不会自动替换程序文件。", App.Settings.NotifyUpdate, v => { App.Settings.NotifyUpdate = v; Save(); }),
+            ToggleRow("自动更新", "需要发布源支持；当前版本默认关闭。", App.Settings.AutoUpdate, v => { App.Settings.AutoUpdate = v; Save(); }),
+            Row("数据目录", Paths.DataDir, new TextBlock { Text = "设置 / 账号 / 最近游玩 / 服务端都在这", FontSize = 11, Foreground = Ui.Res("TextMutedBrush") })));
+    }
+
+    private async Task ExportSettingsAsync()
+    {
+        var path = await FilePicker.SaveFileAsync(Shell, "导出设置", "quartzcraft-settings.json", "JSON 配置", ".json");
+        if (path is null) return;
+        try
+        {
+            var payload = new
+            {
+                app = "Quartzcraft",
+                version = "1.0.1",
+                exportedAt = DateTime.Now,
+                settings = App.Settings,
+            };
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(payload, Json.Options));
+            Toast.Show(this, "已导出：" + path, ToastKind.Success, 5000);
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "导出失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    private async Task ImportSettingsAsync()
+    {
+        var path = await FilePicker.PickFileAsync(Shell, "导入设置", "JSON 配置", "*.json");
+        if (path is null) return;
+        try
+        {
+            var text = File.ReadAllText(path);
+            using var doc = System.Text.Json.JsonDocument.Parse(text);
+            if (!doc.RootElement.TryGetProperty("settings", out var node))
+                throw new InvalidDataException("文件里没有 settings 字段，可能不是 Quartzcraft 的设置文件");
+            var imported = System.Text.Json.JsonSerializer.Deserialize<Settings>(node.GetRawText(), Json.Options)
+                           ?? throw new InvalidDataException("设置内容无法解析");
+            CopySettings(imported, App.Settings);
+            Save();
+            App.Theme.Apply();
+            Toast.Show(this, "设置已导入", ToastKind.Success);
+            Shell.Navigate(NavKey.Settings);
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "导入失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    private static void CopySettings(Settings from, Settings to)
+    {
+        to.Theme = from.Theme;
+        to.AccentColor = from.AccentColor;
+        to.Animations = from.Animations;
+        to.UiScale = from.UiScale;
+        to.Language = from.Language;
+        to.ShowSidebarLabels = from.ShowSidebarLabels;
+        to.MaxMemoryMb = from.MaxMemoryMb;
+        to.MinMemoryMb = from.MinMemoryMb;
+        to.JvmArgs = from.JvmArgs;
+        to.GameArgs = from.GameArgs;
+        to.CustomJavaPath = from.CustomJavaPath;
+        to.AutoJava = from.AutoJava;
+        to.Fullscreen = from.Fullscreen;
+        to.ShowGameConsole = from.ShowGameConsole;
+        to.CheckGameFile = from.CheckGameFile;
+        to.DownloadThreads = from.DownloadThreads;
+        to.DownloadSource = from.DownloadSource;
+        to.EnableSpeedLimit = from.EnableSpeedLimit;
+        to.SpeedLimitMb = from.SpeedLimitMb;
+        to.CurseForgeEnabled = from.CurseForgeEnabled;
+        to.EnableTerracotta = from.EnableTerracotta;
+        to.TerracottaVersion = from.TerracottaVersion;
+        to.PlayerName = from.PlayerName;
+        to.ServerJavaArgs = from.ServerJavaArgs;
+        to.NotifyUpdate = from.NotifyUpdate;
+        to.AutoUpdate = from.AutoUpdate;
+    }
+
+    // ---------------------------------------------------------------- 关于
+
+    private void RenderAbout()
+    {
+        var stack = new StackPanel { Spacing = 10 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        head.Children.Add(new Border
+        {
+            Width = 56,
+            Height = 56,
+            CornerRadius = new CornerRadius(16),
+            Background = Ui.Res("Panel2Brush"),
+            Child = Ui.Icon(Ico.Cube, 28, "AccentBrush"),
+        });
+        var title = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(new TextBlock { Text = "Quartzcraft 启元", FontSize = 20, FontWeight = FontWeight.Bold });
+        title.Children.Add(new TextBlock { Text = $"v{Ui.AppVersion} · Avalonia 11 · .NET 10", FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") });
+        head.Children.Add(title);
+        stack.Children.Add(head);
+
+        stack.Children.Add(new Border { Classes = { "hairline" } });
+        foreach (var line in new[]
+        {
+            "开源的 Minecraft Java 版启动器，跨 Windows / macOS / Linux。",
+            "所有数据保存在本机，不上报任何匿名统计。",
+            "联机能力由第三方开源项目「陶瓦联机 Terracotta」提供（Copyright © Sun Yi，以 AGPL-3.0 例外条款发布）；本项目只以未修改的二进制形式启动它并调用其本机 HTTP 接口，不修改、不链接其代码。",
+            "Minecraft 是 Mojang Studios 的商标，本项目与 Mojang 无关。",
+        })
+        {
+            stack.Children.Add(new TextBlock { Text = line, FontSize = 12, Foreground = Ui.Res("TextSecondaryBrush"), TextWrapping = TextWrapping.Wrap });
+        }
+
+        var actions = new WrapPanel();
+        actions.Children.Add(Ui.Button("打开数据目录", _ => global::Quartzcraft.App.OpenUrl(Paths.DataDir), icon: Ui.Icon(Ico.Folder, 14)));
+        actions.Children.Add(Ui.Button("查看日志", _ => global::Quartzcraft.App.OpenUrl(Paths.LogsDir), icon: Ui.Icon(Ico.Console, 14)));
+        stack.Children.Add(actions);
+        _content.Children.Add(SectionCard("关于", null, stack));
+    }
+}

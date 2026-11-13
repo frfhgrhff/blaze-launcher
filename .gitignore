@@ -1,0 +1,19 @@
+## Build results
+bin/
+obj/
+
+## User-specific
+*.user
+*.suo
+.vs/
+.idea/
+
+## Launcher runtime data (portable mode)
+QuartzcraftData/
+
+## OS
+.DS_Store
+Thumbs.db
+
+## Local test output
+_shot*.png

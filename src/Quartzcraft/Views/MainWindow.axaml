@@ -1,0 +1,223 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:qc="using:Quartzcraft"
+        x:Class="Quartzcraft.Views.MainWindow"
+        Title="Quartzcraft 启元"
+        Width="1240" Height="780"
+        MinWidth="980" MinHeight="640"
+        Background="{DynamicResource AppBrush}"
+        WindowStartupLocation="CenterScreen"
+        SystemDecorations="None"
+        TransparencyLevelHint="None">
+
+  <Window.Styles>
+    <StyleInclude Source="avares://Quartzcraft/Styles/Base.axaml"/>
+  </Window.Styles>
+
+  <Grid Name="RootGrid" ClipToBounds="True">
+
+    <!-- 壁纸层：开启自定义壁纸时铺满整窗，内容区铺在它上面 -->
+    <Image Name="WallpaperImage" Stretch="UniformToFill" IsVisible="False" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+    <Border Name="WallpaperTint" Background="#000000" Opacity="0" IsHitTestVisible="False"/>
+
+    <!-- 等比缩放：最大化后整体放大，元素比例一丝不变 -->
+    <Viewbox Name="ScaleHost" Stretch="Uniform" StretchDirection="Both">
+      <Grid Name="LayoutRoot" Width="1240" Height="780"
+            RowDefinitions="44,*" ColumnDefinitions="222,*,252" Background="Transparent">
+
+        <!-- ============ 顶栏 ============ -->
+        <Border Grid.Row="0" Grid.ColumnSpan="3" Background="Transparent"
+                PointerPressed="OnTitleBarPressed" DoubleTapped="OnTitleBarDoubleTapped">
+          <Grid ColumnDefinitions="*,Auto">
+            <StackPanel Orientation="Horizontal" Margin="16,0" VerticalAlignment="Center" Spacing="9">
+              <qc:IconShape IconPath="{x:Static qc:Ico.Cube}" IconSize="13" IconBrush="{DynamicResource AccentBrush}"/>
+              <TextBlock Text="Quartzcraft 启元" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+              <Border Width="1" Height="13" Background="{DynamicResource BorderBrushSoft}" Margin="3,0"/>
+              <Button Name="GameDirBtn" Classes="ghost" Padding="8,3" Click="OnSwitchGameDir" ToolTip.Tip="切换游戏目录">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <qc:IconShape IconPath="{x:Static qc:Ico.Folder}" IconSize="12" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+                  <TextBlock Name="GameDirText" Text="选择游戏目录" FontSize="11.5"
+                             Foreground="{DynamicResource TextSecondaryBrush}" MaxWidth="360" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </Button>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0" Spacing="2">
+              <Button Name="CapMin" Classes="cap" Click="OnMinimizeClick" ToolTip.Tip="最小化">
+                <qc:IconShape IconPath="{x:Static qc:Ico.WinMin}" IconSize="13" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+              </Button>
+              <Button Name="CapMax" Classes="cap" Click="OnMaximizeClick" ToolTip.Tip="最大化">
+                <qc:IconShape Name="CapMaxIcon" IconPath="{x:Static qc:Ico.WinMax}" IconSize="13" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+              </Button>
+              <Button Name="CapClose" Classes="cap capclose" Click="OnCloseClick" ToolTip.Tip="关闭">
+                <qc:IconShape Name="CapCloseIcon" IconPath="{x:Static qc:Ico.WinClose}" IconSize="13" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+
+        <!-- ============ 左栏：导航 ============ -->
+        <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource PanelBrush}"
+                BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="0,0,1,0" Padding="11,0,11,10">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="3,0,3,12" Spacing="9">
+              <Grid ColumnDefinitions="auto,*,auto">
+                <Border Width="40" Height="40" CornerRadius="12" Background="{DynamicResource Panel2Brush}"
+                        BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1">
+                  <Image Source="avares://Quartzcraft/Assets/quartzcraft.png" Stretch="Uniform" Margin="3"
+                         RenderOptions.BitmapInterpolationMode="HighQuality"/>
+                </Border>
+                <StackPanel Grid.Column="1" Margin="9,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="Quartzcraft" FontSize="15" FontWeight="Bold"/>
+                  <TextBlock Name="SideVersion" Text="启元" Classes="faint"/>
+                </StackPanel>
+                <Button Grid.Column="2" Name="AddGameBtn" Width="32" Height="32" CornerRadius="11"
+                        Classes="icon" VerticalAlignment="Center" Click="OnAddGame"
+                        ToolTip.Tip="添加游戏：直接安装 / 导入版本"
+                        Background="{DynamicResource AccentBrushSoft}">
+                  <qc:IconShape IconPath="{x:Static qc:Ico.Plus}" IconSize="15" IconBrush="{DynamicResource AccentBrush}"/>
+                </Button>
+              </Grid>
+            </StackPanel>
+
+            <StackPanel DockPanel.Dock="Bottom" Spacing="6">
+              <Border Classes="card2" Padding="8" Background="{DynamicResource Panel2Brush}">
+                <StackPanel Spacing="2">
+                  <Button Classes="ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Click="OnThemeToggle" ToolTip.Tip="切换深色 / 浅色主题" Padding="7,6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <qc:IconShape IconPath="M12 2a10 10 0 1 0 0 20V2Z" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+                      <TextBlock Text="切换主题" Classes="muted" FontSize="12"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Classes="ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Click="OnOpenLogs" ToolTip.Tip="打开日志目录" Padding="7,6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <qc:IconShape IconPath="{x:Static qc:Ico.Console}" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+                      <TextBlock Text="启动器日志" Classes="muted" FontSize="12"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Classes="ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                          Click="OnOpenAssistant" ToolTip.Tip="AI 助手小Q" Padding="7,6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <qc:IconShape IconPath="{x:Static qc:Ico.Robot}" IconSize="16" IconBrush="{DynamicResource AccentBrush}"/>
+                      <TextBlock Text="AI 助手 小Q" FontSize="12" Foreground="{DynamicResource AccentBrush}"/>
+                    </StackPanel>
+                  </Button>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <StackPanel Spacing="2" Name="NavPanel">
+              <!-- 导航项由代码生成 -->
+            </StackPanel>
+          </DockPanel>
+        </Border>
+
+        <!-- ============ 中栏：页面 ============ -->
+        <Grid Grid.Row="1" Grid.Column="1" Name="PageLayer" ClipToBounds="True">
+          <ContentControl Name="PagePrev" IsHitTestVisible="False"/>
+          <ContentControl Name="PageHost"/>
+
+          <!-- 启动浮层 -->
+          <Border Name="LaunchOverlay" IsVisible="False" Background="#99000000">
+            <Border Classes="card" Width="430" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="22">
+              <StackPanel Spacing="12">
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                  <Border Width="38" Height="38" CornerRadius="11" Background="{DynamicResource AccentBrushSoft}">
+                    <qc:IconShape IconPath="{x:Static qc:Ico.Play}" IconSize="18" IconBrush="{DynamicResource AccentBrush}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                  </Border>
+                  <StackPanel VerticalAlignment="Center" Spacing="2">
+                    <TextBlock Name="OverlayTitle" Text="正在启动游戏" FontSize="15" FontWeight="SemiBold"/>
+                    <TextBlock Name="OverlayStatus" Text="准备中…" FontSize="12"
+                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" MaxWidth="340"/>
+                  </StackPanel>
+                </StackPanel>
+                <ProgressBar Name="OverlayBar" IsIndeterminate="True"/>
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                  <Button Name="OverlayCancel" Classes="sm" Content="取消启动"/>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </Border>
+
+          <!-- 拖入安装提示层 -->
+          <Border Name="DropHint" IsVisible="False" Background="#CC06100C" CornerRadius="12" Margin="14"
+                  BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2" IsHitTestVisible="False">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+              <Border Width="66" Height="66" CornerRadius="20" Background="{DynamicResource AccentBrushSoft}" HorizontalAlignment="Center">
+                <qc:IconShape IconPath="{x:Static qc:Ico.Drag}" IconSize="30" IconBrush="{DynamicResource AccentBrush}"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
+              <TextBlock Name="DropTitle" Text="松手即可安装" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center"/>
+              <TextBlock Name="DropSubtitle" Text="整合包 / 模组 / 光影 / 资源包 / 地图 / 投影 / 世界存档"
+                         FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+            </StackPanel>
+          </Border>
+        </Grid>
+
+        <!-- ============ 右栏：账号 ============ -->
+        <Border Name="AccountRail" Grid.Row="1" Grid.Column="2" Background="{DynamicResource PanelBrush}"
+                BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1,0,0,0" Padding="13,10">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="账号" FontSize="12" Classes="faint"
+                       Foreground="{DynamicResource TextMutedBrush}" Margin="4,0,0,10"/>
+
+            <Button DockPanel.Dock="Bottom" Name="AddAccountBtn" Classes="primary" Margin="0,10,0,0"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="10,9"
+                    Click="OnAddAccount">
+              <StackPanel Orientation="Horizontal" Spacing="7">
+                <qc:IconShape IconPath="{x:Static qc:Ico.Add}" IconSize="13" IconBrush="White"/>
+                <TextBlock Text="添加账号" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="White" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Button>
+
+            <StackPanel DockPanel.Dock="Top" Spacing="9">
+              <Border Classes="card2" Padding="12" Background="{DynamicResource Panel2Brush}">
+                <StackPanel Spacing="10">
+                  <!-- 账号名在最上面，头像与身份说明在下面一行 -->
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Name="AccountName" Text="暂无账号" FontSize="13.5" FontWeight="SemiBold"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Button Grid.Column="1" Name="AccountRemove" Classes="icon" Width="26" Height="26"
+                            VerticalAlignment="Center" ToolTip.Tip="删除账号" Click="OnRemoveAccount" IsVisible="False">
+                      <qc:IconShape IconPath="{x:Static qc:Ico.Trash}" IconSize="12" IconBrush="{DynamicResource TextMutedBrush}"/>
+                    </Button>
+                  </Grid>
+
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <Border Name="AvatarHost" Width="50" Height="50" CornerRadius="25" ClipToBounds="True"
+                            Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushBase}"
+                            BorderThickness="1"/>
+                    <TextBlock Name="AccountMeta" Text="点下方添加" FontSize="11" VerticalAlignment="Center"
+                               TextWrapping="Wrap" MaxWidth="140"
+                               Foreground="{DynamicResource TextMutedBrush}"/>
+                  </StackPanel>
+
+                  <Border Height="1" Background="{DynamicResource BorderBrushSoft}"/>
+
+                  <Grid ColumnDefinitions="auto,*,auto">
+                    <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource Brush.Empty}"
+                            VerticalAlignment="Center">
+                      <qc:IconShape IconPath="{x:Static qc:Ico.Shirt}" IconSize="14" IconBrush="{DynamicResource TextSecondaryBrush}"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Grid.Column="1" Name="SkinName" Text="史蒂夫" FontSize="12" Margin="8,0,0,0"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Button Grid.Column="2" Classes="sm" Content="换肤" Padding="9,4" Click="OnSwitchSkin"/>
+                  </Grid>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
+              <StackPanel Name="AccountList" Spacing="6"/>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </Grid>
+    </Viewbox>
+  </Grid>
+</Window>

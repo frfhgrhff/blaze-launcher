@@ -1,0 +1,1263 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Animation;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Quartzcraft.Core;
+using Quartzcraft.Services;
+using Quartzcraft.Views.Chrome;
+using Quartzcraft.Views.Dialogs;
+using Quartzcraft.Views.Pages;
+
+namespace Quartzcraft.Views;
+
+public partial class MainWindow : Window
+{
+    private readonly AppServices _app;
+    private NavKey _current = NavKey.Home;
+    private bool _initialized;
+    private StackPanel? _navPanel;
+    private ContentControl? _host;
+    private ContentControl? _prev;
+
+    public AppServices App => _app;
+
+    public MainWindow() : this(global::Quartzcraft.App.Current.Services) { }
+
+    public MainWindow(AppServices app)
+    {
+        _app = app;
+        InitializeComponent();
+
+        // 去掉系统那圈白框，整窗改成圆角卡片；拖动 / 缩放 / 最大化都由 WindowFx 接管
+        WindowFx.MakeCard(this, WindowFx.CardRadius, resizable: true);
+
+        Width = Math.Max(1100, _app.Settings.WindowWidth);
+        Height = Math.Max(680, _app.Settings.WindowHeight);
+        if (this.FindControl<TextBlock>("SideVersion") is { } version)
+            version.Text = "启元 · v" + Ui.AppVersion;
+        _navPanel = this.FindControl<StackPanel>("NavPanel");
+        _host = this.FindControl<ContentControl>("PageHost");
+        _prev = this.FindControl<ContentControl>("PagePrev");
+        BuildNav();
+
+        // 截图 / 自检时需要有账号在场，否则右栏永远是空的，验证不了渲染
+        if (Environment.GetEnvironmentVariable("QC_DEMO_ACCOUNT") == "1" && _app.Accounts.Current is null)
+        {
+            try { _app.Accounts.AddOffline("Steve"); } catch { }
+        }
+
+        RenderAccounts();
+        ApplyBackdrop();
+        ApplyLayoutScale();
+        WireCaptionButtons();
+        WireDrop();
+        _app.Launch.LaunchCrashed += OnLaunchCrashed;
+        _app.Launch.RunningChanged += OnRunningChanged;
+        Opened += OnOpened;
+        Closing += OnClosing;
+    }
+
+    /// <summary>标题栏按钮：关闭键悬停变红、图标转白；最大化键随状态换图标。</summary>
+    private void WireCaptionButtons()
+    {
+        var close = this.FindControl<Button>("CapClose");
+        var closeIcon = this.FindControl<IconShape>("CapCloseIcon");
+        if (close is not null && closeIcon is not null)
+        {
+            close.PointerEntered += (_, _) => closeIcon.IconBrush = Brushes.White;
+            close.PointerExited += (_, _) => closeIcon.IconBrush = Ui.Res("TextSecondaryBrush");
+        }
+        var maxIcon = this.FindControl<IconShape>("CapMaxIcon");
+        if (maxIcon is not null) UpdateMaxIcon();
+    }
+
+    private void UpdateMaxIcon()
+    {
+        var icon = this.FindControl<IconShape>("CapMaxIcon");
+        var button = this.FindControl<Button>("CapMax");
+        if (icon is null) return;
+        icon.IconPath = WindowFx.IsMaximized(this) ? Ico.WinRestore : Ico.WinMax;
+        if (button is not null) ToolTip.SetTip(button, WindowFx.IsMaximized(this) ? "还原" : "最大化");
+    }
+
+    // ------------------------------------------------------ 拖入安装
+
+    // Avalonia 11.3 把 DragEventArgs.Data 标成过时（推荐 DataTransfer），但拖放事件里它仍是唯一稳定入口
+#pragma warning disable CS0618
+
+    private void WireDrop()
+    {
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        AddHandler(DragDrop.DragLeaveEvent, (_, _) => ShowDropHint(false));
+        AddHandler(DragDrop.DropEvent, OnDrop);
+    }
+
+    private void OnDragOver(object? sender, DragEventArgs e)
+    {
+        e.DragEffects = e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None;
+        if (e.Data.Contains(DataFormats.Files))
+        {
+            var hint = this.FindControl<Border>("DropHint");
+            var title = this.FindControl<TextBlock>("DropTitle");
+            var sub = this.FindControl<TextBlock>("DropSubtitle");
+            if (hint is not null && !hint.IsVisible)
+            {
+                var files = e.Data.GetFiles()?.Select(f => f.Name).ToList() ?? new List<string>();
+                if (title is not null) title.Text = files.Count > 1 ? $"松手安装 {files.Count} 个文件" : "松手即可安装";
+                if (sub is not null)
+                    sub.Text = files.Count > 0
+                        ? string.Join("、", files.Take(3)) + (files.Count > 3 ? " …" : "")
+                        : "整合包 / 模组 / 光影 / 资源包 / 地图 / 投影 / 世界存档";
+                ShowDropHint(true);
+            }
+        }
+        e.Handled = true;
+    }
+
+    private void ShowDropHint(bool show)
+    {
+        var hint = this.FindControl<Border>("DropHint");
+        if (hint is not null) hint.IsVisible = show;
+    }
+
+    private async void OnDrop(object? sender, DragEventArgs e)
+    {
+        ShowDropHint(false);
+        if (!e.Data.Contains(DataFormats.Files)) return;
+        var paths = e.Data.GetFiles()?.Select(f => f.TryGetLocalPath()).Where(p => p is not null).Select(p => p!).ToList();
+        if (paths is null || paths.Count == 0) return;
+
+        // 投影文件不是「安装」，而是「打开预览」，先截下来
+        var projections = paths.Where(IsProjectionFile).ToList();
+        if (projections.Count > 0)
+        {
+            try
+            {
+                await OpenProjectionAsync(projections[0]);
+            }
+            catch (Exception ex)
+            {
+                Toast.Show(this, "打不开这个投影：" + ex.Message, ToastKind.Error, 6000);
+            }
+            paths = paths.Except(projections).ToList();
+            if (paths.Count == 0) return;
+        }
+
+        try
+        {
+            await DropInstaller.InstallAsync(_app, this, paths);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Drop", ex.ToString());
+            Toast.Show(this, "安装失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+        finally
+        {
+            await RefreshCurrentPageAsync();
+        }
+    }
+
+    private static bool IsProjectionFile(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".litematic" or ".schem" or ".schematic" or ".nbt";
+
+    /// <summary>打开投影预览页并载入指定文件（拖入与资源下载都用它）。</summary>
+    public async Task OpenProjectionAsync(string path)
+    {
+        if (_host?.Content is not ProjectionPage)
+            Navigate(NavKey.Projection);
+
+        if (_host?.Content is ProjectionPage page)
+            await page.OpenAsync(path);
+    }
+
+#pragma warning restore CS0618
+
+    private async Task RefreshCurrentPageAsync()
+    {
+        await _app.Instances.ScanAsync();
+        if (_host?.Content is PageBase page) await page.LoadAsync();
+    }
+
+    /// <summary>游戏进程启动 / 退出时刷新当前页，让「启动」按钮变成「结束游戏」。</summary>
+    private void OnRunningChanged(Models.McInstance? instance)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+        {
+            try { await RefreshCurrentPageAsync(); } catch { }
+            UpdateMaxIcon();
+        });
+    }
+
+    /// <summary>游戏启动后很快崩掉：把输出翻译成结论弹窗，而不是让用户只看 toast。</summary>
+    private void OnLaunchCrashed(Models.McInstance instance, LaunchDiagnosis diagnosis, IReadOnlyList<string> output)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+        {
+            try { await CrashDialog.ShowAsync(this, instance, diagnosis, output); }
+            catch (Exception ex) { Log.Warn("Launch", "显示崩溃说明失败：" + ex.Message); }
+        });
+    }
+
+    public void NavigateForSmokeTest(int index) => Navigate((NavKey)Math.Clamp(index, 0, 8));
+
+    // ------------------------------------------------------ 启动流程
+
+    private CancellationTokenSource? _launchCts;
+    private bool _launching;
+
+    /// <summary>启动实例：显示浮层、调用 LaunchService、关闭浮层。</summary>
+    public async Task LaunchAsync(Models.McInstance instance, LaunchOptions options)
+    {
+        if (_launching)
+        {
+            Toast.Show(this, "已有一次启动正在进行", ToastKind.Info);
+            return;
+        }
+        if (_app.Launch.IsRunningInstance(instance))
+        {
+            Toast.Show(this, "这个实例已经在运行了", ToastKind.Info);
+            return;
+        }
+        if (_app.Launch.IsRunning)
+        {
+            Toast.Show(this, "已经有一个游戏在运行，先结束它再启动新的", ToastKind.Warning, 5000);
+            return;
+        }
+        _launching = true;
+        _launchCts = new CancellationTokenSource();
+
+        var overlay = this.FindControl<Border>("LaunchOverlay");
+        var status = this.FindControl<TextBlock>("OverlayStatus");
+        var title = this.FindControl<TextBlock>("OverlayTitle");
+        var bar = this.FindControl<ProgressBar>("OverlayBar");
+        var cancel = this.FindControl<Button>("OverlayCancel");
+        if (overlay is not null) overlay.IsVisible = true;
+        if (title is not null) title.Text = $"正在启动 {instance.DisplayName ?? instance.Name}";
+        if (bar is not null) bar.IsIndeterminate = true;
+        if (cancel is not null)
+        {
+            cancel.Click -= OnCancelLaunch;
+            cancel.Click += OnCancelLaunch;
+        }
+
+        void OnStatus(string text)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (status is not null) status.Text = text;
+            });
+        }
+
+        _app.Launch.StatusChanged += OnStatus;
+        LaunchService.LaunchResult result;
+        try
+        {
+            result = await Task.Run(() => _app.Launch.LaunchAsync(instance, options, _launchCts.Token), _launchCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            result = new LaunchService.LaunchResult { Success = false, Error = "已取消启动" };
+        }
+        catch (Exception ex)
+        {
+            result = new LaunchService.LaunchResult { Success = false, Error = ex.Message };
+        }
+        finally
+        {
+            _app.Launch.StatusChanged -= OnStatus;
+            _launching = false;
+            if (overlay is not null) overlay.IsVisible = false;
+        }
+
+        if (result.Success)
+        {
+            Toast.Show(this, $"已启动 {instance.DisplayName ?? instance.Name}", ToastKind.Success);
+            if (_app.Settings.ShowGameConsole && _host?.Content is InstancesPage ip)
+                ip.RefreshConsole();
+        }
+        else
+        {
+            Log.Error("Launch", result.Error ?? "启动失败");
+            if (result.PermissionBlocked)
+            {
+                // 权限被拦时给用户两条路：提权重启（一次 UAC 确认），或看环境详情
+                var retry = await Views.Dialogs.ConfirmDialog.ShowAsync(this, "权限不足",
+                    "游戏目录写入被系统拦截，自动修复也没能解决。\n\n" +
+                    "用「管理员身份」重新运行启动器通常可以解决（会弹出 UAC 确认框）。\n" +
+                    "确认后启动器会重启并自动继续启动这个实例。",
+                    "以管理员身份重启");
+                if (retry)
+                {
+                    RestartElevated(instance);
+                    return;
+                }
+                await CrashDialog.ShowEnvironmentAsync(this, instance, result.Error ?? "目录不可写");
+            }
+            else
+            {
+                Toast.Show(this, result.Error ?? "启动失败", ToastKind.Error, 6000);
+            }
+        }
+    }
+
+    private void OnCancelLaunch(object? sender, RoutedEventArgs e)
+    {
+        _launchCts?.Cancel();
+    }
+
+    /// <summary>
+    /// 以管理员身份重启启动器。
+    ///
+    /// 场景：游戏目录里的配置文件属于 Administrators 组（别的启动器以管理员创建的），
+    /// 普通权限的启动器和它拉起的 java 都写不进去；接管所有权（takeown）在没有提权时也会失败。
+    /// 唯一可靠的自愈就是提权一次。用户在 UAC 弹窗点「是」后，新进程继承管理员令牌，
+    /// 再把启动意图带过去自动继续启动。
+    /// </summary>
+    public static void RestartElevated(Models.McInstance? instance)
+    {
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe)) return;
+        var psi = new System.Diagnostics.ProcessStartInfo(exe)
+        {
+            UseShellExecute = true,
+            Verb = "runas",          // 触发 UAC
+        };
+        psi.ArgumentList.Add("--elevated-launch");
+        if (instance is not null)
+        {
+            psi.ArgumentList.Add("--instance");
+            psi.ArgumentList.Add(instance.Name);
+            psi.ArgumentList.Add("--gamedir");
+            psi.ArgumentList.Add(instance.GameDir);
+        }
+        try
+        {
+            System.Diagnostics.Process.Start(psi);
+            // 提权成功，当前实例退出把界面让给新进程
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => (Application.Current as App)?.ShutdownApp());
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Launch", $"提权重启未完成（用户可能取消了 UAC）：{ex.Message}");
+        }
+    }
+
+    /// <summary>一个按钮两种状态：没跑就启动，跑着就结束。</summary>
+    public async Task ToggleGameAsync(Models.McInstance instance)
+    {
+        if (!_app.Launch.IsRunningInstance(instance))
+        {
+            await LaunchAsync(instance, new LaunchOptions());
+            return;
+        }
+        var name = instance.DisplayName ?? instance.Name;
+        var ok = await ConfirmDialog.ShowAsync(this, "结束游戏",
+            $"要结束「{name}」吗？游戏里没保存的进度会丢失，建议先回游戏里正常退出。", "结束游戏", danger: true);
+        if (!ok) return;
+        _app.Launch.StopGame();
+        Toast.Show(this, $"已结束 {name}", ToastKind.Info);
+    }
+
+    private sealed record NavItem(NavKey Key, string Title, string Icon);
+
+    private static readonly NavItem[] NavItems =
+    {
+        new(NavKey.Home, "首页", Ico.Home),
+        new(NavKey.Instances, "实例库", Ico.Library),
+        new(NavKey.GameDownload, "游戏下载", Ico.Cube),
+        new(NavKey.Download, "资源下载", Ico.Download),
+        new(NavKey.Projection, "投影预览", Ico.Projector),
+        new(NavKey.Tasks, "下载任务", Ico.TaskList),
+        new(NavKey.Skin, "皮肤", Ico.Shirt),
+        new(NavKey.Server, "服务器", Ico.Server),
+        new(NavKey.Link, "联机", Ico.Link),
+        new(NavKey.Settings, "设置", Ico.Settings),
+    };
+
+    private void BuildNav()
+    {
+        if (_navPanel is null) return;
+        _navPanel.Children.Clear();
+        foreach (var item in NavItems)
+            _navPanel.Children.Add(CreateNavButton(item));
+        UpdateNavSelection();
+    }
+
+    private Button CreateNavButton(NavItem item)
+    {
+        var icon = Ui.Icon(item.Icon, 19, "TextSecondaryBrush");
+        var text = Ui.Text(item.Title, 13.5, "TextSecondaryBrush");
+        text.Margin = new Thickness(10, 0, 0, 0);
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, text } };
+        var button = new Button
+        {
+            Content = panel,
+            Tag = item.Key,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            Padding = new Thickness(12, 10),
+            CornerRadius = new CornerRadius(11),
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Margin = new Thickness(0, 1),
+            Cursor = new Cursor(StandardCursorType.Hand),
+        };
+        button.Click += (_, _) =>
+        {
+            Navigate(item.Key);
+        };
+        return button;
+    }
+
+    private void UpdateNavSelection()
+    {
+        if (_navPanel is null) return;
+        foreach (var button in _navPanel.Children.OfType<Button>())
+        {
+            if (button.Tag is not NavKey key) continue;
+            var selected = key == _current;
+            button.Background = selected ? Ui.Res("AccentBrushSoft") : Brushes.Transparent;
+            if (button.Content is StackPanel sp && sp.Children.Count == 2)
+            {
+                var icon = (IconShape)sp.Children[0];
+                var text = (TextBlock)sp.Children[1];
+                icon.IconBrush = selected ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush");
+                text.Foreground = selected ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush");
+                text.FontWeight = selected ? FontWeight.SemiBold : FontWeight.Normal;
+            }
+        }
+    }
+
+    public void Navigate(NavKey key)
+    {
+        if (_host is null) return;
+        if (key == _current && _host.Content is not null) return;
+
+        var previous = _host.Content as Control;
+        _current = key;
+        UpdateNavSelection();
+
+        PageBase page = key switch
+        {
+            NavKey.Instances => new InstancesPage(_app, this),
+            NavKey.GameDownload => new GameDownloadPage(_app, this),
+            NavKey.Download => new DownloadPage(_app, this),
+            NavKey.Projection => new ProjectionPage(_app, this),
+            NavKey.Tasks => new TasksPage(_app, this),
+            NavKey.Skin => new SkinPage(_app, this),
+            NavKey.Server => new ServerPage(_app, this),
+            NavKey.Link => new LinkPage(_app, this),
+            NavKey.Settings => new SettingsPage(_app, this),
+            _ => new HomePage(_app, this),
+        };
+        _host.Content = page;
+        CrossFade(page, previous);
+        _ = page.LoadAsync();
+    }
+
+    /// <summary>
+    /// 页面切换的交叉淡变。
+    ///
+    /// 之前是直接把 Content 换掉再做淡入，中间那一帧页面是空的，透出窗口背景，
+    /// 看起来就是"原标签闪一下"。现在把旧页留在下层淡出、新页在上层淡入，
+    /// 任何一帧都有内容可看，闪烁就没了。
+    /// </summary>
+    private void CrossFade(Control incoming, Control? outgoing)
+    {
+        var lower = _prev;
+        if (lower is null)
+        {
+            if (outgoing is not null) incoming.Opacity = 1;
+            return;
+        }
+
+        if (!Anim.Enabled)
+        {
+            lower.Content = null;
+            incoming.Opacity = 1;
+            return;
+        }
+
+        if (outgoing is not null)
+        {
+            lower.Content = outgoing;
+            lower.Opacity = 1;
+        }
+
+        incoming.Opacity = 0;
+        incoming.Transitions = new Transitions
+        {
+            new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(170) },
+        };
+
+        Dispatcher.UIThread.Post(() => incoming.Opacity = 1, DispatcherPriority.Loaded);
+
+        if (outgoing is not null)
+        {
+            lower.Transitions = new Transitions
+            {
+                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(190) },
+            };
+            Dispatcher.UIThread.Post(() => lower.Opacity = 0, DispatcherPriority.Loaded);
+            _ = Task.Delay(280).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(lower.Content, outgoing))
+                {
+                    lower.Content = null;
+                    lower.Opacity = 0;
+                }
+            }));
+        }
+    }
+
+    public void Navigate(NavKey key, object? parameter)
+    {
+        Navigate(key);
+        if (_host?.Content is InstancesPage page && parameter is Models.McInstance instance)
+            _ = page.OpenInstanceAsync(instance);
+    }
+
+    private void OnOpened(object? sender, EventArgs e)
+    {
+        if (_initialized) return;
+        _initialized = true;
+
+        // 上次是在最大化状态下关的话，记录下来的可能接近全屏，这里按当前屏可用区域收一下，
+        // 避免换了分辨率更小的屏幕后窗口整个跑到屏幕外。
+        if (Screens.Primary is { } screen)
+        {
+            var scale = screen.Scaling <= 0 ? 1 : screen.Scaling;
+            var maxWidth = screen.WorkingArea.Width / scale - 60;
+            var maxHeight = screen.WorkingArea.Height / scale - 60;
+            if (maxWidth > 900 && Width > maxWidth) Width = maxWidth;
+            if (maxHeight > 600 && Height > maxHeight) Height = maxHeight;
+        }
+
+        Navigate(NavKey.Home);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _app.Java.DiscoverAsync();
+                await _app.Instances.ScanAsync();
+            }
+            catch (Exception ex) { Log.Warn("Startup", ex.Message); }
+        });
+
+        // 提权重启后自动继续启动用户点过的实例
+        var cargs = Environment.GetCommandLineArgs();
+        var elevatedIdx = Array.IndexOf(cargs, "--elevated-launch");
+        if (elevatedIdx >= 0)
+        {
+            var instIdx = Array.IndexOf(cargs, "--instance");
+            var dirIdx = Array.IndexOf(cargs, "--gamedir");
+            if (instIdx >= 0 && instIdx + 1 < cargs.Length)
+            {
+                var name = cargs[instIdx + 1];
+                var gameDir = dirIdx >= 0 && dirIdx + 1 < cargs.Length ? cargs[dirIdx + 1] : null;
+                Log.Info("Launch", $"管理员模式重启完成，自动继续启动 {name}");
+                _ = Dispatcher.UIThread.InvokeAsync(async () =>
+                {
+                    await Task.Delay(1500);   // 等实例扫描完成
+                    var target = _app.Instances.Instances.FirstOrDefault(i =>
+                        i.Name == name && (gameDir is null || i.GameDir == gameDir));
+                    if (target is not null)
+                        await LaunchAsync(target, new LaunchOptions());
+                    else
+                        Toast.Show(this, $"没找到实例 {name}，请手动启动", ToastKind.Warning, 6000);
+                });
+            }
+        }
+
+        // 调试入口：只有设置 QC_DEV=1 时才响应，正式用户的 exe 不会因为误敲参数而进入截图/测试模式。
+        var args = Environment.GetCommandLineArgs();
+        if (args.Any(a => a is "--help" or "-h" or "/?"))
+            _ = Views.Dialogs.HelpDialog.ShowAsync(this);
+        if (Environment.GetEnvironmentVariable("QC_DEV") == "1")
+        {
+            var shotIndex = Array.IndexOf(args, "--shots");
+            if (shotIndex >= 0 && shotIndex + 1 < args.Length)
+                _ = CapturePagesAsync(args[shotIndex + 1]);
+            var dialogIndex = Array.IndexOf(args, "--dialogs");
+            if (dialogIndex >= 0 && dialogIndex + 1 < args.Length)
+                _ = CaptureDialogsAsync(args[dialogIndex + 1]);
+            var selfIndex = Array.IndexOf(args, "--selftest");
+            if (selfIndex >= 0 && selfIndex + 1 < args.Length)
+                _ = RunSelfTestAsync(args[selfIndex + 1]);
+            var serverIndex = Array.IndexOf(args, "--servertest");
+            if (serverIndex >= 0 && serverIndex + 1 < args.Length)
+                _ = RunServerTestAsync(args[serverIndex + 1]);
+            var linkIndex = Array.IndexOf(args, "--linktest");
+            if (linkIndex >= 0 && linkIndex + 1 < args.Length)
+                _ = RunLinkTestAsync(args[linkIndex + 1]);
+            var launchIndex = Array.IndexOf(args, "--launchtest");
+            if (launchIndex >= 0 && launchIndex + 1 < args.Length)
+                _ = RunLaunchTestAsync(args[launchIndex + 1],
+                    launchIndex + 2 < args.Length ? args[launchIndex + 2] : "vanilla");
+        }
+    }
+
+    /// <summary>开发用：真装一个版本并真拉起游戏进程。</summary>
+    public async Task RunLaunchTestAsync(string dir, string loaderType = "vanilla")
+    {
+        try
+        {
+            await new SelfTest(_app, dir).RunLaunchTestAsync("1.21.1", loaderType);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("SelfTest", "启动测试中断", ex);
+            try
+            {
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "游戏启动测试报告.txt"), "测试中断：" + ex);
+            }
+            catch { }
+        }
+        finally
+        {
+            Close();
+        }
+    }
+
+    /// <summary>开发用：真跑一遍陶瓦联机（下载 / 启动 / 接口 / 退出）。</summary>
+    public async Task RunLinkTestAsync(string dir)
+    {
+        try
+        {
+            await new SelfTest(_app, dir).RunLinkTestAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("SelfTest", "联机测试中断", ex);
+        }
+        finally
+        {
+            Close();
+        }
+    }
+
+    /// <summary>开发用：真跑一遍服务端全流程（下载 / EULA / 启动 / 指令 / 停服）。</summary>
+    public async Task RunServerTestAsync(string dir)
+    {
+        try
+        {
+            await new SelfTest(_app, dir).RunServerTestAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("SelfTest", "服务端测试中断", ex);
+        }
+        finally
+        {
+            Close();
+        }
+    }
+
+    /// <summary>开发用：跑一遍核心链路自检并输出报告，结束后自动退出。</summary>
+    public async Task RunSelfTestAsync(string dir)
+    {
+        try
+        {
+            await new SelfTest(_app, dir).RunAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("SelfTest", "自检中断", ex);
+        }
+        finally
+        {
+            Close();
+        }
+    }
+
+    /// <summary>开发用：把各个对话框逐个打开并渲染成 PNG，检查排版。</summary>
+    public async Task CaptureDialogsAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        await Task.Delay(1500);
+        var instance = _app.Instances.Instances.FirstOrDefault();
+        var dialogs = new List<(string Name, Func<Window?> Make)>
+        {
+            ("confirm", () => Views.Dialogs.ConfirmDialog.Create("删除实例", "确定把「示例实例」移入回收站吗？游戏根目录里的共享资源不会被删除。", "移入回收站", true)),
+            ("textinput", () => Views.Dialogs.TextInputDialog.Create("重命名实例", "新的实例名", "1.21.11-Fabric")),
+            ("create", () => instance is null ? null : new Views.Dialogs.CreateInstanceDialog(_app)),
+            ("instance-settings", () => instance is null ? null : new Views.Dialogs.InstanceSettingsDialog(_app, instance)),
+            ("server-create", () => instance is null ? null : new Views.Dialogs.ServerCreateDialog(_app, instance)),
+            ("upgrade", () => instance is null ? null : new Views.Dialogs.UpgradeDialog(_app, instance)),
+            ("crash", () => Views.Dialogs.CrashDialog.CreateSample(instance)),
+            ("addaccount", () => new Views.Dialogs.AddAccountDialog(_app)),
+            ("importgame", () => new Views.Dialogs.ImportGameDialog(_app)),
+            ("cart", () => Views.Dialogs.CartDialog.Create(_app, instance?.DisplayName ?? "1.21.11-Fabric", _ => Task.FromResult(true))),
+            ("assistant", () => new Views.Dialogs.AssistantDialog(_app, this)),
+            ("screenshots", () => new Views.Dialogs.ScreenshotBrowserDialog(_app, instance)),
+            ("addgame", () => new Views.Dialogs.AddGameDialog()),
+            ("importversion", () => new Views.Dialogs.ImportVersionDialog(_app)),
+        };
+
+        // 购物车弹窗平时是空的，截图时临时塞两条演示数据，出图才有内容可看
+        var seeded = false;
+        if (_app.Cart.IsEmpty)
+        {
+            seeded = true;
+            _app.Cart.Toggle(new Models.CartItem { Source = "modrinth", Id = "AANobbMI", Slug = "sodium", Title = "Sodium", Kind = "mod", Downloads = 249_000_000 });
+            _app.Cart.Toggle(new Models.CartItem { Source = "modrinth", Id = "YL57xq9U", Slug = "iris", Title = "Iris Shaders", Kind = "shader", Downloads = 192_000_000 });
+            _app.Cart.Toggle(new Models.CartItem { Source = "curseforge", Id = "238222", Slug = "jei", Title = "Just Enough Items", Kind = "mod", Downloads = 300_000_000 });
+        }
+
+        foreach (var (name, make) in dialogs)
+        {
+            Window? dialog = null;
+            try { dialog = make(); } catch (Exception ex) { Log.Warn("Shots", name + "：" + ex.Message); }
+            if (dialog is null) continue;
+            try
+            {
+                dialog.Show(this);
+                await Task.Delay(1200);
+                var size = new PixelSize(Math.Max(1, (int)dialog.Bounds.Width), Math.Max(1, (int)dialog.Bounds.Height));
+                using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size, new Vector(96, 96));
+                bitmap.Render(dialog);
+                bitmap.Save(Path.Combine(dir, name + ".png"));
+            }
+            catch (Exception ex) { Log.Warn("Shots", name + "：" + ex.Message); }
+            finally { dialog.Close(); }
+            await Task.Delay(200);
+        }
+        if (seeded) _app.Cart.Clear();
+        Log.Info("Shots", "对话框截图完成：" + dir);
+        Close();
+    }
+
+    /// <summary>开发用：逐页渲染成 PNG，便于检查界面（不影响正常启动）。</summary>
+    public async Task CapturePagesAsync(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var app = Application.Current!;
+            var probe = app.TryGetResource("AppBrush", app.ActualThemeVariant, out var raw) && raw is ISolidColorBrush b
+                ? b.Color.ToString() : "未解析";
+            Log.Info("Shots", $"主题变体={app.ActualThemeVariant} 窗口背景={Background} AppBrush={probe}");
+        }
+        catch { }
+        await Task.Delay(1500);
+        foreach (NavKey key in Enum.GetValues<NavKey>())
+        {
+            Navigate(key);
+            // 首页要看后台 Java 探测后的刷新效果，资源下载要等接口返回（首屏 1~3 秒），其余页短等即可
+            await Task.Delay(key switch
+            {
+                NavKey.Home => 5200,
+                NavKey.Download => 8000,
+                _ => 2600,
+            });
+            try
+            {
+                var size = new PixelSize(Math.Max(1, (int)Bounds.Width), Math.Max(1, (int)Bounds.Height));
+                using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size, new Vector(96, 96));
+                bitmap.Render(this);
+                bitmap.Save(Path.Combine(dir, $"{(int)key}-{key}.png"));
+
+                // 实例库的子页也要逐一验收：前置模组面板、资源包图标与「检查更新」都在这些子页里，
+                // 只看顶层导航截图是看不到的。
+                if (key == NavKey.Instances && _host?.Content is InstancesPage instances)
+                {
+                    for (var tab = 0; tab < 9; tab++)
+                    {
+                        try
+                        {
+                            await instances.ShowTabForShotsAsync(tab);
+                            await Task.Delay(450);
+                            using var bmp = new Avalonia.Media.Imaging.RenderTargetBitmap(size, new Vector(96, 96));
+                            bmp.Render(this);
+                            bmp.Save(Path.Combine(dir, $"1-实例-{tab}-{InstancesPage.TabTitle(tab)}.png"));
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Warn("Shots", $"实例子页 {tab} 截图失败：{ex.Message}");
+                        }
+                    }
+                    Log.Info("Shots", "实例子页截图完成");
+                }
+
+                // 设置页默认只显示「外观」，其它分区也各补一张，方便逐屏验收
+                if (key == NavKey.Settings && _host?.Content is SettingsPage settings)
+                {
+                    foreach (var section in new[] { "启动", "下载", "联机", "关于" })
+                    {
+                        settings.ShowSection(section);
+                        await Task.Delay(350);
+                        using var bmp = new Avalonia.Media.Imaging.RenderTargetBitmap(size, new Vector(96, 96));
+                        bmp.Render(this);
+                        bmp.Save(Path.Combine(dir, $"6-设置-{section}.png"));
+                    }
+                    settings.ShowSection("外观");
+                }
+            }
+            catch (Exception ex) { Log.Warn("Shots", ex.Message); }
+        }
+        Log.Info("Shots", "页面截图完成：" + dir);
+        Close();
+    }
+
+    // ------------------------------------------------------ 标题栏
+
+    private void OnTitleBarPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (WindowFx.IsMaximized(this)) return;   // 最大化状态下交给系统，避免拖出鬼影
+        BeginMoveDrag(e);
+    }
+
+    private void OnTitleBarDoubleTapped(object? sender, TappedEventArgs e) => ToggleMaximize();
+
+    private void OnMinimizeClick(object? sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeClick(object? sender, RoutedEventArgs e) => ToggleMaximize();
+
+    private void ToggleMaximize()
+    {
+        WindowFx.ToggleMaximize(this);
+        UpdateMaxIcon();
+    }
+
+    private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
+
+    private void OnThemeToggle(object? sender, RoutedEventArgs e)
+    {
+        _app.Settings.Theme = _app.Settings.Theme == "light" ? "dark" : "light";
+        _app.Settings.Save();
+        _app.Theme.Apply();
+        Navigate(_current);
+    }
+
+    private void OnOpenLogs(object? sender, RoutedEventArgs e) => global::Quartzcraft.App.OpenUrl(Paths.LogsDir);
+
+    // ------------------------------------------------------ 右栏：账号
+
+    /// <summary>皮肤 / 账号变化后让右栏重画。</summary>
+    public void RefreshAccounts() => RenderAccounts();
+
+    private void RenderAccounts()
+    {
+        var avatarHost = this.FindControl<Border>("AvatarHost");
+        var nameText = this.FindControl<TextBlock>("AccountName");
+        var metaText = this.FindControl<TextBlock>("AccountMeta");
+        var removeBtn = this.FindControl<Button>("AccountRemove");
+        var skinText = this.FindControl<TextBlock>("SkinName");
+        var list = this.FindControl<StackPanel>("AccountList");
+
+        var current = _app.Accounts.Current;
+
+        if (nameText is null || avatarHost is null)
+            Log.Warn("UI", $"右栏账号控件没找到（name={nameText is not null}, avatar={avatarHost is not null}），界面可能不刷新");
+
+        if (avatarHost is not null) avatarHost.Child = MakeAvatar(46);
+        if (nameText is not null) nameText.Text = current?.Name ?? "暂无账号";
+        if (metaText is not null) metaText.Text = current is null ? "点下方添加" : current.TypeName;
+        if (removeBtn is not null) removeBtn.IsVisible = current is not null;
+        if (skinText is not null) skinText.Text = _app.Skins.Active?.Name ?? "史蒂夫";
+
+        if (list is null) return;
+        list.Children.Clear();
+
+        // 只有一个账号时不重复列出来——上面那张卡片已经把头像、名字、删号键都摆好了，
+        // 再列一行就是同一个名字出现两次，看着像加重复了。
+        var others = _app.AccountStore.Accounts.Where(a => a.Id != current?.Id).ToList();
+        if (others.Count == 0)
+        {
+            list.IsVisible = false;
+            return;
+        }
+        list.IsVisible = true;
+        if (current is not null) list.Children.Add(MakeAccountRow(current, false, "当前"));
+        foreach (var acc in others)
+            list.Children.Add(MakeAccountRow(acc, false));
+    }
+
+    /// <summary>头像就是皮肤的头部正面（含帽子层），像素图放大必须用最近邻，否则会糊。</summary>
+    private Control MakeAvatar(double size)
+    {
+        var img = _app.Skins.Avatar;
+        if (img is null) return new Panel();
+        var c = new Image { Source = img, Width = size, Height = size, Stretch = Stretch.UniformToFill };
+        RenderOptions.SetBitmapInterpolationMode(c, BitmapInterpolationMode.None);
+        return c;
+    }
+
+    private Control MakeAccountRow(Models.Account acc, bool selected, string? badge = null)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+
+        var av = new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(15),
+            ClipToBounds = true,
+            Background = Ui.Res("PanelBrush"),
+        };
+        var small = _app.Skins.AvatarSmall;
+        if (small is not null)
+        {
+            var im = new Image { Source = small, Width = 30, Height = 30, Stretch = Stretch.UniformToFill };
+            RenderOptions.SetBitmapInterpolationMode(im, BitmapInterpolationMode.None);
+            av.Child = im;
+        }
+        grid.Children.Add(av);
+
+        var name = new TextBlock
+        {
+            Text = acc.Name,
+            FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Grid.SetColumn(name, 1);
+        grid.Children.Add(name);
+
+        if (badge is not null)
+        {
+            var tag = new TextBlock
+            {
+                Text = badge,
+                FontSize = 9.5,
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = Ui.Res("AccentBrush"),
+            };
+            var wrap = new StackPanel { Orientation = Orientation.Horizontal };
+            grid.Children.Remove(name);
+            wrap.Children.Add(name);
+            wrap.Children.Add(tag);
+            Grid.SetColumn(wrap, 1);
+            grid.Children.Add(wrap);
+        }
+
+        var del = new Button
+        {
+            Classes = { "icon" },
+            Width = 24,
+            Height = 24,
+            Content = Ui.Icon(Ico.Trash, 11, "TextMutedBrush"),
+        };
+        ToolTip.SetTip(del, "删除这个账号");
+        del.Click += async (_, _) => await RemoveAccountAsync(acc);
+        Grid.SetColumn(del, 2);
+        grid.Children.Add(del);
+
+        var row = new Button
+        {
+            Content = grid,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(7, 5),
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(0),
+            Background = selected ? Ui.Res("AccentBrushSoft") : Brushes.Transparent,
+        };
+        row.Click += (_, _) =>
+        {
+            _app.Accounts.Select(acc);
+            RenderAccounts();
+        };
+        return row;
+    }
+
+    public async void OnAddAccount(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var acc = await AddAccountDialog.ShowAsync(this, _app);
+            if (acc is null) return;
+            RenderAccounts();
+            if (_app.AccountStore.LastSaveFailed)
+                Toast.Show(this, $"{acc.Name} 已加入，但账号文件写不进磁盘（多半被安全软件拦了），重启后会消失", ToastKind.Error, 9000);
+            else
+                Toast.Show(this, $"已添加 {acc.Name}", ToastKind.Success);
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "添加失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    private async void OnRemoveAccount(object? sender, RoutedEventArgs e)
+    {
+        var acc = _app.Accounts.Current;
+        if (acc is not null) await RemoveAccountAsync(acc);
+    }
+
+    private async Task RemoveAccountAsync(Models.Account acc)
+    {
+        var ok = await ConfirmDialog.ShowAsync(this, "删除账号",
+            $"要从启动器里移除「{acc.Name}」吗？游戏存档和模组不受影响，只是不再用这个账号启动。", "删除", true);
+        if (!ok) return;
+        _app.Accounts.Remove(acc);
+        RenderAccounts();
+        Toast.Show(this, "已删除", ToastKind.Info);
+    }
+
+    private void OnSwitchSkin(object? sender, RoutedEventArgs e) => Navigate(NavKey.Skin);
+
+    private void OnOpenAssistant(object? sender, RoutedEventArgs e) => _ = AssistantDialog.ShowAsync(this, _app);
+
+    // ------------------------------------------------------ 外观：壁纸 / 毛玻璃
+
+    /// <summary>应用背景壁纸、模糊、压暗与卡片不透明度。</summary>
+    public void ApplyBackdrop()
+    {
+        var img = this.FindControl<Image>("WallpaperImage");
+        var tint = this.FindControl<Border>("WallpaperTint");
+        if (img is null || tint is null) return;
+
+        var path = _app.Settings.BackgroundPath;
+        var has = !string.IsNullOrWhiteSpace(path) && File.Exists(path);
+
+        if (has)
+        {
+            try
+            {
+                using var stream = File.OpenRead(path!);
+                img.Source = new Bitmap(stream);
+                img.IsVisible = true;
+            }
+            catch
+            {
+                img.Source = null;
+                img.IsVisible = false;
+                has = false;
+            }
+        }
+        else img.IsVisible = false;
+
+        var blur = _app.Settings.BackgroundBlur;
+        img.Effect = has && blur > 0.5 ? new BlurEffect { Radius = blur } : null;
+        tint.Opacity = has ? Math.Clamp(_app.Settings.BackgroundDim, 0, 0.9) : 0;
+
+        ApplyWallpaperMotion(img, has);
+
+        if (WindowFx.UseOpaqueShell)
+        {
+            // 不透明外壳：卡片不透明，壁纸层在 RootGrid 里照常显示在内容下面。
+            // 这样既保住了「有壁纸」的观感，也避免了透明窗口把输入法弄哑。
+            WindowFx.SetSurface(this, Ui.Res("AppBrush"));
+            WindowFx.EnableAcrylic(this, false);
+            return;
+        }
+
+        // 透明外壳：有壁纸时把卡片底色变半透明，否则整块不透明会把壁纸完全挡住
+        var baseBrush = Ui.Res("AppBrush") as ISolidColorBrush;
+        var color = baseBrush?.Color ?? Colors.Black;
+        var alpha = has ? Math.Clamp(_app.Settings.PanelOpacity, 0.15, 1.0) : 1.0;
+        WindowFx.SetSurface(this, new SolidColorBrush(Color.FromArgb((byte)(alpha * 255), color.R, color.G, color.B)));
+        WindowFx.EnableAcrylic(this, _app.Settings.AcrylicBlur);
+    }
+
+    // 动态壁纸：壁纸缓慢平移 + 轻微呼吸缩放。纯变换动画，不重绘位图，几乎不占 CPU。
+    private Avalonia.Threading.DispatcherTimer? _wallTimer;
+    private double _wallPhase;
+    private void ApplyWallpaperMotion(Image img, bool has)
+    {
+        _wallTimer?.Stop();
+        _wallTimer = null;
+        img.RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative);
+
+        if (!has || !_app.Settings.DynamicWallpaper)
+        {
+            img.RenderTransform = null;
+            return;
+        }
+
+        var scale = new ScaleTransform(1.08, 1.08);
+        var move = new TranslateTransform(0, 0);
+        var group = new TransformGroup();
+        group.Children.Add(scale);
+        group.Children.Add(move);
+        img.RenderTransform = group;
+
+        _wallPhase = 0;
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        timer.Tick += (_, _) =>
+        {
+            _wallPhase += 0.0055;
+            move.X = Math.Sin(_wallPhase) * 14;
+            move.Y = Math.Cos(_wallPhase * 0.73) * 10;
+            var s = 1.08 + Math.Sin(_wallPhase * 0.41) * 0.02;
+            scale.ScaleX = s;
+            scale.ScaleY = s;
+        };
+        timer.Start();
+        _wallTimer = timer;
+    }
+
+    /// <summary>等比缩放开 / 关：开 = 窗口变大时整体放大（比例一丝不变），关 = 只缩不放。</summary>
+    public void ApplyLayoutScale()
+    {
+        if (this.FindControl<Viewbox>("ScaleHost") is { } host)
+        {
+            host.Stretch = Stretch.Uniform;
+            host.StretchDirection = _app.Settings.LayoutScale ? StretchDirection.Both : StretchDirection.DownOnly;
+        }
+    }
+
+    // ------------------------------------------------------ 游戏目录
+
+    private void OnSwitchGameDir(object? sender, RoutedEventArgs e)
+    {
+        var flyout = new MenuFlyout();
+
+        foreach (var dir in _app.Settings.GameDirs)
+        {
+            var item = new MenuItem
+            {
+                Header = new TextBlock
+                {
+                    Text = (dir == _app.CurrentGameDir ? "● " : "　") + dir,
+                    FontSize = 12,
+                },
+            };
+            var captured = dir;
+            item.Click += (_, _) => SetGameDir(captured);
+            flyout.Items.Add(item);
+        }
+
+        flyout.Items.Add(new Separator());
+
+        var add = new MenuItem { Header = "添加游戏目录…" };
+        add.Click += async (_, _) =>
+        {
+            var dir = await FilePicker.PickFolderAsync(this, "选择 .minecraft 目录");
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            if (!_app.Settings.GameDirs.Contains(dir)) _app.Settings.GameDirs.Add(dir);
+            _app.Settings.Save();
+            SetGameDir(dir);
+        };
+        flyout.Items.Add(add);
+
+        var import = new MenuItem { Header = "从其他启动器导入…" };
+        import.Click += (_, _) => _ = ImportGameAsync();
+        flyout.Items.Add(import);
+
+        if (sender is Control anchor) flyout.ShowAt(anchor);
+    }
+
+    private void SetGameDir(string dir)
+    {
+        var old = _app.CurrentGameDir;
+        if (!_app.Settings.GameDirs.Contains(dir)) _app.Settings.GameDirs.Insert(0, dir);
+        _app.Settings.GameDirs.Remove(dir);
+        _app.Settings.GameDirs.Insert(0, dir);
+        _app.Settings.Save();
+
+        if (this.FindControl<TextBlock>("GameDirText") is { } text) text.Text = dir;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _app.Instances.ScanAsync();
+                _app.Skins.Initialize(dir);
+            }
+            catch (Exception ex) { Log.Warn("GameDir", ex.Message); }
+            Dispatcher.UIThread.Post(async () =>
+            {
+                RenderAccounts();
+                if (_host?.Content is PageBase page) await page.LoadAsync();
+            });
+        });
+
+        if (!string.Equals(old, dir, StringComparison.OrdinalIgnoreCase))
+            Toast.Show(this, "已切换游戏目录", ToastKind.Info);
+    }
+
+    private async Task ImportGameAsync()
+    {
+        var dialog = new Views.Dialogs.ImportGameDialog(_app);
+        await dialog.ShowDialog(this);
+        if (dialog.Succeeded)
+        {
+            RenderAccounts();
+            if (_host?.Content is PageBase page) await page.LoadAsync();
+        }
+    }
+
+    /// <summary>侧边栏加号：直接安装 / 导入版本（版本粒度，可复制或引用原位置）。</summary>
+    public async void OnAddGame(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var imported = await Views.Dialogs.AddGameDialog.ShowAndRunAsync(this, _app);
+            if (imported is not null)
+            {
+                if (_host?.Content is PageBase page) await page.LoadAsync();
+                if (_app.Settings.SelectedInstance != imported.Name)
+                {
+                    _app.Settings.SelectedInstance = imported.Name;
+                    _app.Settings.Save();
+                }
+                Toast.Show(this, $"已添加 {imported.DisplayName ?? imported.Name}", ToastKind.Success);
+                Navigate(NavKey.Instances);
+            }
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "添加失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    public async Task OpenInstallGameAsync(string? presetVersion = null)
+    {
+        try
+        {
+            var dialog = new CreateInstanceDialog(_app) { PresetVersion = presetVersion };
+            await dialog.ShowDialog(this);
+            if (dialog.Outcome is { } outcome)
+            {
+                await _app.Instances.ScanAsync();
+                if (_host?.Content is PageBase page) await page.LoadAsync();
+                Toast.Show(this, $"已安装 {outcome.InstalledId}", ToastKind.Success);
+            }
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "安装失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    private void OnClosing(object? sender, WindowClosingEventArgs e)
+    {
+        try
+        {
+            // 最大化状态下保存「还原后」的尺寸，否则下次启动会直接铺满全屏
+            var restore = WindowFx.RestoreBoundsOf(this);
+            _app.Settings.WindowWidth = (int)(restore?.Width > 400 ? restore.Value.Width : Width);
+            _app.Settings.WindowHeight = (int)(restore?.Height > 300 ? restore.Value.Height : Height);
+            _app.Settings.Save();
+            _app.Downloads.CancelAll();
+        }
+        catch { }
+
+        // 兜底：管理着 Java 子进程的应用偶尔会因后台任务卡住而关不掉窗口，
+        // 这里在关闭 8 秒后强制退出，避免留下占着可执行文件的僵尸进程。
+        _ = Task.Delay(TimeSpan.FromSeconds(8)).ContinueWith(_ =>
+        {
+            Log.Warn("App", "关闭超时，强制退出");
+            Environment.Exit(0);
+        });
+    }
+}

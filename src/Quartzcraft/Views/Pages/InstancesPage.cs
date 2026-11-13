@@ -1,0 +1,1797 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Quartzcraft.Core;
+using Quartzcraft.Models;
+using Quartzcraft.Services;
+using Quartzcraft.Views.Dialogs;
+
+namespace Quartzcraft.Views.Pages;
+
+/// <summary>实例库：左侧实例卡片列表，右侧实例详情（概览 / 世界 / 资源包 / 光影 / 模组 / 日志 / 截图 / 服务器 / 联机）。</summary>
+public sealed class InstancesPage : PageBase
+{
+    private readonly StackPanel _listPanel = new() { Spacing = 8 };
+    private readonly Border _detailPanel = new() { Classes = { "card" }, Padding = new Thickness(0) };
+    private readonly TextBox _search = new() { Watermark = "搜索实例…", MinHeight = 34 };
+    private McInstance? _selected;
+    private int _tabIndex;
+    private readonly StackPanel _detailContent = new() { Spacing = 14 };
+    private readonly ScrollViewer _detailScroll;
+    private Control? _emptyView;
+
+    private static readonly (string Title, string Icon)[] Tabs =
+    {
+        ("概览", Ico.Cube), ("世界", Ico.Globe), ("资源包", Ico.Layers), ("光影", Ico.Sparkle),
+        ("模组", Ico.Mod), ("日志", Ico.Console), ("截图", Ico.Camera), ("服务器", Ico.Server), ("联机", Ico.Users),
+    };
+
+    /// <summary>标签标题（截图文件名要用）。</summary>
+    public static string TabTitle(int index) =>
+        index >= 0 && index < Tabs.Length ? Tabs[index].Title : index.ToString();
+
+    /// <summary>开发用：切到指定子页并等待渲染完成。</summary>
+    public async Task ShowTabForShotsAsync(int index)
+    {
+        _tabIndex = Math.Clamp(index, 0, Tabs.Length - 1);
+        await RenderDetailAsync();
+    }
+
+    public InstancesPage(AppServices app, MainWindow shell) : base(app, shell)
+    {
+        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("352,*") };
+
+        var listScroll = new ScrollViewer { Content = _listPanel, Padding = new Thickness(24, 4, 12, 24) };
+        var left = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
+        left.Children.Add(BuildLeftHeader());
+        Grid.SetRow(listScroll, 1);
+        left.Children.Add(listScroll);
+        root.Children.Add(left);
+
+        var detailScroll = new ScrollViewer { Content = _detailContent, Padding = new Thickness(4) };
+        _detailScroll = detailScroll;
+        _detailPanel.Child = detailScroll;
+        var right = new Border
+        {
+            Background = Ui.Res("PanelBrush"),
+            CornerRadius = new CornerRadius(18),
+            Margin = new Thickness(6, 8, 24, 24),
+            Child = _detailPanel,
+        };
+        Grid.SetColumn(right, 1);
+        root.Children.Add(right);
+
+        Content = root;
+        _search.TextChanged += (_, _) => _ = RenderListAsync();
+    }
+
+    private Control BuildLeftHeader()
+    {
+        var panel = new StackPanel { Spacing = 10, Margin = new Thickness(24, 8, 12, 10) };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        var title = new StackPanel { Spacing = 2 };
+        title.Children.Add(new TextBlock { Text = "实例库", FontSize = 22, FontWeight = FontWeight.Bold });
+        title.Children.Add(new TextBlock { Text = "每个实例都有独立的世界、模组与设置", FontSize = 12, Foreground = Ui.Res("TextSecondaryBrush") });
+        row.Children.Add(title);
+
+        var create = new Button
+        {
+            Classes = { "primary" },
+            Padding = new Thickness(12, 8),
+            Margin = new Thickness(0, 0, 6, 0),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                Children =
+                {
+                    Ui.Icon(Ico.Plus, 14, "TextPrimaryBrush"),
+                    new TextBlock { Text = "新建", FontSize = 12.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White },
+                },
+            },
+        };
+        ToolTip.SetTip(create, "新建实例");
+        create.Click += async (_, _) => await CreateInstanceAsync();
+        Grid.SetColumn(create, 1);
+        row.Children.Add(create);
+
+        var more = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.More, 18) };
+        ToolTip.SetTip(more, "更多操作");
+        more.Click += (_, _) => ShowMoreMenu(more);
+        Grid.SetColumn(more, 2);
+        row.Children.Add(more);
+        panel.Children.Add(row);
+        panel.Children.Add(_search);
+        return panel;
+    }
+
+    private void ShowMoreMenu(Button anchor)
+    {
+        var menu = new MenuFlyout();
+        var addFolder = new MenuItem { Header = "添加游戏目录…" };
+        addFolder.Click += (_, _) => _ = AddGameDirAsync();
+        menu.Items.Add(addFolder);
+        var import = new MenuItem { Header = "导入实例压缩包…" };
+        import.Click += (_, _) => _ = ImportInstanceAsync();
+        menu.Items.Add(import);
+        var modpack = new MenuItem { Header = "导入整合包（.mrpack / CurseForge）…" };
+        modpack.Click += (_, _) => _ = ImportModpackAsync();
+        menu.Items.Add(modpack);
+        var refresh = new MenuItem { Header = "重新扫描" };
+        refresh.Click += (_, _) => _ = RefreshAsync();
+        menu.Items.Add(refresh);
+        menu.Items.Add(new Separator());
+        var open = new MenuItem { Header = "打开游戏目录" };
+        open.Click += (_, _) => global::Quartzcraft.App.OpenUrl(App.CurrentGameDir);
+        menu.Items.Add(open);
+        menu.ShowAt(anchor);
+    }
+
+    public override async Task LoadAsync()
+    {
+        await RefreshAsync();
+    }
+
+    public async Task RefreshAsync()
+    {
+        await App.Instances.ScanAsync();
+        App.Servers.Discover();
+        if (_selected is not null)
+            _selected = App.Instances.Find(_selected.GameDir, _selected.Name) ?? App.Instances.Instances.FirstOrDefault();
+        _selected ??= App.Instances.Instances.FirstOrDefault();
+        await RenderListAsync();
+        await RenderDetailAsync();
+    }
+
+    public async Task OpenInstanceAsync(McInstance instance)
+    {
+        _selected = App.Instances.Find(instance.GameDir, instance.Name) ?? instance;
+        _tabIndex = 0;
+        await RenderListAsync();
+        await RenderDetailAsync();
+    }
+
+    public void RefreshConsole()
+    {
+        if (_tabIndex == 5) _ = RenderDetailAsync();
+    }
+
+    // ---------------------------------------------------------------- 列表
+
+    private async Task RenderListAsync()
+    {
+        _listPanel.Children.Clear();
+        var keyword = _search.Text?.Trim() ?? "";
+        var instances = App.Instances.Instances
+            .Where(i => string.IsNullOrEmpty(keyword)
+                        || i.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                        || (i.DisplayName ?? "").Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (instances.Count == 0)
+        {
+            _listPanel.Children.Add(Ui.Card(Ui.EmptyState(Ico.Library, "没有实例",
+                "创建一个原版实例开始，下载器会自动补齐所有游戏文件。",
+                "新建实例", b => { _ = CreateInstanceAsync(); }), "14"));
+            return;
+        }
+
+        foreach (var instance in instances)
+            _listPanel.Children.Add(Card(instance));
+        await Task.CompletedTask;
+    }
+
+    private Control Card(McInstance instance)
+    {
+        var isSelected = _selected is not null && _selected.Name == instance.Name && _selected.GameDir == instance.GameDir;
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+
+        Control iconView = instance.IconPath is { } icon && File.Exists(icon) && ImageUtil.Load(icon) is { } bmp
+            ? new Image { Source = bmp, Stretch = Stretch.Uniform, Margin = new Thickness(4) }
+            : Ui.Icon(Ico.Cube, 22, "AccentBrush");
+
+        var iconBox = new Border
+        {
+            Width = 46,
+            Height = 46,
+            CornerRadius = new CornerRadius(12),
+            Background = Ui.Res("AccentBrushSofter"),
+            BorderBrush = Ui.Res("BorderBrushSoft"),
+            BorderThickness = new Thickness(1),
+            Child = iconView,
+        };
+        grid.Children.Add(iconBox);
+
+        var text = new StackPanel { Spacing = 4, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock
+        {
+            Text = instance.DisplayName ?? instance.Name,
+            FontSize = 13.5,
+            FontWeight = FontWeight.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        meta.Children.Add(MiniTag(instance.LoaderText, "AccentBrush", "AccentBrushSofter"));
+        meta.Children.Add(MiniTag(Ui.Ellipsis(instance.Name, 16), "TextSecondaryBrush", "PanelBrush"));
+        text.Children.Add(meta);
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(text);
+
+        var running = App.Launch.IsRunningInstance(instance);
+        var play = new Button
+        {
+            Classes = { "icon" },
+            Width = 30,
+            Height = 30,
+            Content = Ui.Icon(running ? Ico.Stop : Ico.Play, 13, running ? "DangerBrush" : "AccentBrush"),
+        };
+        ToolTip.SetTip(play, running ? "结束游戏" : "启动");
+        play.Click += async (_, _) =>
+        {
+            _selected = instance;
+            await RenderDetailAsync();
+            await Shell.ToggleGameAsync(instance);
+        };
+        Grid.SetColumn(play, 2);
+        grid.Children.Add(play);
+
+        var card = new Border
+        {
+            Classes = { "card" },
+            Padding = new Thickness(10),
+            CornerRadius = new CornerRadius(14),
+            Background = isSelected ? Ui.Res("AccentBrushSofter") : Ui.Res("PanelBrush"),
+            BorderBrush = isSelected ? Ui.Res("AccentBrush") : Ui.Res("BorderBrushSoft"),
+            Child = grid,
+        };
+        card.Cursor = new Cursor(StandardCursorType.Hand);
+        card.PointerPressed += async (_, e) =>
+        {
+            if (e.GetCurrentPoint(card).Properties.IsLeftButtonPressed)
+            {
+                _selected = instance;
+                App.Settings.SelectedInstance = instance.Name;
+                App.Settings.Save();
+                await RenderListAsync();
+                await RenderDetailAsync();
+            }
+        };
+        return card;
+    }
+
+    private static Border MiniTag(string text, string fgKey, string bgKey) => new()
+    {
+        Background = Ui.Res(bgKey),
+        CornerRadius = new CornerRadius(5),
+        Padding = new Thickness(5, 1),
+        Child = new TextBlock { Text = text, FontSize = 10.5, Foreground = Ui.Res(fgKey), VerticalAlignment = VerticalAlignment.Center },
+    };
+
+    // ---------------------------------------------------------------- 详情
+
+    private async Task RenderDetailAsync()
+    {
+        _detailContent.Children.Clear();
+        if (_selected is null)
+        {
+            _emptyView ??= new ScrollViewer { Content = Ui.EmptyState(Ico.Cube, "选择一个实例", "左侧列表中选择实例查看详情。") };
+            _detailPanel.Child = _emptyView;
+            return;
+        }
+        _detailPanel.Child = _detailScroll;
+
+        var instance = _selected;
+        _detailContent.Children.Add(BuildDetailHeader(instance));
+        _detailContent.Children.Add(BuildTabBar());
+        _detailContent.Children.Add(new Border { Classes = { "hairline" } });
+
+        try
+        {
+            var body = _tabIndex switch
+            {
+                1 => WorldTab(instance),
+                2 => TextureTab(instance, "resourcepacks", "资源包"),
+                3 => TextureTab(instance, "shaderpacks", "光影"),
+                4 => ModTab(instance),
+                5 => LogTab(instance),
+                6 => ScreenshotTab(instance),
+                7 => InstanceServerTab(instance),
+                8 => InstanceLinkTab(instance),
+                _ => OverviewTab(instance),
+            };
+            _detailContent.Children.Add(body);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Instances", $"渲染实例详情失败：{ex.Message}");
+            _detailContent.Children.Add(Ui.Wrap("加载失败：" + ex.Message, 12, "DangerBrush"));
+        }
+        await Task.CompletedTask;
+    }
+
+    private Control BuildDetailHeader(McInstance instance)
+    {
+        // 改成上下两层：标题/标签占满一行，操作按钮另起一行右对齐。
+        // 原来标题和「启动」按钮在同一 Grid 行里抢宽度，右侧详情区只有 ~400px 时，
+        // 标题会被挤成「1.21.11...」，看着像名字丢了。
+        var root = new StackPanel { Spacing = 4, Margin = new Thickness(22, 16, 22, 8) };
+
+        root.Children.Add(new TextBlock
+        {
+            Text = instance.DisplayName ?? instance.Name,
+            FontSize = 20,
+            FontWeight = FontWeight.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+        });
+
+        var tagRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        tagRow.Children.Add(MiniTag(instance.LoaderText, "AccentBrush", "AccentBrushSofter"));
+        tagRow.Children.Add(MiniTag(instance.Type == "release" ? "正式版" : instance.Type, "TextSecondaryBrush", "Panel2Brush"));
+        root.Children.Add(tagRow);
+
+        root.Children.Add(new TextBlock
+        {
+            Text = $"{instance.Name}  ·  {(instance.LastModified is { } lm ? "最近活动 " + Fmt.TimeAgo(lm) : "未记录")}",
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
+        });
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 8, 0, 0),
+        };
+
+        var folder = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Folder, 17) };
+        ToolTip.SetTip(folder, "打开实例目录");
+        folder.Click += (_, _) => global::Quartzcraft.App.OpenUrl(instance.Dir);
+        actions.Children.Add(folder);
+
+        var pin = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Heart, 17, App.Recent.IsPinned($"instance|{instance.GameDir}|{instance.Name}|") ? "AccentBrush" : "TextSecondaryBrush") };
+        ToolTip.SetTip(pin, "固定到首页");
+        pin.Click += (_, _) =>
+        {
+            App.Recent.TogglePin(new RecentEntry { Kind = "instance", GameDir = instance.GameDir, Instance = instance.Name, Target = "", Title = instance.DisplayName ?? instance.Name, Subtitle = instance.Name });
+            _ = RenderDetailAsync();
+        };
+        actions.Children.Add(pin);
+
+        var edit = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Edit, 16) };
+        ToolTip.SetTip(edit, "编辑实例信息");
+        edit.Click += async (_, _) => await EditInstanceAsync(instance);
+        actions.Children.Add(edit);
+
+        var more = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.More, 18) };
+        ToolTip.SetTip(more, "更多");
+        more.Click += (_, _) => ShowInstanceMenu(more, instance);
+        actions.Children.Add(more);
+
+        var running = App.Launch.IsRunningInstance(instance);
+        var launch = new Button
+        {
+            Classes = { "primary" },
+            Padding = new Thickness(18, 9),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 7,
+                Children =
+                {
+                    Ui.Icon(running ? Ico.Stop : Ico.Play, 14, "TextPrimaryBrush"),
+                    new TextBlock
+                    {
+                        Text = running ? "结束游戏" : "启动",
+                        FontWeight = FontWeight.Bold,
+                        Foreground = Brushes.White,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    },
+                },
+            },
+        };
+        if (running) launch.Background = Ui.Res("DangerBrush");
+        launch.Click += async (_, _) => await Shell.ToggleGameAsync(instance);
+        actions.Children.Add(launch);
+
+        root.Children.Add(actions);
+        return root;
+    }
+
+    private Control BuildTabBar()
+    {
+        var wrap = new WrapPanel { Margin = new Thickness(18, 0, 18, 0) };
+        for (var i = 0; i < Tabs.Length; i++)
+        {
+            var index = i;
+            var selected = index == _tabIndex;
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            content.Children.Add(Ui.Icon(Tabs[i].Icon, 14, selected ? "AccentBrush" : "TextMutedBrush"));
+            content.Children.Add(new TextBlock
+            {
+                Text = Tabs[i].Title,
+                FontSize = 12.5,
+                Foreground = selected ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush"),
+                FontWeight = selected ? FontWeight.SemiBold : FontWeight.Normal,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var button = new Button
+            {
+                Content = content,
+                Classes = { "ghost" },
+                Padding = new Thickness(10, 7),
+                Margin = new Thickness(0, 0, 2, 0),
+                Background = selected ? Ui.Res("AccentBrushSofter") : Brushes.Transparent,
+            };
+            button.Click += async (_, _) =>
+            {
+                _tabIndex = index;
+                await RenderDetailAsync();
+            };
+            wrap.Children.Add(button);
+        }
+        return wrap;
+    }
+
+    private void ShowInstanceMenu(Button anchor, McInstance instance)
+    {
+        var menu = new MenuFlyout();
+        void Add(string header, Func<Task> action)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) => _ = action();
+            menu.Items.Add(item);
+        }
+
+        Add("重命名", () => RenameAsync(instance));
+        Add("复制实例", () => DuplicateAsync(instance));
+        Add("导出为压缩包", () => ExportAsync(instance));
+        Add("升级到新版本…", () => UpgradeAsync(instance));
+        Add("实例设置", () => EditInstanceAsync(instance));
+        menu.Items.Add(new Separator());
+        Add("打开实例目录", () =>
+        {
+            global::Quartzcraft.App.OpenUrl(instance.Dir);
+            return Task.CompletedTask;
+        });
+        menu.Items.Add(new Separator());
+        Add("删除实例", () => DeleteAsync(instance));
+        menu.ShowAt(anchor);
+    }
+
+    // ---------------------------------------------------------------- 概览
+
+    private Control OverviewTab(McInstance instance)
+    {
+        var stack = new StackPanel { Spacing = 14, Margin = new Thickness(22, 0, 22, 22) };
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+        var java = App.Java.Cached;
+
+        var left = new StackPanel { Spacing = 10 };
+        left.Children.Add(InfoRow("游戏版本", instance.InheritsFrom ?? instance.VersionId));
+        left.Children.Add(InfoRow("加载器", instance.LoaderText));
+        left.Children.Add(InfoRow("实例目录", instance.Dir));
+        left.Children.Add(InfoRow("占用空间", Fmt.Size(instance.SizeBytes)));
+        left.Children.Add(InfoRow("需要 Java", instance.JavaVersion ?? "未声明"));
+        left.Children.Add(InfoRow("可用 Java", java.Count == 0 ? "未检测到" : string.Join(" / ", java.Select(j => j.Major).Distinct().OrderBy(v => v).Select(v => "Java " + v))));
+        grid.Children.Add(left);
+
+        var right = new StackPanel { Spacing = 10 };
+        right.Children.Add(InfoRow("内存上限", $"{instance.MemoryMb ?? App.Settings.MaxMemoryMb} MB"));
+        right.Children.Add(InfoRow("隔离模式", instance.Isolated ? "已开启" : "关闭（与游戏根目录共用资源）"));
+        right.Children.Add(InfoRow("默认服务器", string.IsNullOrEmpty(instance.ServerAddress) ? "未设置" : instance.ServerAddress!));
+        right.Children.Add(InfoRow("描述", string.IsNullOrEmpty(instance.Description) ? "—" : instance.Description!));
+        right.Children.Add(InfoRow("游戏根目录", instance.GameDir));
+        Grid.SetColumn(right, 1);
+        right.Margin = new Thickness(18, 0, 0, 0);
+        grid.Children.Add(right);
+        stack.Children.Add(Ui.Card(grid, "16"));
+
+        var quick = new WrapPanel();
+        quick.Children.Add(QuickTile(Ico.Mod, "模组管理", "启用 / 禁用 / 安装", () => { _tabIndex = 4; _ = RenderDetailAsync(); }));
+        quick.Children.Add(QuickTile(Ico.Globe, "世界", "世界设置 · 进游戏", () => { _tabIndex = 1; _ = RenderDetailAsync(); }));
+        quick.Children.Add(QuickTile(Ico.Camera, "截图", "浏览与复制", () => { _tabIndex = 6; _ = RenderDetailAsync(); }));
+        quick.Children.Add(QuickTile(Ico.Server, "本地服务器", "创建 / 控制台", () => { _tabIndex = 7; _ = RenderDetailAsync(); }));
+        quick.Children.Add(QuickTile(Ico.Users, "联机", "陶瓦联机开房", () => { _tabIndex = 8; _ = RenderDetailAsync(); }));
+        quick.Children.Add(QuickTile(Ico.Trend, "升级版本", "自动迁移世界与模组", () => _ = UpgradeAsync(instance)));
+        stack.Children.Add(quick);
+
+        // 常用目录 + 启动参数摘要（顺便让概览页不留大片空白）
+        var shortcuts = new StackPanel { Spacing = 10 };
+        shortcuts.Children.Add(new TextBlock { Text = "常用目录", FontSize = 13, FontWeight = FontWeight.SemiBold });
+        var dirRow = new WrapPanel();
+        foreach (var (sub, label) in new[] { ("mods", "模组"), ("saves", "存档"), ("resourcepacks", "资源包"), ("shaderpacks", "光影"), ("config", "配置"), ("logs", "日志") })
+        {
+            var folder = Path.Combine(instance.Dir, sub);
+            dirRow.Children.Add(Ui.Button(label, _ => global::Quartzcraft.App.OpenUrl(folder), icon: Ui.Icon(Ico.Folder, 13)));
+        }
+        shortcuts.Children.Add(dirRow);
+
+        var args = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
+        var jvm = instance.JvmArgsOverride.Count > 0 ? string.Join(' ', instance.JvmArgsOverride) : App.Settings.JvmArgs;
+        args.Children.Add(new TextBlock { Text = "启动参数摘要", FontSize = 12, Foreground = Ui.Res("TextMutedBrush") });
+        args.Children.Add(new TextBlock
+        {
+            Text = $"内存 {instance.MemoryMb ?? App.Settings.MaxMemoryMb} MB · {Ui.Ellipsis(jvm, 120)}",
+            FontSize = 11,
+            Foreground = Ui.Res("TextSecondaryBrush"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        shortcuts.Children.Add(args);
+        stack.Children.Add(Ui.Card(shortcuts, "16"));
+
+        return stack;
+    }
+
+    private Control QuickTile(string icon, string title, string subtitle, Action onClick)
+    {
+        var content = new StackPanel { Spacing = 6, Width = 168 };
+        content.Children.Add(new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(10),
+            Background = Ui.Res("AccentBrushSofter"),
+            Child = Ui.Icon(icon, 17, "AccentBrush"),
+        });
+        content.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold });
+        content.Children.Add(new TextBlock { Text = subtitle, FontSize = 11, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap });
+        var card = new Border { Classes = { "card", "hovercard" }, Child = content, Margin = new Thickness(0, 0, 10, 10), Padding = new Thickness(14) };
+        card.Cursor = new Cursor(StandardCursorType.Hand);
+        card.PointerPressed += (_, _) => onClick();
+        return card;
+    }
+
+    /// <summary>
+    /// 概览里的一行「标签 : 值」。
+    ///
+    /// 值必须能换行，不能只靠省略号：两栏并排时右侧详情区只有 ~400px，
+    /// 路径类内容（D:\.minecraft\versions\1.21.11-Fabric 0.19.3）用省略号截断后
+    /// 只剩 "D:\mine..."，等于什么都没说。宁可占两行也要把关键信息露出来。
+    /// </summary>
+    private static Control InfoRow(string label, string value)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("88,*") };
+        grid.Children.Add(new TextBlock
+        {
+            Text = label,
+            FontSize = 12,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 1, 8, 0),
+            TextWrapping = TextWrapping.NoWrap,
+        });
+        var v = new TextBlock
+        {
+            Text = value,
+            FontSize = 12.5,
+            Foreground = Ui.Res("TextPrimaryBrush"),
+            // 换行 + 断词：路径里的长串也能折到下一行
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Top,
+            // 极长的单段（无空格的路径）也允许被强制断开
+            TextTrimming = TextTrimming.None,
+        };
+        ToolTip.SetTip(v, value);
+        Grid.SetColumn(v, 1);
+        grid.Children.Add(v);
+        return grid;
+    }
+
+    // ---------------------------------------------------------------- 世界
+
+    private Control WorldTab(McInstance instance)
+    {
+        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
+        var worlds = App.Worlds.Scan(instance);
+
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        header.Children.Add(new TextBlock
+        {
+            Text = $"共 {worlds.Count} 个世界  ·  读取真实的游戏模式、难度与种子",
+            FontSize = 12,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var open = Ui.Button("打开存档文件夹", _ => global::Quartzcraft.App.OpenUrl(Path.Combine(instance.ContentRoot, "saves")), icon: Ui.Icon(Ico.Folder, 14));
+        Grid.SetColumn(open, 1);
+        header.Children.Add(open);
+        stack.Children.Add(header);
+
+        if (worlds.Count == 0)
+        {
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Globe, "还没有世界", "进入游戏创建一个世界后，这里会显示世界信息、游戏模式与种子。"), "16"));
+            return stack;
+        }
+
+        var wrap = new WrapPanel();
+        foreach (var world in worlds)
+            wrap.Children.Add(WorldCard(instance, world));
+        stack.Children.Add(wrap);
+        return stack;
+    }
+
+    private Control WorldCard(McInstance instance, WorldService.WorldInfo world)
+    {
+        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("72,*") };
+        Control icon = File.Exists(world.IconPath) && ImageUtil.LoadThumbnail(world.IconPath, 128) is { } thumb
+            ? new Image { Source = thumb, Stretch = Stretch.Uniform }
+            : Ui.Icon(Ico.Globe, 30, "AccentBrush");
+
+        content.Children.Add(new Border
+        {
+            Width = 64,
+            Height = 64,
+            CornerRadius = new CornerRadius(10),
+            Background = Ui.Res("Panel2Brush"),
+            ClipToBounds = true,
+            Child = icon,
+        });
+
+        var info = new StackPanel { Spacing = 5, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(new TextBlock { Text = world.Name, FontSize = 13.5, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 300 });
+        var meta = new WrapPanel();
+        if (world.Version is { } ver) meta.Children.Add(MiniTag(ver, "TextSecondaryBrush", "PanelBrush"));
+        if (world.GameMode is { } gm) meta.Children.Add(MiniTag(gm, "AccentBrush", "AccentBrushSofter"));
+        if (world.Difficulty is { } df) meta.Children.Add(MiniTag(df, "TextSecondaryBrush", "PanelBrush"));
+        if (world.AllowCommands) meta.Children.Add(MiniTag("允许作弊", "WarningBrush", "PanelBrush"));
+        if (world.Hardcore) meta.Children.Add(MiniTag("极限", "DangerBrush", "PanelBrush"));
+        info.Children.Add(meta);
+        info.Children.Add(new TextBlock
+        {
+            Text = $"最近游玩 {Fmt.TimeAgo(world.LastPlayed)} · {Fmt.Size(world.SizeBytes)} · 种子 {world.Seed}",
+            FontSize = 11,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 320,
+        });
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 4, 0, 0) };
+        var play = new Button { Classes = { "sm" }, Content = new TextBlock { Text = "进入", FontSize = 11.5 } };
+        play.Click += async (_, _) =>
+        {
+            App.Recent.RecordWorld(instance, world.Folder, world.Name, world.Version);
+            await Shell.LaunchAsync(instance, new LaunchOptions { QuickPlayWorld = world.Folder });
+        };
+        buttons.Children.Add(play);
+
+        var settings = new Button { Classes = { "sm" }, Content = new TextBlock { Text = "世界设置", FontSize = 11.5 } };
+        settings.Click += async (_, _) => await OpenWorldSettingsAsync(instance, world);
+        buttons.Children.Add(settings);
+
+        var more = new Button { Classes = { "sm" }, Content = Ui.Icon(Ico.More, 14) };
+        more.Click += (_, _) =>
+        {
+            var menu = new MenuFlyout();
+            var openDir = new MenuItem { Header = "打开目录" };
+            openDir.Click += (_, _) => global::Quartzcraft.App.OpenUrl(world.Path);
+            menu.Items.Add(openDir);
+            var copy = new MenuItem { Header = "复制世界" };
+            copy.Click += (_, _) =>
+            {
+                WorldService.CopyWorld(world.Path);
+                _ = RenderDetailAsync();
+            };
+            menu.Items.Add(copy);
+            var delete = new MenuItem { Header = "删除（回收站）" };
+            delete.Click += async (_, _) =>
+            {
+                if (await ConfirmDialog.ShowAsync(Shell, "删除世界", $"确定把「{world.Name}」移入回收站吗？", "删除"))
+                {
+                    WorldService.DeleteWorld(world.Path);
+                    Toast.Show(this, "世界已移入回收站", ToastKind.Success);
+                    await RenderDetailAsync();
+                }
+            };
+            menu.Items.Add(delete);
+            menu.ShowAt(more);
+        };
+        buttons.Children.Add(more);
+        info.Children.Add(buttons);
+        Grid.SetColumn(info, 1);
+        content.Children.Add(info);
+
+        return new Border
+        {
+            Classes = { "card", "hovercard" },
+            Width = 420,
+            Margin = new Thickness(0, 0, 12, 12),
+            Padding = new Thickness(14),
+            Child = content,
+        };
+    }
+
+    private async Task OpenWorldSettingsAsync(McInstance instance, WorldService.WorldInfo world)
+    {
+        try
+        {
+            var settings = App.Worlds.ReadSettings(world.Path);
+            var dialog = new WorldSettingsDialog(App, settings);
+            await dialog.ShowDialog(Shell);
+            if (dialog.Saved)
+            {
+                Toast.Show(this, "世界设置已保存（已自动备份 level.dat.bak）", ToastKind.Success);
+                await RenderDetailAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, ex.Message, ToastKind.Error);
+        }
+    }
+
+    // ---------------------------------------------------------------- 资源包 / 光影
+
+    private Control TextureTab(McInstance instance, string subDir, string label)
+    {
+        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
+        var packs = App.Textures.ScanPacks(instance, subDir)
+            .Where(p => subDir == "resourcepacks" || p.Kind == "shader" || p.Path.Contains("shader", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var dir = Path.Combine(instance.ContentRoot, subDir);
+
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto") };
+        header.Children.Add(new TextBlock
+        {
+            Text = $"共 {packs.Count} 个{label}，{packs.Count(p => p.Enabled)} 个已启用",
+            FontSize = 12,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var open = Ui.Button("打开文件夹", _ => global::Quartzcraft.App.OpenUrl(dir), icon: Ui.Icon(Ico.Folder, 14));
+        Grid.SetColumn(open, 1);
+        header.Children.Add(open);
+
+        var update = Ui.Button("检查更新", b => { _ = CheckPackUpdatesAsync(instance, subDir, label); },
+            icon: Ui.Icon(Ico.Refresh, 14));
+        ToolTip.SetTip(update, "按安装记录与包内元信息比对 Modrinth 上的最新版本");
+        Grid.SetColumn(update, 2);
+        update.Margin = new Thickness(8, 0, 0, 0);
+        header.Children.Add(update);
+
+        var add = Ui.Button("安装", b => { _ = InstallPackAsync(instance, subDir); }, accent: true, icon: Ui.Icon(Ico.Plus, 14, "TextPrimaryBrush"));
+        Grid.SetColumn(add, 3);
+        add.Margin = new Thickness(8, 0, 0, 0);
+        header.Children.Add(add);
+        stack.Children.Add(header);
+
+        if (packs.Count == 0)
+        {
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Layers, $"没有{label}",
+                $"把 .zip 文件放进 {subDir} 文件夹即可，也可以点「安装」直接导入。"), "16"));
+            return stack;
+        }
+
+        foreach (var pack in packs)
+            stack.Children.Add(PackRow(instance, pack, subDir));
+        return stack;
+    }
+
+    /// <summary>
+    /// 单个资源包 / 光影包的一行：包图标 + 名称 + 格式 + 开关 + 删除。
+    /// 图标优先用包里自带的 pack.png（大多数资源包都会带），没有才回落到内置图标。
+    /// </summary>
+    private Control PackRow(McInstance instance, TextureService.PackInfo pack, string subDir)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+
+        var iconBox = new Border
+        {
+            Width = 44,
+            Height = 44,
+            CornerRadius = new CornerRadius(11),
+            Background = Ui.Res("AccentBrushSofter"),
+            ClipToBounds = true,
+            Child = Ui.Icon(pack.Kind == "shader" ? Ico.Sparkle : Ico.Layers, 18, "AccentBrush"),
+        };
+        if (pack.Thumbnail is { } thumb)
+        {
+            var img = new Image { Source = thumb, Stretch = Stretch.UniformToFill, Width = 44, Height = 44 };
+            Avalonia.Media.RenderOptions.SetBitmapInterpolationMode(img, Avalonia.Media.Imaging.BitmapInterpolationMode.HighQuality);
+            iconBox.Child = img;
+        }
+        grid.Children.Add(iconBox);
+
+        var info = new StackPanel { Spacing = 3, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(new TextBlock { Text = Ui.Ellipsis(pack.Name, 48), FontSize = 13, FontWeight = FontWeight.SemiBold });
+
+        var metaParts = new List<string> { pack.FileName, Fmt.Size(pack.SizeBytes) };
+        if (pack.PackFormat is { } f) metaParts.Add($"格式 {f}");
+        if (pack.DeclaredVersionRange is { } range) metaParts.Add(range);
+        info.Children.Add(new TextBlock
+        {
+            Text = string.Join(" · ", metaParts),
+            FontSize = 11,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 460,
+        });
+        Grid.SetColumn(info, 1);
+        grid.Children.Add(info);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var toggle = new ToggleSwitch { IsChecked = pack.Enabled, OnContent = "", OffContent = "" };
+        toggle.IsCheckedChanged += (_, _) =>
+        {
+            var want = toggle.IsChecked == true;
+            if (want == pack.Enabled) return;
+            TextureService.SetEnabled(pack, want);
+            Toast.Show(this, want ? "已启用" : "已禁用", ToastKind.Info, 1600);
+            _ = RenderDetailAsync();
+        };
+        actions.Children.Add(toggle);
+
+        // 单个包的「检查更新」：只查这一个，结果直接弹出来
+        var update = new Button { Classes = { "sm" }, Padding = new Thickness(9, 4) };
+        update.Content = new TextBlock { Text = "更新", FontSize = 11.5 };
+        update.Click += async (_, _) => await CheckSinglePackAsync(instance, pack, subDir);
+        actions.Children.Add(update);
+
+        var del = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Trash, 15, "DangerBrush") };
+        ToolTip.SetTip(del, "删除（回收站）");
+        del.Click += async (_, _) =>
+        {
+            if (await ConfirmDialog.ShowAsync(Shell, "删除", $"确定删除「{pack.FileName}」？", "删除"))
+            {
+                App.Updater.Forget(instance, pack.FileName, subDir == "shaderpacks" ? "shader" : "resourcepack");
+                IoEx.MoveToRecycleBin(pack.Path);
+                await RenderDetailAsync();
+            }
+        };
+        actions.Children.Add(del);
+        Grid.SetColumn(actions, 2);
+        grid.Children.Add(actions);
+
+        return new Border { Classes = { "card2" }, Child = grid, Opacity = pack.Enabled ? 1 : 0.62 };
+    }
+
+    private async Task CheckSinglePackAsync(McInstance instance, TextureService.PackInfo pack, string subDir)
+    {
+        var kind = subDir == "shaderpacks" ? "shader" : "resourcepack";
+        try
+        {
+            var all = await App.Updater.CheckAsync(instance, kind);
+            var hit = all.FirstOrDefault(c => string.Equals(c.FileName, pack.FileName, StringComparison.OrdinalIgnoreCase));
+            if (hit is null)
+            {
+                Toast.Show(this, "没有在检查结果里找到这个文件", ToastKind.Info);
+                return;
+            }
+            if (!hit.Identified)
+            {
+                Toast.Show(this, $"{pack.Name}：{hit.Note}", ToastKind.Info, 7000);
+                return;
+            }
+            if (!hit.HasUpdate)
+            {
+                Toast.Show(this, $"{pack.Name} 已是最新（{hit.CurrentVersionLabel}）", ToastKind.Success, 4000);
+                return;
+            }
+            var ok = await ConfirmDialog.ShowAsync(Shell, "发现新版本",
+                $"{hit.Title}\n当前 {hit.CurrentVersionLabel} → 最新 {hit.LatestVersionLabel}\n\n现在更新吗？旧文件会被替换，失败会自动回滚。",
+                "更新");
+            if (!ok) return;
+            var result = await App.Updater.ApplyAsync(instance, hit);
+            Toast.Show(this, result.Message, result.Ok ? ToastKind.Success : ToastKind.Error, 6000);
+            await RenderDetailAsync();
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "检查失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    /// <summary>整页检查更新：列出可更新的包，勾选后批量替换。</summary>
+    private async Task CheckPackUpdatesAsync(McInstance instance, string subDir, string label)
+    {
+        var kind = subDir == "shaderpacks" ? "shader" : "resourcepack";
+        string? previous = null;
+        Toast.Show(this, $"正在检查{label}更新…", ToastKind.Info, 2200);
+        try
+        {
+            var all = await App.Updater.CheckAsync(instance, kind, msg => Log.Info("Update", msg));
+            var updatable = all.Where(c => c.Identified && c.HasUpdate).ToList();
+
+            if (updatable.Count == 0)
+            {
+                var unknown = all.Count(c => !c.Identified);
+                Toast.Show(this,
+                    unknown > 0
+                        ? $"没有发现可更新的{label}（{unknown} 个来源无法识别，已跳过）"
+                        : $"{label}全部是最新版本",
+                    ToastKind.Success, 5000);
+                return;
+            }
+
+            var ok = await ConfirmDialog.ShowAsync(Shell, $"{label}更新",
+                $"发现 {updatable.Count} 个可更新的{label}：\n" +
+                string.Join("\n", updatable.Take(8).Select(c => $"· {c.Title}  {c.CurrentVersionLabel} → {c.LatestVersionLabel}")) +
+                (updatable.Count > 8 ? $"\n…还有 {updatable.Count - 8} 个" : "") +
+                "\n\n继续会逐个下载并替换旧文件，失败会自动回滚。",
+                "全部更新");
+            if (!ok) return;
+
+            var done = 0;
+            var failed = 0;
+            foreach (var candidate in updatable)
+            {
+                var result = await App.Updater.ApplyAsync(instance, candidate);
+                if (result.Ok) done++; else failed++;
+                Log.Info("Update", result.Message);
+            }
+            Toast.Show(this,
+                failed == 0 ? $"已更新 {done} 个{label}" : $"更新完成 {done} 个，失败 {failed} 个（详见启动器日志）",
+                failed == 0 ? ToastKind.Success : ToastKind.Warning, 6000);
+            await RenderDetailAsync();
+            _ = previous;
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "检查更新失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    private async Task InstallPackAsync(McInstance instance, string subDir)
+    {
+        var file = await FilePicker.PickFileAsync(Shell, "选择资源包 / 光影包", "压缩包", "*.zip", "*.jar");
+        if (file is null) return;
+        var dest = Path.Combine(instance.ContentRoot, subDir);
+        Directory.CreateDirectory(dest);
+        File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), true);
+        Toast.Show(this, "已安装", ToastKind.Success);
+        await RenderDetailAsync();
+    }
+
+    // ---------------------------------------------------------------- 模组
+
+    /// <summary>
+    /// 前置模组面板：Fabric API / QSL / Architectury 这类「不装就崩在 NoClassDefFoundError」的库。
+    ///
+    /// 这块单独做，是因为模组列表本身看不出依赖关系：用户装完 Sodium 看到 mods 里有个 jar 就以为完事，
+    /// 进游戏崩在 Fabric API 缺失上。面板直接把「建议装、装没装」摆出来，一键补齐。
+    /// </summary>
+    private Control DependencyPanel(McInstance instance)
+    {
+        var stack = new StackPanel { Spacing = 10 };
+        var defs = DependencyInstaller.RecommendedFor(instance);
+
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var titles = new StackPanel { Spacing = 2 };
+        titles.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            Children =
+            {
+                Ui.Icon(Ico.Link, 15, "AccentBrush"),
+                new TextBlock { Text = "前置模组", FontSize = 13.5, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+            },
+        });
+        if (defs.Count == 0)
+        {
+            titles.Children.Add(new TextBlock
+            {
+                Text = instance.Loaders.Count == 0
+                    ? "当前实例是原版，没有加载器，装不了模组。"
+                    : "当前加载器没有公认的必需前置，按需安装下面的库即可。",
+                FontSize = 11.5,
+                Foreground = Ui.Res("TextMutedBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 560,
+            });
+        }
+        else
+        {
+            var missing = defs.Count(d => !DependencyInstaller.IsInstalled(instance, d));
+            titles.Children.Add(new TextBlock
+            {
+                Text = missing == 0
+                    ? $"{instance.LoaderText} 的常见前置都已就位。"
+                    : $"检测到 {missing} 个未安装的前置。缺 Fabric API 时，Fabric 模组会直接崩溃。",
+                FontSize = 11.5,
+                Foreground = missing == 0 ? Ui.Res("TextMutedBrush") : Ui.Res("WarningBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 560,
+            });
+        }
+        header.Children.Add(titles);
+
+        if (defs.Count > 0)
+        {
+            var bulk = Ui.Button("一键补齐基础前置", b => _ = InstallEssentialsAsync(instance),
+                accent: true, icon: Ui.Icon(Ico.Plus, 14, "TextPrimaryBrush"));
+            bulk.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(bulk, 1);
+            header.Children.Add(bulk);
+        }
+        stack.Children.Add(header);
+
+        foreach (var def in defs)
+        {
+            var installed = DependencyInstaller.InstalledFileName(instance, def);
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+            row.Children.Add(new Border
+            {
+                Width = 34,
+                Height = 34,
+                CornerRadius = new CornerRadius(9),
+                Background = installed is null ? Ui.Res("AccentBrushSofter") : Ui.Res("SuccessBrush"),
+                Opacity = installed is null ? 1 : 0.18,
+                Child = Ui.Icon(installed is null ? Ico.Link : Ico.Check, 15, installed is null ? "AccentBrush" : "SuccessBrush"),
+            });
+
+            var info = new StackPanel { Spacing = 2, Margin = new Thickness(11, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            var nameRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            nameRow.Children.Add(new TextBlock { Text = def.DisplayName, FontSize = 12.5, FontWeight = FontWeight.Medium });
+            nameRow.Children.Add(new TextBlock
+            {
+                Text = installed is null ? "未安装" : "已安装",
+                FontSize = 10.5,
+                Foreground = installed is null ? Ui.Res("TextMutedBrush") : Ui.Res("SuccessBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            info.Children.Add(nameRow);
+            info.Children.Add(new TextBlock
+            {
+                Text = installed ?? def.Description,
+                FontSize = 11,
+                Foreground = Ui.Res("TextMutedBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 420,
+            });
+            Grid.SetColumn(info, 1);
+            row.Children.Add(info);
+
+            var action = new Button { Classes = { "sm" }, Padding = new Thickness(10, 4) };
+            action.Content = new TextBlock
+            {
+                Text = installed is null ? "安装" : "重装",
+                FontSize = 11.5,
+                Foreground = installed is null ? Brushes.White : Ui.Res("TextSecondaryBrush"),
+            };
+            if (installed is null) action.Classes.Add("primary");
+            action.Click += async (_, _) =>
+            {
+                action.IsEnabled = false;
+                var original = action.Content;
+                action.Content = new TextBlock { Text = "安装中…", FontSize = 11.5 };
+                try
+                {
+                    var outcome = await App.Depends.InstallAsync(instance, def, force: installed is not null);
+                    Toast.Show(this, outcome.Message,
+                        outcome.Ok ? (outcome.Skipped ? ToastKind.Info : ToastKind.Success) : ToastKind.Warning, 6000);
+                }
+                finally
+                {
+                    action.IsEnabled = true;
+                    action.Content = original;
+                    await RenderDetailAsync();
+                }
+            };
+            Grid.SetColumn(action, 2);
+            row.Children.Add(action);
+
+            stack.Children.Add(new Border { Classes = { "card2" }, Child = row });
+        }
+
+        if (defs.Count > 0)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = "前置模块由 Modrinth 提供。启动器只安装你点选的项，不会自动往 mods 里塞东西。",
+                FontSize = 10.5,
+                Foreground = Ui.Res("TextMutedBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+        return Ui.Card(stack, "16");
+    }
+
+    private async Task InstallEssentialsAsync(McInstance instance)
+    {
+        try
+        {
+            var results = await App.Depends.InstallEssentialsAsync(instance,
+                msg => Log.Info("Depends", msg));
+            if (results.Count == 0)
+            {
+                Toast.Show(this, "没有需要补的前置", ToastKind.Info);
+                return;
+            }
+            foreach (var r in results)
+            {
+                Toast.Show(this, r.Message, r.Ok ? ToastKind.Success : ToastKind.Warning, 6000);
+            }
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "安装前置失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+        finally
+        {
+            await RenderDetailAsync();
+        }
+    }
+
+    private Control ModTab(McInstance instance)
+    {
+        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
+        var modsDir = Path.Combine(instance.ContentRoot, "mods");
+        var files = Directory.Exists(modsDir)
+            ? Directory.EnumerateFiles(modsDir).Where(f => f.EndsWith(".jar") || f.EndsWith(".jar.disabled") || f.EndsWith(".zip"))
+                .Select(Path.GetFileName).Where(n => n is not null).Select(n => n!).OrderBy(n => n).ToList()
+            : new List<string>();
+
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto") };
+        header.Children.Add(new TextBlock
+        {
+            Text = $"已安装 {files.Count} 个模组，{files.Count(f => !f.EndsWith(".disabled"))} 个启用 · {instance.LoaderText}",
+            FontSize = 12,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var open = Ui.Button("打开文件夹", _ => global::Quartzcraft.App.OpenUrl(modsDir), icon: Ui.Icon(Ico.Folder, 14));
+        Grid.SetColumn(open, 1);
+        header.Children.Add(open);
+
+        var update = Ui.Button("检查更新", b => { _ = CheckModUpdatesAsync(instance); }, icon: Ui.Icon(Ico.Refresh, 14));
+        ToolTip.SetTip(update, "按安装记录与模组自身声明的 ID 比对 Modrinth 最新版本");
+        Grid.SetColumn(update, 2);
+        update.Margin = new Thickness(8, 0, 0, 0);
+        header.Children.Add(update);
+
+        var add = Ui.Button("安装模组", b => { _ = InstallModAsync(instance); }, accent: true, icon: Ui.Icon(Ico.Plus, 14, "TextPrimaryBrush"));
+        Grid.SetColumn(add, 3);
+        add.Margin = new Thickness(8, 0, 0, 0);
+        header.Children.Add(add);
+        stack.Children.Add(header);
+
+        // 前置模组面板放在列表上方：缺 Fabric API 时，用户最先该看到的就是这一块
+        stack.Children.Add(DependencyPanel(instance));
+
+        if (files.Count == 0)
+        {
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Mod, "还没有模组",
+                "把模组 .jar 放进 mods 文件夹，或点击「安装模组」。禁用后文件名会自动加 .disabled。"), "16"));
+            return stack;
+        }
+
+        foreach (var file in files)
+        {
+            var enabled = !file.EndsWith(".disabled");
+            var baseName = enabled ? file : file[..^".disabled".Length];
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
+            grid.Children.Add(new Border
+            {
+                Width = 36,
+                Height = 36,
+                CornerRadius = new CornerRadius(9),
+                Background = Ui.Res("AccentBrushSofter"),
+                Child = Ui.Icon(Ico.Puzzle, 16, "AccentBrush"),
+            });
+            var info = new StackPanel { Spacing = 2, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            info.Children.Add(new TextBlock { Text = Ui.Ellipsis(baseName, 56), FontSize = 12.5, FontWeight = FontWeight.Medium });
+            info.Children.Add(new TextBlock
+            {
+                Text = enabled ? "已启用" : "已禁用",
+                FontSize = 11,
+                Foreground = enabled ? Ui.Res("SuccessBrush") : Ui.Res("TextMutedBrush"),
+            });
+            Grid.SetColumn(info, 1);
+            grid.Children.Add(info);
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            var toggle = new ToggleSwitch { IsChecked = enabled, OnContent = "", OffContent = "" };
+            toggle.IsCheckedChanged += (_, _) =>
+            {
+                var want = toggle.IsChecked == true;
+                if (want == enabled) return;
+                GameService.SetModEnabled(instance, baseName, want);
+                _ = RenderDetailAsync();
+            };
+            actions.Children.Add(toggle);
+            var del = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Trash, 15, "DangerBrush") };
+            del.Click += async (_, _) =>
+            {
+                if (await ConfirmDialog.ShowAsync(Shell, "删除模组", $"确定删除「{baseName}」？", "删除"))
+                {
+                    IoEx.MoveToRecycleBin(Path.Combine(modsDir, enabled ? baseName : baseName + ".disabled"));
+                    await RenderDetailAsync();
+                }
+            };
+            actions.Children.Add(del);
+            Grid.SetColumn(actions, 2);
+            grid.Children.Add(actions);
+
+            stack.Children.Add(new Border { Classes = { "card2" }, Child = grid, Opacity = enabled ? 1 : 0.6 });
+        }
+        return stack;
+    }
+
+    private async Task CheckModUpdatesAsync(McInstance instance)
+    {
+        Toast.Show(this, "正在检查模组更新…", ToastKind.Info, 2200);
+        try
+        {
+            var all = await App.Updater.CheckAsync(instance, "mod", msg => Log.Info("Update", msg));
+            var updatable = all.Where(c => c.Identified && c.HasUpdate).ToList();
+            var unknown = all.Count(c => !c.Identified);
+
+            if (updatable.Count == 0)
+            {
+                Toast.Show(this,
+                    unknown > 0
+                        ? $"没有可更新的模组（{unknown} 个读不出来源，已跳过）"
+                        : "所有模组都是最新版本",
+                    ToastKind.Success, 5000);
+                return;
+            }
+
+            var ok = await ConfirmDialog.ShowAsync(Shell, "模组更新",
+                $"发现 {updatable.Count} 个可更新的模组：\n" +
+                string.Join("\n", updatable.Take(8).Select(c => $"· {c.Title}  {c.CurrentVersionLabel} → {c.LatestVersionLabel}")) +
+                (updatable.Count > 8 ? $"\n…还有 {updatable.Count - 8} 个" : "") +
+                "\n\n旧文件会先备份，替换失败自动回滚。",
+                "全部更新");
+            if (!ok) return;
+
+            var done = 0;
+            var failed = 0;
+            foreach (var candidate in updatable)
+            {
+                var result = await App.Updater.ApplyAsync(instance, candidate);
+                if (result.Ok) done++; else failed++;
+                Log.Info("Update", result.Message);
+            }
+            Toast.Show(this,
+                failed == 0 ? $"已更新 {done} 个模组" : $"更新完成 {done} 个，失败 {failed} 个（详见日志）",
+                failed == 0 ? ToastKind.Success : ToastKind.Warning, 6000);
+            await RenderDetailAsync();
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "检查更新失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    private async Task InstallModAsync(McInstance instance)
+    {
+        var file = await FilePicker.PickFileAsync(Shell, "选择模组文件", "模组", "*.jar");
+        if (file is null) return;
+        var dest = Path.Combine(instance.ContentRoot, "mods");
+        Directory.CreateDirectory(dest);
+        File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), true);
+        Toast.Show(this, "模组已安装", ToastKind.Success);
+        await RenderDetailAsync();
+    }
+
+    // ---------------------------------------------------------------- 日志
+
+    private Control LogTab(McInstance instance)
+    {
+        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
+        var logs = new List<(string Name, string Path)>();
+        foreach (var dir in new[] { Path.Combine(instance.ContentRoot, "logs"), Path.Combine(instance.GameDir, "logs") }.Distinct())
+        {
+            if (!Directory.Exists(dir)) continue;
+            foreach (var f in Directory.EnumerateFiles(dir))
+            {
+                var name = Path.GetFileName(f);
+                if (!name.EndsWith(".log") && !name.EndsWith(".txt") && !name.EndsWith(".gz")) continue;
+                if (logs.Any(l => l.Name == name && Path.GetDirectoryName(l.Path) == dir)) continue;
+                logs.Add((name, f));
+            }
+        }
+        var crashes = new List<(string Name, string Path)>();
+        foreach (var dir in new[] { Path.Combine(instance.ContentRoot, "crash-reports"), Path.Combine(instance.GameDir, "crash-reports") }.Distinct())
+        {
+            if (!Directory.Exists(dir)) continue;
+            foreach (var f in Directory.EnumerateFiles(dir, "*.txt"))
+                crashes.Add((Path.GetFileName(f), f));
+        }
+
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        header.Children.Add(new TextBlock
+        {
+            Text = $"日志 {logs.Count} 个 · 崩溃报告 {crashes.Count} 个",
+            FontSize = 12,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var openBtn = Ui.Button("打开日志目录", _ => global::Quartzcraft.App.OpenUrl(Path.Combine(instance.ContentRoot, "logs")), icon: Ui.Icon(Ico.Folder, 14));
+        Grid.SetColumn(openBtn, 1);
+        header.Children.Add(openBtn);
+        stack.Children.Add(header);
+
+        var preview = new TextBox
+        {
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.NoWrap,
+            Height = 360,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas, 'Noto Sans Mono', monospace"),
+            FontSize = 11.5,
+        };
+
+        var pickerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        var picker = new ComboBox
+        {
+            Width = 300,
+            ItemsSource = logs.OrderByDescending(l => l.Name == "latest.log").ThenByDescending(l => l.Name).Select(l => l.Name).ToList(),
+        };
+        string? currentPath = null;
+        void LoadLog(string name)
+        {
+            var item = logs.FirstOrDefault(l => l.Name == name);
+            if (item.Path is null) return;
+            currentPath = item.Path;
+            try
+            {
+                var lines = File.ReadAllLines(item.Path);
+                preview.Text = string.Join(Environment.NewLine, lines.TakeLast(800));
+                preview.CaretIndex = preview.Text?.Length ?? 0;
+            }
+            catch (Exception ex) { preview.Text = "读取失败：" + ex.Message; }
+        }
+        picker.SelectionChanged += (_, _) =>
+        {
+            if (picker.SelectedItem is string name) LoadLog(name);
+        };
+        if (logs.Count > 0)
+        {
+            var preferred = logs.FirstOrDefault(l => l.Name == "latest.log");
+            var startName = preferred.Name ?? logs.OrderByDescending(l => l.Name).First().Name;
+            picker.SelectedItem = startName;
+            LoadLog(startName);
+        }
+        pickerRow.Children.Add(new TextBlock { Text = "日志文件", FontSize = 12, Foreground = Ui.Res("TextMutedBrush"), VerticalAlignment = VerticalAlignment.Center });
+        pickerRow.Children.Add(picker);
+
+        if (crashes.Count > 0)
+        {
+            var crashPicker = new ComboBox { Width = 300, ItemsSource = crashes.Select(c => c.Name).ToList() };
+            crashPicker.SelectionChanged += (_, _) =>
+            {
+                if (crashPicker.SelectedItem is not string name) return;
+                var item = crashes.FirstOrDefault(c => c.Name == name);
+                if (item.Path is null) return;
+                picker.SelectedItem = null;
+                currentPath = item.Path;
+                try { preview.Text = File.ReadAllText(item.Path); } catch (Exception ex) { preview.Text = ex.Message; }
+            };
+            pickerRow.Children.Add(new TextBlock { Text = "崩溃报告", FontSize = 12, Foreground = Ui.Res("TextMutedBrush"), VerticalAlignment = VerticalAlignment.Center });
+            pickerRow.Children.Add(crashPicker);
+        }
+        stack.Children.Add(pickerRow);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var copy = Ui.Button("复制当前日志", async _ =>
+        {
+            var text = preview.Text ?? "";
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb) await cb.SetTextAsync(text);
+            Toast.Show(this, "已复制到剪贴板", ToastKind.Success, 1800);
+        }, icon: Ui.Icon(Ico.Copy, 14));
+        actions.Children.Add(copy);
+        var refresh = Ui.Button("刷新", b => { _ = RenderDetailAsync(); }, icon: Ui.Icon(Ico.Refresh, 14));
+        actions.Children.Add(refresh);
+        var del = Ui.Button("删除选中日志", async _ =>
+        {
+            if (currentPath is null) return;
+            if (!await ConfirmDialog.ShowAsync(Shell, "删除日志", "确定把选中的日志移入回收站吗？", "删除")) return;
+            IoEx.MoveToRecycleBin(currentPath);
+            await RenderDetailAsync();
+        }, icon: Ui.Icon(Ico.Trash, 14));
+        actions.Children.Add(del);
+        stack.Children.Add(actions);
+        stack.Children.Add(preview);
+        return stack;
+    }
+
+    // ---------------------------------------------------------------- 截图
+
+    private Control ScreenshotTab(McInstance instance)
+    {
+        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
+        var shots = new List<FileInfo>();
+        foreach (var dir in new[] { Path.Combine(instance.ContentRoot, "screenshots"), Path.Combine(instance.GameDir, "screenshots") }.Distinct())
+        {
+            if (!Directory.Exists(dir)) continue;
+            shots.AddRange(new DirectoryInfo(dir).EnumerateFiles("*.png"));
+        }
+
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        header.Children.Add(new TextBlock
+        {
+            Text = $"共 {shots.Count} 张截图 · 缩略图按宽降采样，不会占满内存",
+            FontSize = 12,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var open = Ui.Button("打开截图目录", _ => global::Quartzcraft.App.OpenUrl(Path.Combine(instance.ContentRoot, "screenshots")), icon: Ui.Icon(Ico.Folder, 14));
+        Grid.SetColumn(open, 1);
+        header.Children.Add(open);
+        stack.Children.Add(header);
+
+        if (shots.Count == 0)
+        {
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Camera, "还没有截图", "在游戏中按 F2 截图后，这里会显示缩略图墙。"), "16"));
+            return stack;
+        }
+
+        var wrap = new WrapPanel();
+        foreach (var shot in shots.OrderByDescending(s => s.LastWriteTime).Take(120))
+            wrap.Children.Add(ScreenshotTile(instance, shot));
+        stack.Children.Add(wrap);
+        return stack;
+    }
+
+    private Control ScreenshotTile(McInstance instance, FileInfo shot)
+    {
+        var bmp = App.Textures.LoadThumbnail(shot.FullName, 340);
+        var imageBox = new Border
+        {
+            Height = 128,
+            Width = 214,
+            CornerRadius = new CornerRadius(10),
+            Background = Ui.Res("Panel2Brush"),
+            ClipToBounds = true,
+            Child = bmp is null ? Ui.Icon(Ico.Image, 26, "TextMutedBrush") : new Image { Source = bmp, Stretch = Stretch.UniformToFill },
+        };
+        var stack = new StackPanel { Spacing = 6 };
+        stack.Children.Add(imageBox);
+        stack.Children.Add(new TextBlock { Text = Ui.Ellipsis(shot.Name, 30), FontSize = 11, Foreground = Ui.Res("TextMutedBrush") });
+
+        var card = new Border { Classes = { "card2" }, Child = stack, Margin = new Thickness(0, 0, 10, 10), Padding = new Thickness(8) };
+        card.Cursor = new Cursor(StandardCursorType.Hand);
+        card.PointerPressed += (_, _) =>
+        {
+            var panel = new StackPanel { Spacing = 10, MaxWidth = 900 };
+            panel.Children.Add(new Image { Source = ImageUtil.Load(shot.FullName), MaxWidth = 880, MaxHeight = 520 });
+            var details = new TextBlock
+            {
+                Text = $"{shot.Name} · {Fmt.Size(shot.Length)} · {shot.LastWriteTime:yyyy-MM-dd HH:mm}",
+                FontSize = 11,
+                Foreground = Ui.Res("TextMutedBrush"),
+            };
+            panel.Children.Add(details);
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var copy = new Button { Classes = { "sm" }, Content = new TextBlock { Text = "复制图片", FontSize = 11.5 } };
+            copy.Click += async (_, _) =>
+            {
+                try
+                {
+                    if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb && ImageUtil.Load(shot.FullName) is { } img)
+                    {
+                        var ms = new System.IO.MemoryStream();
+                        img.Save(ms);
+                        ms.Position = 0;
+                        // Avalonia 11.3 起 DataObject/SetDataObjectAsync 标记过时，
+                        // 但新的 DataTransfer API 在跨平台剪贴板上仍有兼容问题，这里沿用旧通道。
+#pragma warning disable CS0618
+                        var payload = new Avalonia.Input.DataObject();
+                        payload.Set("PNG", ms);
+                        await cb.SetDataObjectAsync(payload);
+#pragma warning restore CS0618
+                        Toast.Show(this, "截图已复制到剪贴板", ToastKind.Success, 1600);
+                    }
+                }
+                catch (Exception ex) { Toast.Show(this, ex.Message, ToastKind.Error); }
+            };
+            actions.Children.Add(copy);
+
+            var copyPath = new Button { Classes = { "sm" }, Content = new TextBlock { Text = "复制路径", FontSize = 11.5 } };
+            copyPath.Click += async (_, _) =>
+            {
+                if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb) await cb.SetTextAsync(shot.FullName);
+                Toast.Show(this, "路径已复制", ToastKind.Success, 1600);
+            };
+            actions.Children.Add(copyPath);
+
+            var locate = new Button { Classes = { "sm" }, Content = new TextBlock { Text = "定位文件", FontSize = 11.5 } };
+            locate.Click += (_, _) => global::Quartzcraft.App.OpenUrl(shot.DirectoryName!);
+            actions.Children.Add(locate);
+
+            var rename = new Button { Classes = { "sm" }, Content = new TextBlock { Text = "重命名", FontSize = 11.5 } };
+            rename.Click += async (_, _) =>
+            {
+                var name = await TextInputDialog.ShowAsync(Shell, "重命名截图", "文件名", Path.GetFileNameWithoutExtension(shot.Name));
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    try
+                    {
+                        File.Move(shot.FullName, Path.Combine(shot.DirectoryName!, name.Trim() + ".png"), false);
+                        Toast.Show(this, "已重命名", ToastKind.Success, 1600);
+                        await RenderDetailAsync();
+                    }
+                    catch (Exception ex) { Toast.Show(this, ex.Message, ToastKind.Error); }
+                }
+            };
+            actions.Children.Add(rename);
+
+            var del = new Button { Classes = { "sm" }, Content = new TextBlock { Text = "删除", FontSize = 11.5, Foreground = Ui.Res("DangerBrush") } };
+            del.Click += async (_, _) =>
+            {
+                IoEx.MoveToRecycleBin(shot.FullName);
+                Toast.Show(this, "已移入回收站", ToastKind.Success, 1600);
+                await RenderDetailAsync();
+            };
+            actions.Children.Add(del);
+            panel.Children.Add(actions);
+
+            new Flyout { Content = panel }.ShowAt(card);
+        };
+        return card;
+    }
+
+    // ---------------------------------------------------------------- 服务器
+
+    private Control InstanceServerTab(McInstance instance)
+    {
+        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
+        var entries = App.Servers.Store.Servers.Where(s => s.Instance == instance.Name && s.GameDir == instance.GameDir).ToList();
+
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var text = new StackPanel { Spacing = 2 };
+        text.Children.Add(new TextBlock { Text = "本地服务器", FontSize = 14, FontWeight = FontWeight.SemiBold });
+        text.Children.Add(new TextBlock
+        {
+            Text = "服务端固定创建在 版本目录/server/ 下，可脱离启动器用 start.bat 运行。",
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 520,
+        });
+        header.Children.Add(text);
+        var create = Ui.Button("创建服务器", _ => Shell.Navigate(NavKey.Server), accent: true, icon: Ui.Icon(Ico.Plus, 14, "TextPrimaryBrush"));
+        Grid.SetColumn(create, 1);
+        create.VerticalAlignment = VerticalAlignment.Center;
+        header.Children.Add(create);
+        stack.Children.Add(header);
+
+        foreach (var entry in entries)
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+            var info = new StackPanel { Spacing = 2 };
+            info.Children.Add(new TextBlock { Text = $"{entry.Type} {entry.McVersion}", FontSize = 12.5, FontWeight = FontWeight.Medium });
+            info.Children.Add(new TextBlock { Text = entry.Dir, FontSize = 11, Foreground = Ui.Res("TextMutedBrush") });
+            row.Children.Add(info);
+            var go = new Button { Classes = { "sm" }, Content = new TextBlock { Text = "管理", FontSize = 11.5 } };
+            go.Click += (_, _) => Shell.Navigate(NavKey.Server);
+            Grid.SetColumn(go, 1);
+            row.Children.Add(go);
+            stack.Children.Add(new Border { Classes = { "card2" }, Child = row });
+        }
+
+        var servers = ServerListReader.Read(instance);
+        if (servers.Count > 0)
+        {
+            stack.Children.Add(new TextBlock { Text = "服务器列表（servers.dat）", Classes = { "section" }, Margin = new Thickness(0, 6, 0, 0) });
+            foreach (var server in servers)
+            {
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+                var info = new StackPanel { Spacing = 2 };
+                info.Children.Add(new TextBlock { Text = server.Name, FontSize = 12.5, FontWeight = FontWeight.Medium });
+                info.Children.Add(new TextBlock { Text = server.Ip, FontSize = 11, Foreground = Ui.Res("TextMutedBrush") });
+                row.Children.Add(info);
+                var play = new Button { Classes = { "sm" }, Content = new TextBlock { Text = "进入服务器", FontSize = 11.5 } };
+                play.Click += async (_, _) =>
+                {
+                    App.Recent.RecordServer(instance, server.Ip, server.Name);
+                    await Shell.LaunchAsync(instance, new LaunchOptions { ServerAddress = server.Ip });
+                };
+                Grid.SetColumn(play, 1);
+                row.Children.Add(play);
+                stack.Children.Add(new Border { Classes = { "card2" }, Child = row });
+            }
+        }
+
+        if (entries.Count == 0 && servers.Count == 0)
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Server, "还没有本地服务器", "为这个实例创建一个服务端，并可通过陶瓦联机开放给好友。", "去服务器页", _ => Shell.Navigate(NavKey.Server)), "16"));
+        return stack;
+    }
+
+    // ---------------------------------------------------------------- 联机
+
+    private Control InstanceLinkTab(McInstance instance)
+    {
+        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
+        var card = new StackPanel { Spacing = 10 };
+        card.Children.Add(new TextBlock { Text = "使用当前实例开黑", FontSize = 14, FontWeight = FontWeight.SemiBold });
+        card.Children.Add(new TextBlock
+        {
+            Text = "联机由第三方开源工具「陶瓦联机」提供，本启动器只以外部进程调用其本机接口，不修改其代码。" +
+                   "先在「联机」页安装并启动陶瓦联机，再回到这里即可用「联机启动」。",
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 620,
+        });
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var go = Ui.Button("前往联机页", _ => Shell.Navigate(NavKey.Link), accent: true, icon: Ui.Icon(Ico.Users, 14, "TextPrimaryBrush"));
+        row.Children.Add(go);
+        if (!string.IsNullOrEmpty(App.Settings.LastRoomCode))
+        {
+            var copy = Ui.Button("复制房间码：" + App.Settings.LastRoomCode, async _ =>
+            {
+                if (TopLevel.GetTopLevel(this)?.Clipboard is { } cb) await cb.SetTextAsync(App.Settings.LastRoomCode ?? "");
+                Toast.Show(this, "房间码已复制", ToastKind.Success, 1600);
+            }, icon: Ui.Icon(Ico.Copy, 14));
+            row.Children.Add(copy);
+        }
+        card.Children.Add(row);
+        stack.Children.Add(Ui.Card(card, "16"));
+        stack.Children.Add(new TextBlock
+        {
+            Text = TerracottaService.Notice,
+            FontSize = 10.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 660,
+        });
+        return stack;
+    }
+
+    // ---------------------------------------------------------------- 生命周期动作
+
+    private async Task CreateInstanceAsync()
+    {
+        // 与侧边栏加号一致：先选「直接安装 / 导入版本」
+        var imported = await Views.Dialogs.AddGameDialog.ShowAndRunAsync(Shell, App);
+        if (imported is null) return;
+        Toast.Show(this, $"实例「{imported.DisplayName ?? imported.Name}」添加成功", ToastKind.Success);
+        _selected = App.Instances.Find(imported.GameDir, imported.Name);
+        await RefreshAsync();
+    }
+
+    private async Task EditInstanceAsync(McInstance instance)
+    {
+        var dialog = new InstanceSettingsDialog(App, instance);
+        var ok = await dialog.ShowDialog<bool>(Shell);
+        if (!ok) return;
+        App.Game.SaveInstanceMetadata(instance);
+        Toast.Show(this, "实例设置已保存", ToastKind.Success);
+        await RefreshAsync();
+    }
+
+    private async Task RenameAsync(McInstance instance)
+    {
+        var name = await TextInputDialog.ShowAsync(Shell, "重命名实例", "新的实例名", instance.Name);
+        if (string.IsNullOrWhiteSpace(name) || name == instance.Name) return;
+        try
+        {
+            await App.Instances.RenameAsync(instance, name.Trim());
+            Toast.Show(this, "已重命名", ToastKind.Success);
+            await RefreshAsync();
+        }
+        catch (Exception ex) { Toast.Show(this, ex.Message, ToastKind.Error); }
+    }
+
+    private async Task DuplicateAsync(McInstance instance)
+    {
+        var name = await TextInputDialog.ShowAsync(Shell, "复制实例", "新实例名", instance.Name + "-副本");
+        if (string.IsNullOrWhiteSpace(name)) return;
+        try
+        {
+            await App.Instances.DuplicateAsync(instance, name.Trim());
+            Toast.Show(this, "实例已复制", ToastKind.Success);
+            await RefreshAsync();
+        }
+        catch (Exception ex) { Toast.Show(this, ex.Message, ToastKind.Error); }
+    }
+
+    private async Task ExportAsync(McInstance instance)
+    {
+        var path = await FilePicker.SaveFileAsync(Shell, "导出实例", instance.Name + ".zip", "压缩包", "*.zip");
+        if (path is null) return;
+        try
+        {
+            await App.Instances.ExportAsync(instance, path);
+            Toast.Show(this, "已导出：" + path, ToastKind.Success);
+        }
+        catch (Exception ex) { Toast.Show(this, ex.Message, ToastKind.Error); }
+    }
+
+    private async Task DeleteAsync(McInstance instance)
+    {
+        if (instance.IsExternal)
+        {
+            if (!await ConfirmDialog.ShowAsync(Shell, "移除引用",
+                $"「{instance.DisplayName ?? instance.Name}」是引用原位置的版本，移除后实例库里不再显示它，\n原位置的文件不会被删除。", "移除引用")) return;
+            await App.Instances.DeleteAsync(instance);
+            Toast.Show(this, "已移除引用（原文件未动）", ToastKind.Success);
+            _selected = null;
+            await RefreshAsync();
+            return;
+        }
+        if (!await ConfirmDialog.ShowAsync(Shell, "删除实例", $"确定把「{instance.DisplayName ?? instance.Name}」移入回收站吗？\n游戏根目录里的共享资源不会被删除。", "移入回收站")) return;
+        await App.Instances.DeleteAsync(instance);
+        Toast.Show(this, "实例已移入回收站", ToastKind.Success);
+        _selected = null;
+        await RefreshAsync();
+    }
+
+    private async Task UpgradeAsync(McInstance instance)
+    {
+        var dialog = new UpgradeDialog(App, instance);
+        var result = await dialog.ShowDialog<bool>(Shell);
+        if (result) await RefreshAsync();
+    }
+
+    private async Task ImportInstanceAsync()
+    {
+        var file = await FilePicker.PickFileAsync(Shell, "导入实例", "实例压缩包", "*.zip");
+        if (file is null) return;
+        try
+        {
+            await App.Instances.ImportAsync(file, App.CurrentGameDir);
+            Toast.Show(this, "导入完成", ToastKind.Success);
+            await RefreshAsync();
+        }
+        catch (Exception ex) { Toast.Show(this, "导入失败：" + ex.Message, ToastKind.Error, 6000); }
+    }
+
+    /// <summary>导入整合包：会自动装好对应的加载器版本，并建一个独立实例。</summary>
+    private async Task ImportModpackAsync()
+    {
+        var file = await FilePicker.PickFileAsync(Shell, "导入整合包", "整合包", "*.mrpack", "*.zip");
+        if (file is null) return;
+
+        var kind = ModpackInstaller.DetectKind(file);
+        if (kind is null)
+        {
+            Toast.Show(this, "这个压缩包不是整合包（缺 modrinth.index.json 或 manifest.json）", ToastKind.Warning, 6000);
+            return;
+        }
+
+        Toast.Show(this, $"正在安装 {Path.GetFileName(file)}，大包需要几分钟…", ToastKind.Info, 5000);
+        try
+        {
+            var installer = new ModpackInstaller(App);
+            var result = kind == "mrpack"
+                ? await installer.InstallMrpackAsync(file, line => Log.Info("Modpack", line))
+                : await installer.InstallCursePackAsync(file, line => Log.Info("Modpack", line));
+            Toast.Show(this, result.Message, result.Ok ? ToastKind.Success : ToastKind.Error, result.Ok ? 7000 : 9000);
+            if (result.Ok)
+            {
+                await RefreshAsync();
+                var created = App.Instances.FindByName(result.InstanceName);
+                if (created is not null) await OpenInstanceAsync(created);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Modpack", ex.ToString());
+            Toast.Show(this, "整合包安装失败：" + ex.Message, ToastKind.Error, 8000);
+        }
+    }
+
+    private async Task AddGameDirAsync()
+    {
+        var dir = await FilePicker.PickFolderAsync(Shell, "选择 .minecraft 目录");
+        if (dir is null) return;
+        if (!File.Exists(Path.Combine(dir, "launcher_profiles.json")) && !Directory.Exists(Path.Combine(dir, "versions")))
+        {
+            Toast.Show(this, "该目录不像有效的游戏目录（缺少 versions 文件夹）", ToastKind.Warning);
+            return;
+        }
+        if (!App.Settings.GameDirs.Contains(dir))
+        {
+            App.Settings.GameDirs.Add(dir);
+            App.Settings.Save();
+        }
+        await RefreshAsync();
+    }
+}

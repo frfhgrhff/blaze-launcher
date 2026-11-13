@@ -1,0 +1,345 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Quartzcraft.Core;
+using Quartzcraft.Models;
+
+namespace Quartzcraft.Services;
+
+public sealed class AccountChangedEventArgs : EventArgs
+{
+    public Account? Account { get; init; }
+}
+
+/// <summary>
+/// 账号服务：离线账号（UUID = 名字的 MD5）、微软账号（设备码 OAuth，需要应用注册 ID）、
+/// 第三方登录（authlib-injector 风格接口，例如 LittleSkin / Blessing Skin）。
+/// </summary>
+public sealed class AccountService
+{
+    private readonly AppServices _app;
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+
+    /// <summary>微软账号需要你在 Azure 门户注册一个“移动和桌面应用”并填写此处的客户端 ID。</summary>
+    public const string MicrosoftClientId = "";
+
+    public AccountStore Store { get; }
+    public event EventHandler<AccountChangedEventArgs>? Changed;
+
+    public AccountService(AppServices app)
+    {
+        _app = app;
+        Store = app.AccountStore;
+    }
+
+    public Account? Current => Store.Accounts.FirstOrDefault(a => a.Id == Store.SelectedId) ?? Store.Accounts.FirstOrDefault();
+
+    public void Select(Account? account)
+    {
+        Store.SelectedId = account?.Id;
+        Store.Save();
+        Changed?.Invoke(this, new AccountChangedEventArgs { Account = account });
+    }
+
+    public void Save()
+    {
+        Store.Save();
+        Changed?.Invoke(this, new AccountChangedEventArgs { Account = Current });
+    }
+
+    public void Remove(Account account)
+    {
+        Store.Accounts.Remove(account);
+        if (Store.SelectedId == account.Id) Store.SelectedId = Store.Accounts.FirstOrDefault()?.Id;
+        Save();
+    }
+
+    public Account AddOffline(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("请输入玩家名");
+        if (name.Length > 16) throw new ArgumentException("玩家名不能超过 16 个字符");
+        if (!name.All(c => char.IsLetterOrDigit(c) || c == '_')) throw new ArgumentException("玩家名只能包含字母、数字和下划线");
+
+        var account = new Account
+        {
+            Name = name,
+            Uuid = OfflineUuid(name),
+            Type = AccountType.Offline,
+        };
+        Store.Accounts.Add(account);
+        Select(account);
+        Log.Info("Account", $"添加离线账号 {name}");
+        return account;
+    }
+
+    public static string OfflineUuid(string name)
+    {
+        var md5 = System.Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes("OfflinePlayer:" + name));
+        return Convert.ToHexString(md5).ToLowerInvariant();
+    }
+
+    // ------------------------------------------------------------ 第三方登录（authlib-injector 风格）
+
+    public async Task<Account> AddThirdPartyAsync(string apiBase, string email, string password, CancellationToken ct = default)
+    {
+        var baseUri = apiBase.TrimEnd('/');
+        if (!baseUri.StartsWith("http", StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("API 地址需以 http(s):// 开头");
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, baseUri + "/authserver/authenticate");
+        req.Content = new StringContent(Json.Serialize(new
+        {
+            username = email,
+            password,
+            agent = new { name = "Minecraft", version = 1 },
+            requestUser = true,
+        }), Encoding.UTF8, "application/json");
+
+        using var resp = await DownloadService.Http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new InvalidOperationException(ExtractError(body) ?? $"登录失败（HTTP {(int)resp.StatusCode}）");
+
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        var accessToken = root.GetProperty("accessToken").GetString()!;
+        var profile = root.GetProperty("selectedProfile");
+        var name = profile.GetProperty("name").GetString()!;
+        var id = profile.GetProperty("id").GetString()!;
+        if (id.Length == 32) id = $"{id[..8]}-{id[8..12]}-{id[12..16]}-{id[16..20]}-{id[20..]}";
+
+        var account = new Account
+        {
+            Name = name,
+            Uuid = id,
+            Type = AccountType.ThirdParty,
+            AccessToken = accessToken,
+            AuthServer = baseUri,
+            ExpiresAt = DateTime.UtcNow.AddDays(7),
+        };
+        await TryFillProfileAsync(account, ct);
+        Store.Accounts.RemoveAll(a => a.Type == AccountType.ThirdParty && a.Uuid == account.Uuid && a.AuthServer == baseUri);
+        Store.Accounts.Add(account);
+        Select(account);
+        Log.Info("Account", $"第三方登录成功：{name}");
+        return account;
+    }
+
+    private static string? ExtractError(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("errorMessage", out var msg)) return msg.GetString();
+            if (doc.RootElement.TryGetProperty("error", out var err)) return err.ValueKind == JsonValueKind.String ? err.GetString() : err.ToString();
+        }
+        catch { }
+        return null;
+    }
+
+    // ------------------------------------------------------------ 微软登录（设备码流程）
+
+    public sealed record DeviceCodeInfo(string UserCode, string VerificationUri, string DeviceCode, int ExpiresInSeconds, int IntervalSeconds);
+
+    public async Task<DeviceCodeInfo?> StartMicrosoftLoginAsync(string clientId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(clientId))
+            throw new InvalidOperationException("尚未配置微软应用客户端 ID：请在「账号」页选择「离线账号」，或于 AccountService.MicrosoftClientId 填写自行申请的 Azure 客户端 ID。");
+
+        var form = new Dictionary<string, string>
+        {
+            ["client_id"] = clientId,
+            ["scope"] = "XboxLive.signin offline_access",
+        };
+        using var resp = await DownloadService.Http.PostAsync(
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode",
+            new FormUrlEncodedContent(form), ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"获取设备码失败：{ExtractError(body) ?? body[..Math.Min(200, body.Length)]}");
+
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        return new DeviceCodeInfo(
+            root.GetProperty("user_code").GetString()!,
+            root.GetProperty("verification_uri").GetString()!,
+            root.GetProperty("device_code").GetString()!,
+            root.GetProperty("expires_in").GetInt32(),
+            root.TryGetProperty("interval", out var iv) ? iv.GetInt32() : 5);
+    }
+
+    /// <summary>轮询设备码授权结果，成功后完成 Xbox Live / XSTS / Minecraft 认证。</summary>
+    public async Task<Account?> PollMicrosoftLoginAsync(string clientId, DeviceCodeInfo info, CancellationToken ct = default)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(info.ExpiresInSeconds);
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(Math.Max(info.IntervalSeconds, 2)), ct);
+            using var resp = await DownloadService.Http.PostAsync(
+                "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+                new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code",
+                    ["client_id"] = clientId,
+                    ["device_code"] = info.DeviceCode,
+                }), ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                if (body.Contains("authorization_pending")) continue;
+                if (body.Contains("slow_down")) { await Task.Delay(5000, ct); continue; }
+                if (body.Contains("expired_token")) return null;
+                throw new InvalidOperationException(ExtractError(body) ?? "微软登录失败");
+            }
+            using var doc = JsonDocument.Parse(body);
+            var access = doc.RootElement.GetProperty("access_token").GetString()!;
+            var refresh = doc.RootElement.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : null;
+            return await CompleteMicrosoftAsync(access, refresh, ct);
+        }
+        return null;
+    }
+
+    public async Task<Account> CompleteMicrosoftAsync(string msAccessToken, string? refreshToken, CancellationToken ct = default)
+    {
+        // 1) Xbox Live 用户认证
+        var xblBody = Json.Serialize(new
+        {
+            Properties = new
+            {
+                AuthMethod = "RPS",
+                SiteName = "user.auth.xboxlive.com",
+                RpsTicket = $"d={msAccessToken}",
+            },
+            RelyingParty = "http://auth.xboxlive.com",
+            TokenType = "JWT",
+        });
+        using var xblResp = await DownloadService.Http.PostAsync("https://user.auth.xboxlive.com/user/authenticate",
+            new StringContent(xblBody, Encoding.UTF8, "application/json"), ct);
+        var xblText = await xblResp.Content.ReadAsStringAsync(ct);
+        if (!xblResp.IsSuccessStatusCode) throw new InvalidOperationException($"Xbox Live 认证失败：{(int)xblResp.StatusCode}");
+        using var xblDoc = JsonDocument.Parse(xblText);
+        var xblToken = xblDoc.RootElement.GetProperty("Token").GetString()!;
+        var uhs = xblDoc.RootElement.GetProperty("DisplayClaims").GetProperty("xui")[0].GetProperty("uhs").GetString()!;
+
+        // 2) XSTS 授权
+        var xstsBody = Json.Serialize(new
+        {
+            Properties = new { SandboxId = "RETAIL", UserTokens = new[] { xblToken } },
+            RelyingParty = "rp://api.minecraftservices.com/",
+            TokenType = "JWT",
+        });
+        using var xstsResp = await DownloadService.Http.PostAsync("https://xsts.auth.xboxlive.com/xsts/authorize",
+            new StringContent(xstsBody, Encoding.UTF8, "application/json"), ct);
+        var xstsText = await xstsResp.Content.ReadAsStringAsync(ct);
+        if (!xstsResp.IsSuccessStatusCode)
+            throw new InvalidOperationException("XSTS 授权失败：该微软账号可能没有 Xbox 档案，或年龄限制不允许登录 Minecraft。");
+        using var xstsDoc = JsonDocument.Parse(xstsText);
+        var xstsToken = xstsDoc.RootElement.GetProperty("Token").GetString()!;
+        var xuid = xstsDoc.RootElement.TryGetProperty("DisplayClaims", out var dc) && dc.GetProperty("xui")[0].TryGetProperty("xid", out var xidEl) ? xidEl.GetString() : null;
+
+        // 3) Minecraft 登录
+        using var mcResp = await DownloadService.Http.PostAsync("https://api.minecraftservices.com/authentication/login_with_xbox",
+            new StringContent(Json.Serialize(new { identityToken = $"XBL3.0 x={uhs};{xstsToken}" }), Encoding.UTF8, "application/json"), ct);
+        var mcText = await mcResp.Content.ReadAsStringAsync(ct);
+        if (!mcResp.IsSuccessStatusCode) throw new InvalidOperationException("Minecraft 登录失败：请确认该账号已拥有 Minecraft Java 版。");
+        using var mcDoc = JsonDocument.Parse(mcText);
+        var mcToken = mcDoc.RootElement.GetProperty("access_token").GetString()!;
+        var expiresIn = mcDoc.RootElement.TryGetProperty("expires_in", out var ei) ? ei.GetInt64() : 86400;
+
+        // 4) 获取档案
+        var profile = await GetProfileWithTokenAsync(mcToken, ct);
+
+        var account = new Account
+        {
+            Name = profile.Name,
+            Uuid = profile.Uuid,
+            Type = AccountType.Microsoft,
+            AccessToken = mcToken,
+            RefreshToken = refreshToken,
+            Xuid = xuid,
+            ExpiresAt = DateTime.UtcNow.AddSeconds(expiresIn),
+        };
+        await TryFillProfileAsync(account, ct);
+        Store.Accounts.RemoveAll(a => a.Type == AccountType.Microsoft && a.Uuid == account.Uuid);
+        Store.Accounts.Add(account);
+        Select(account);
+        Log.Info("Account", $"微软登录成功：{account.Name}");
+        return account;
+    }
+
+    private static async Task<(string Name, string Uuid)> GetProfileWithTokenAsync(string mcToken, CancellationToken ct)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.minecraftservices.com/minecraft/profile");
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", mcToken);
+        using var resp = await DownloadService.Http.SendAsync(req, ct);
+        var body = await resp.Content.ReadAsStringAsync(ct);
+        if (!resp.IsSuccessStatusCode) throw new InvalidOperationException("该账号没有 Minecraft Java 版档案");
+        using var doc = JsonDocument.Parse(body);
+        return (doc.RootElement.GetProperty("name").GetString()!,
+                doc.RootElement.GetProperty("id").GetString()!);
+    }
+
+    private async Task TryFillProfileAsync(Account account, CancellationToken ct)
+    {
+        try
+        {
+            if (account.Type == AccountType.Microsoft && !account.IsExpired)
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.minecraftservices.com/minecraft/profile");
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", account.AccessToken);
+                using var resp = await DownloadService.Http.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode) return;
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+                if (!doc.RootElement.TryGetProperty("skins", out var skins) || skins.GetArrayLength() == 0) return;
+                var skin = skins[0];
+                account.SkinUrl = skin.TryGetProperty("url", out var u) ? u.GetString() : null;
+                account.SkinModel = skin.TryGetProperty("variant", out var v) ? v.GetString() : "classic";
+                if (doc.RootElement.TryGetProperty("capes", out var capes) && capes.GetArrayLength() > 0)
+                    account.CapeUrl = capes[0].TryGetProperty("url", out var cu) ? cu.GetString() : null;
+                Save();
+            }
+            else
+            {
+                // 离线账号从第三方皮肤站尝试拉取（可选，失败静默）
+                account.SkinModel ??= "classic";
+            }
+        }
+        catch (Exception ex) { Log.Debug("Account", $"皮肤信息获取失败：{ex.Message}"); }
+    }
+
+    /// <summary>确保账号可启动：微软账号 token 过期时尝试刷新。</summary>
+    public async Task<bool> EnsureValidAsync(Account account, CancellationToken ct = default)
+    {
+        if (account.Type != AccountType.Microsoft || !account.IsExpired) return true;
+        if (string.IsNullOrEmpty(MicrosoftClientId) || string.IsNullOrEmpty(account.RefreshToken)) return false;
+
+        await _refreshGate.WaitAsync(ct);
+        try
+        {
+            using var resp = await DownloadService.Http.PostAsync(
+                "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+                new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["grant_type"] = "refresh_token",
+                    ["client_id"] = MicrosoftClientId,
+                    ["refresh_token"] = account.RefreshToken!,
+                    ["scope"] = "XboxLive.signin offline_access",
+                }), ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            if (!resp.IsSuccessStatusCode) { Log.Warn("Account", "刷新微软登录失败，需重新登录"); return false; }
+            using var doc = JsonDocument.Parse(body);
+            var access = doc.RootElement.GetProperty("access_token").GetString()!;
+            var refresh = doc.RootElement.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : account.RefreshToken;
+            await CompleteMicrosoftAsync(access, refresh, ct);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Account", $"刷新失败：{ex.Message}");
+            return false;
+        }
+        finally { _refreshGate.Release(); }
+    }
+}
