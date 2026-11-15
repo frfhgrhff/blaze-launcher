@@ -156,14 +156,26 @@ dotnet build Quartzcraft.sln -c Release
 ## 构建发行版
 
 ```bash
-# Windows 单文件、自包含（不需要用户预装 .NET）
+# Windows 便携版：所有托管依赖打进单个 exe，只保留 3 个图形原生库在 exe 旁边
 dotnet publish src/Quartzcraft/Quartzcraft.csproj -c Release -r win-x64 --self-contained true \
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false \
+  -p:EnableCompressionInSingleFile=false -p:DebugType=None \
   -o "dist/Blaze Launcher"
 ```
 
-产物：`dist/Blaze Launcher/BlazeLauncher.exe`。
-首次运行会在 exe 同级创建 `Blaze Data/`。
+产物目录 `dist/Blaze Launcher/`：
+
+| 文件 | 说明 |
+| --- | --- |
+| `BlazeLauncher.exe` | 启动器本体（自包含 .NET 运行时） |
+| `libSkiaSharp.dll` / `av_libglesv2.dll` / `libHarfBuzzSharp.dll` | 渲染原生库，必须与 exe 放在一起 |
+| `使用说明.txt` / `LICENSE` | 用户说明与许可证 |
+
+首次运行会在 exe 同级创建 `Blaze Data/` 与 `.minecraft/`。
+
+> 也可以把 `IncludeNativeLibrariesForSelfExtract` 设为 `true` 打成真正单文件（约 47 MB），
+> 但程序启动时要把原生库解压到 `%TEMP%\.net`。在部分受控文件夹访问 / 安全软件环境下
+> 会被拒绝写入而无法启动，因此默认发布「单 exe + 3 个原生库」的稳定版。
 
 ---
 
