@@ -200,7 +200,7 @@ public sealed class SettingsPage : PageBase
             App.Settings.Theme = themeBox.SelectedIndex switch { 1 => "light", 2 => "system", _ => "dark" };
             App.Theme.Apply();
             Save();
-            Shell.Navigate(NavKey.Settings);
+            Shell.ReloadCurrentPage();
         };
 
         var swatches = new WrapPanel { MaxWidth = 380 };
@@ -229,6 +229,45 @@ public sealed class SettingsPage : PageBase
             swatches.Children.Add(dot);
         }
 
+        var customHex = new TextBox
+        {
+            Text = App.Settings.AccentColor,
+            Width = 108,
+            MinHeight = 34,
+            Watermark = "#RRGGBB",
+            FontFamily = new FontFamily("Consolas"),
+        };
+        var customDot = new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(9),
+            Background = TryBrush(App.Settings.AccentColor),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var applyCustom = Ui.Button("应用", _ =>
+        {
+            var hex = (customHex.Text ?? "").Trim();
+            if (!hex.StartsWith('#')) hex = "#" + hex;
+            if (hex.Length != 7 || !Color.TryParse(hex, out var parsed))
+            {
+                Toast.Show(Shell, "颜色要写成 #RRGGBB，例如 #3CC98C", ToastKind.Error);
+                return;
+            }
+            App.Settings.AccentColor = "#" + parsed.R.ToString("X2") + parsed.G.ToString("X2") + parsed.B.ToString("X2");
+            App.Theme.Apply();
+            Save();
+            Render();
+        }, accent: true);
+        var customRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { customDot, customHex, applyCustom },
+        };
+        customHex.TextChanged += (_, _) => customDot.Background = TryBrush(customHex.Text);
+        var accentPanel = new StackPanel { Spacing = 8, Children = { swatches, customRow } };
+
         var scale = Number(App.Settings.UiScale * 100, 80, 140, 5, 110);
         scale.ValueChanged += (_, _) =>
         {
@@ -238,7 +277,7 @@ public sealed class SettingsPage : PageBase
 
         _content.Children.Add(SectionCard("外观", "主题、强调色与动效",
             Row("主题", "深色适合长时间使用，浅色在强光下更清楚。", themeBox),
-            Row("强调色", "会应用到按钮、图标与选中态。", swatches),
+            Row("强调色", "会应用到按钮、图标与选中态；也可以直接填自定义色值。", accentPanel),
             ToggleRow("界面动效", "关闭后减少过渡动画，老机器更省资源。", App.Settings.Animations, v => { App.Settings.Animations = v; Anim.Enabled = v; Save(); }),
             ToggleRow("侧边栏显示文字", "只保留图标可以让侧栏更窄。", App.Settings.ShowSidebarLabels, v => { App.Settings.ShowSidebarLabels = v; Save(); }),
             Row("界面缩放（%）", "高 DPI 屏可以适当调大。", scale)));
@@ -303,7 +342,7 @@ public sealed class SettingsPage : PageBase
             if (file is null) return;
             App.Settings.BackgroundPath = file;
             Save();
-            Shell.ApplyBackdrop();
+            Shell.ApplyBackdrop(true);
             Render();
             Toast.Show(this, "壁纸已应用", ToastKind.Success);
         }, accent: true, icon: Ui.Icon(Ico.Image, 14, "TextPrimaryBrush"));
@@ -312,7 +351,7 @@ public sealed class SettingsPage : PageBase
         {
             App.Settings.BackgroundPath = null;
             Save();
-            Shell.ApplyBackdrop();
+            Shell.ApplyBackdrop(true);
             Render();
         }, icon: Ui.Icon(Ico.Close, 13));
 
@@ -349,7 +388,7 @@ public sealed class SettingsPage : PageBase
             App.Settings.BackgroundBlur = blur.Value;
             blurText.Text = $"{blur.Value:0}";
             Save();
-            Shell.ApplyBackdrop();
+            Shell.ApplyBackdrop(true);
         };
 
         var dimText = new TextBlock
@@ -377,7 +416,7 @@ public sealed class SettingsPage : PageBase
             App.Settings.BackgroundDim = dim.Value / 100.0;
             dimText.Text = $"{dim.Value:0}%";
             Save();
-            Shell.ApplyBackdrop();
+            Shell.ApplyBackdrop(true);
         };
 
         var opacityText = new TextBlock
@@ -405,7 +444,7 @@ public sealed class SettingsPage : PageBase
             App.Settings.PanelOpacity = opacity.Value / 100.0;
             opacityText.Text = $"{opacity.Value:0}%";
             Save();
-            Shell.ApplyBackdrop();
+            Shell.ApplyBackdrop(true);
         };
 
         static StackPanel SliderRow(Slider slider, TextBlock value)
@@ -417,7 +456,7 @@ public sealed class SettingsPage : PageBase
             {
                 App.Settings.DynamicWallpaper = v;
                 Save();
-                Shell.ApplyBackdrop();
+                Shell.ApplyBackdrop(true);
             }),
             Row("背景模糊", "数值越大越糊，透过面板只能看到色块，文字更清楚。", SliderRow(blur, blurText)),
             Row("背景压暗", "壁纸太亮时调高，避免和文字抢注意力。", SliderRow(dim, dimText)),
@@ -426,7 +465,7 @@ public sealed class SettingsPage : PageBase
             {
                 App.Settings.AcrylicBlur = v;
                 Save();
-                Shell.ApplyBackdrop();
+                Shell.ApplyBackdrop(true);
             }),
             ToggleRow("最大化后等比缩放", "开启后整个界面按比例放大，元素比例一丝不变。", App.Settings.LayoutScale, v =>
             {
@@ -452,11 +491,11 @@ public sealed class SettingsPage : PageBase
     private void RenderLaunch()
     {
         var advice = MemoryAdvisor.Recommend(MemoryAdvisor.CountMods(CurrentInstance()?.ContentRoot ?? ""));
-        var memoryValue = App.Settings.SmartMemory ? advice.MemoryMb : App.Settings.MaxMemoryMb;
+        var memoryValue = App.Settings.SmartMemory ? Math.Min(advice.MemoryMb, 6144) : App.Settings.MaxMemoryMb;
 
         var memoryText = new TextBlock
         {
-            Text = $"{memoryValue / 1024.0:0.#} GB",
+            Text = $"{memoryValue / 1024.0:0.0} GB",
             FontSize = 12.5,
             FontWeight = FontWeight.Bold,
             Foreground = Ui.Res("AccentBrush"),
@@ -467,17 +506,17 @@ public sealed class SettingsPage : PageBase
         var memory = new Slider
         {
             Minimum = 512,
-            Maximum = 32768,
+            Maximum = 6144,
             TickFrequency = 512,
             IsSnapToTickEnabled = true,
-            Value = Math.Clamp(memoryValue, 512, 32768),
+            Value = Math.Clamp(memoryValue, 512, 6144),
             Width = 218,
             VerticalAlignment = VerticalAlignment.Center,
         };
         var guard = false;   // 程序改滑杆时不要误判成「用户手动拖动」
         memory.ValueChanged += (_, _) =>
         {
-            memoryText.Text = $"{memory.Value / 1024.0:0.#} GB";
+            memoryText.Text = $"{memory.Value / 1024.0:0.0} GB";
             if (guard) return;
             App.Settings.MaxMemoryMb = (int)memory.Value;
             // 手动拖过就退出智能模式，否则拖了也会被下次启动覆盖，用户会以为滑杆坏了
@@ -499,10 +538,10 @@ public sealed class SettingsPage : PageBase
             {
                 var a = MemoryAdvisor.Recommend(MemoryAdvisor.CountMods(CurrentInstance()?.ContentRoot ?? ""));
                 guard = true;
-                memory.Value = a.MemoryMb;
+                memory.Value = Math.Clamp(a.MemoryMb, 512, 6144);
                 guard = false;
-                App.Settings.MaxMemoryMb = a.MemoryMb;
-                memoryText.Text = $"{a.MemoryMb / 1024.0:0.#} GB";
+                App.Settings.MaxMemoryMb = (int)memory.Value;
+                memoryText.Text = $"{memory.Value / 1024.0:0.0} GB";
             }
             Save();
         };
@@ -521,7 +560,7 @@ public sealed class SettingsPage : PageBase
             Foreground = Ui.Res("TextMutedBrush"),
         });
 
-        var minMemory = Number(App.Settings.MinMemoryMb, 256, 8192, 256);
+        var minMemory = Number(App.Settings.MinMemoryMb, 256, 6144, 256);
         minMemory.ValueChanged += (_, _) => { App.Settings.MinMemoryMb = (int)(minMemory.Value ?? 512); Save(); };
 
         var jvm = TextSetting(App.Settings.JvmArgs, 380);
@@ -576,7 +615,7 @@ public sealed class SettingsPage : PageBase
                 if (FsGuard.TryGrant(dir)) ok++;
             if (FsGuard.TryGrant(Paths.DataDir)) ok++;
             Toast.Show(this, ok > 0
-                ? $"已给 {ok} 个目录补了写权限。如果还是失败，请把 Quartzcraft 加进火绒 / 毒霸 / 360 的信任列表。"
+                ? $"已给 {ok} 个目录补了写权限。如果还是失败，请把 Blaze Launcher 加进火绒 / 毒霸 / 360 的信任列表。"
                 : "补权限没生效。请手动把启动器加入安全软件白名单，或把游戏目录换到 D 盘。",
                 ok > 0 ? ToastKind.Info : ToastKind.Warning, 8000);
         }, icon: Ui.Icon(Ico.Shield, 14));
@@ -585,7 +624,7 @@ public sealed class SettingsPage : PageBase
         _content.Children.Add(SectionCard("启动", "内存、参数与游戏目录",
             Row("游戏目录", "实例都从这些目录里扫描；可以添加多个。", dirPanel),
             Row("智能分配内存", "按物理内存和模组数量自动推算，拖动下面的滑杆会自动关闭。", smartToggle),
-            Row("最大内存", "整合包建议 4G 以上，但一定要给系统留出余量。", memoryRight),
+            Row("最大内存", "上限 6.0 GB；整合包建议 4.0 ~ 6.0 GB，并给系统留出余量。", memoryRight),
             Row("最小内存（MB）", "一般保持 512 即可。", minMemory),
             Row("JVM 参数", "每行一条，会追加到自动生成的参数后面。", jvm),
             Row("游戏参数", "例如 -fullscreen。", gameArgs),
@@ -844,14 +883,14 @@ public sealed class SettingsPage : PageBase
 
     private async Task ExportSettingsAsync()
     {
-        var path = await FilePicker.SaveFileAsync(Shell, "导出设置", "quartzcraft-settings.json", "JSON 配置", ".json");
+        var path = await FilePicker.SaveFileAsync(Shell, "导出设置", "blaze-settings.json", "JSON 配置", ".json");
         if (path is null) return;
         try
         {
             var payload = new
             {
-                app = "Quartzcraft",
-                version = "1.0.1",
+                app = "Blaze Launcher",
+                version = "2.0.0",
                 exportedAt = DateTime.Now,
                 settings = App.Settings,
             };
@@ -873,7 +912,7 @@ public sealed class SettingsPage : PageBase
             var text = File.ReadAllText(path);
             using var doc = System.Text.Json.JsonDocument.Parse(text);
             if (!doc.RootElement.TryGetProperty("settings", out var node))
-                throw new InvalidDataException("文件里没有 settings 字段，可能不是 Quartzcraft 的设置文件");
+                throw new InvalidDataException("文件里没有 settings 字段，可能不是 Blaze Launcher 的设置文件");
             var imported = System.Text.Json.JsonSerializer.Deserialize<Settings>(node.GetRawText(), Json.Options)
                            ?? throw new InvalidDataException("设置内容无法解析");
             CopySettings(imported, App.Settings);
@@ -933,7 +972,7 @@ public sealed class SettingsPage : PageBase
             Child = Ui.Icon(Ico.Cube, 28, "AccentBrush"),
         });
         var title = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        title.Children.Add(new TextBlock { Text = "Quartzcraft 启元", FontSize = 20, FontWeight = FontWeight.Bold });
+        title.Children.Add(new TextBlock { Text = "Blaze Launcher", FontSize = 20, FontWeight = FontWeight.Bold });
         title.Children.Add(new TextBlock { Text = $"v{Ui.AppVersion} · Avalonia 11 · .NET 10", FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") });
         head.Children.Add(title);
         stack.Children.Add(head);
@@ -955,5 +994,12 @@ public sealed class SettingsPage : PageBase
         actions.Children.Add(Ui.Button("查看日志", _ => global::Quartzcraft.App.OpenUrl(Paths.LogsDir), icon: Ui.Icon(Ico.Console, 14)));
         stack.Children.Add(actions);
         _content.Children.Add(SectionCard("关于", null, stack));
+    }
+
+    private static IBrush TryBrush(string? hex)
+    {
+        if (!string.IsNullOrWhiteSpace(hex) && Color.TryParse(hex.Trim(), out var c))
+            return new SolidColorBrush(c);
+        return Brushes.Transparent;
     }
 }

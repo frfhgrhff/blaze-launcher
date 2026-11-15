@@ -489,7 +489,7 @@ public sealed class InstancesPage : PageBase
         grid.Children.Add(left);
 
         var right = new StackPanel { Spacing = 10 };
-        right.Children.Add(InfoRow("内存上限", $"{instance.MemoryMb ?? App.Settings.MaxMemoryMb} MB"));
+        right.Children.Add(InfoRow("内存上限", Gb(instance.MemoryMb ?? App.Settings.MaxMemoryMb)));
         right.Children.Add(InfoRow("隔离模式", instance.Isolated ? "已开启" : "关闭（与游戏根目录共用资源）"));
         right.Children.Add(InfoRow("默认服务器", string.IsNullOrEmpty(instance.ServerAddress) ? "未设置" : instance.ServerAddress!));
         right.Children.Add(InfoRow("描述", string.IsNullOrEmpty(instance.Description) ? "—" : instance.Description!));
@@ -506,6 +506,7 @@ public sealed class InstancesPage : PageBase
         quick.Children.Add(QuickTile(Ico.Server, "本地服务器", "创建 / 控制台", () => { _tabIndex = 7; _ = RenderDetailAsync(); }));
         quick.Children.Add(QuickTile(Ico.Users, "联机", "陶瓦联机开房", () => { _tabIndex = 8; _ = RenderDetailAsync(); }));
         quick.Children.Add(QuickTile(Ico.Trend, "升级版本", "自动迁移世界与模组", () => _ = UpgradeAsync(instance)));
+        quick.Children.Add(QuickTile(Ico.Install, "补全游戏文件", "校验库与客户端 jar", () => _ = CompleteFilesAsync(instance)));
         stack.Children.Add(quick);
 
         // 常用目录 + 启动参数摘要（顺便让概览页不留大片空白）
@@ -524,7 +525,7 @@ public sealed class InstancesPage : PageBase
         args.Children.Add(new TextBlock { Text = "启动参数摘要", FontSize = 12, Foreground = Ui.Res("TextMutedBrush") });
         args.Children.Add(new TextBlock
         {
-            Text = $"内存 {instance.MemoryMb ?? App.Settings.MaxMemoryMb} MB · {Ui.Ellipsis(jvm, 120)}",
+            Text = $"内存 {Gb(instance.MemoryMb ?? App.Settings.MaxMemoryMb)} · {Ui.Ellipsis(jvm, 120)}",
             FontSize = 11,
             Foreground = Ui.Res("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
@@ -1729,6 +1730,29 @@ public sealed class InstancesPage : PageBase
         var result = await dialog.ShowDialog<bool>(Shell);
         if (result) await RefreshAsync();
     }
+
+    /// <summary>补全缺失的 libraries / 客户端 jar / 资源索引；不会改动模组和存档。</summary>
+    private async Task CompleteFilesAsync(McInstance instance)
+    {
+        Toast.Show(this, "正在检查游戏文件…", ToastKind.Info, 2500);
+        try
+        {
+            var (fixedCount, failed) = await FileVerifier.RepairAsync(App, instance, msg => Log.Info("Verify", msg));
+            if (fixedCount == 0 && failed == 0)
+                Toast.Show(this, "游戏文件完整，没有需要补全的内容", ToastKind.Success, 4500);
+            else if (failed == 0)
+                Toast.Show(this, $"已补全 {fixedCount} 个文件", ToastKind.Success, 4500);
+            else
+                Toast.Show(this, $"补全了 {fixedCount} 个，仍有 {failed} 个失败，详情见下载任务", ToastKind.Warning, 7000);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Verify", ex.ToString());
+            Toast.Show(this, "检查失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    private static string Gb(int mb) => $"{mb / 1024.0:0.0} GB";
 
     private async Task ImportInstanceAsync()
     {

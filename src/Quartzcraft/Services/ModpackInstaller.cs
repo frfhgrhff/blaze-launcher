@@ -400,8 +400,21 @@ public sealed class ModpackInstaller
 
     private static string NewTemp(string tag)
     {
-        var dir = Path.Combine(Path.GetTempPath(), $"qc-{tag}-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(dir);
+        // 优先用启动器自己的缓存目录：系统 Temp 有时会被安全软件 / 企业策略拒绝写入，
+        // 而 Blaze Data\cache 本来就有写权限，解压失败率更低。
+        string dir;
+        try
+        {
+            var root = Path.Combine(Paths.CacheDir, "tmp");
+            Directory.CreateDirectory(root);
+            dir = Path.Combine(root, $"qc-{tag}-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dir);
+        }
+        catch
+        {
+            dir = Path.Combine(Path.GetTempPath(), $"qc-{tag}-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(dir);
+        }
         return dir;
     }
 

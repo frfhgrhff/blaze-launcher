@@ -11,6 +11,7 @@ using Quartzcraft.Core;
 using Quartzcraft.Services;
 using Quartzcraft.Services.Skin;
 using Quartzcraft.Views.Controls;
+using Quartzcraft.Views.Dialogs;
 
 namespace Quartzcraft.Views.Pages;
 
@@ -77,6 +78,19 @@ public sealed class SkinPage : PageBase
         use.Click += (_, _) => ApplySelected();
         tools.Children.Add(use);
 
+        var edit = new Button { Classes = { "ghost" }, Content = "像素编辑", Padding = new Thickness(13, 7) };
+        edit.Click += async (_, _) =>
+        {
+            var target = _selected ?? App.Skins.Active ?? App.Skins.Entries.FirstOrDefault();
+            if (target is null) return;
+            if (await SkinEditorDialog.ShowAsync(Shell, App, target))
+            {
+                RenderList();
+                Toast.Show(this, "新皮肤已加入列表，点「使用这个皮肤」即可切换", ToastKind.Success, 5000);
+            }
+        };
+        tools.Children.Add(edit);
+
         // 离线账号想让皮肤真的在游戏里生效，必须靠资源包替换默认纹理。
         // 这个按钮把当前选中的皮肤打包成资源包，丢进当前实例的 resourcepacks。
         var toPack = new Button
@@ -97,7 +111,6 @@ public sealed class SkinPage : PageBase
         ToolTip.SetTip(toPack, "把当前皮肤打包成资源包，放进选中实例的 resourcepacks，离线也能显示");
         toPack.Click += async (_, _) => await CreateOfflinePackAsync();
         tools.Children.Add(toPack);
-        tools.Children.Add(use);
 
         var reset = new Button { Classes = { "ghost" }, Content = "恢复默认", Padding = new Thickness(13, 7) };
         reset.Click += (_, _) =>

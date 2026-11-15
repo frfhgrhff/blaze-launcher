@@ -41,6 +41,9 @@ public sealed class AssistantDialog : Window
     private TextBlock? _typingLabel;
     private DispatcherTimer? _dots;
     private int _dotPhase;
+    private readonly List<AssistantService.ChatTurn> _history = new();
+    private readonly TextBlock _providerLabel = new() { FontSize = 10.5, Foreground = Ui.Res("TextMutedBrush") };
+    private const string FallbackMarker = "__BLAZE_LLM_FALLBACK__";
 
     /// <summary>
     /// 输入法是否正在组字。
@@ -104,7 +107,7 @@ public sealed class AssistantDialog : Window
         _app = app;
         _shell = shell;
 
-        Title = "AI 助手 小Q";
+        Title = "AI 助手 Blaze";
         Width = 540;
         Height = 660;
         CanResize = false;
@@ -115,7 +118,7 @@ public sealed class AssistantDialog : Window
 
         var header = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"),
             Margin = new Thickness(0, 0, 0, 12),
         };
 
@@ -125,20 +128,33 @@ public sealed class AssistantDialog : Window
             Height = 38,
             CornerRadius = new CornerRadius(12),
             Background = Ui.Res("AccentBrushSoft"),
-            Child = Ui.Icon(Ico.Robot, 19, "AccentBrush"),
+            ClipToBounds = true,
+            Child = Ui.Img("blaze.png") is { } logoBmp
+                ? new Image { Source = logoBmp, Stretch = Stretch.Uniform }
+                : Ui.Icon(Ico.Bot, 19, "AccentBrush"),
         };
         header.Children.Add(logo);
 
         var titles = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
-        titles.Children.Add(new TextBlock { Text = "小Q", FontSize = 15, FontWeight = FontWeight.Bold });
-        titles.Children.Add(new TextBlock
-        {
-            Text = "启动器助手 · 本地运行 · 能真的动手",
-            FontSize = 10.5,
-            Foreground = Ui.Res("TextMutedBrush"),
-        });
+        titles.Children.Add(new TextBlock { Text = "Blaze", FontSize = 15, FontWeight = FontWeight.Bold });
+        titles.Children.Add(_providerLabel);
         Grid.SetColumn(titles, 1);
         header.Children.Add(titles);
+
+        var settings = new Button
+        {
+            Classes = { "cap" },
+            Content = Ui.Icon(Ico.Settings, 13, "TextSecondaryBrush"),
+            Margin = new Thickness(0, 0, 6, 0),
+        };
+        ToolTip.SetTip(settings, "配置在线大模型");
+        settings.Click += async (_, _) =>
+        {
+            await new AssistantSettingsDialog(_app).ShowDialog(this);
+            UpdateProviderLabel();
+        };
+        Grid.SetColumn(settings, 2);
+        header.Children.Add(settings);
 
         var close = new Button
         {
@@ -146,7 +162,7 @@ public sealed class AssistantDialog : Window
             Content = Ui.Icon(Ico.WinClose, 12, "TextSecondaryBrush"),
         };
         close.Click += (_, _) => Close();
-        Grid.SetColumn(close, 2);
+        Grid.SetColumn(close, 3);
         header.Children.Add(close);
 
         _scroll = new ScrollViewer
@@ -222,14 +238,61 @@ public sealed class AssistantDialog : Window
             }
         };
 
-        Say("你好，我是小Q。我能真的动手，不只是聊天：\n" +
-            "· 装前置模组（Fabric API / QSL 这类，缺了模组直接崩）\n" +
-            "· 装一个模组 / 光影 / 资源包（直接下载并放进当前实例）\n" +
-            "· 装游戏版本（原版或 Fabric / Forge / NeoForge / Quilt）\n" +
-            "· 启动或结束游戏、检查 Java（缺了可以直接装）\n" +
-            "· 清理缓存、打开游戏目录或日志、切换皮肤");
+        UpdateProviderLabel();
+        LoadHistory();
 
         Opened += (_, _) => _input.Focus();
+    }
+
+    private void UpdateProviderLabel()
+    {
+        var provider = AssistantService.GetProvider(_app.Settings.AssistantProvider);
+        var configured = AssistantService.IsConfigured(_app.Settings);
+        _providerLabel.Text = provider.Key == "local"
+            ? "本地指令模式 · 不联网"
+            : configured
+                ? $"{provider.Name} · {AssistantService.ResolveModel(_app.Settings)}"
+                : $"{provider.Name} · 未配置 Key（点右上角齿轮）";
+        _providerLabel.Foreground = Ui.Res(configured && provider.Key != "local" ? "TextSecondaryBrush" : "TextMutedBrush");
+    }
+
+    private void LoadHistory()
+    {
+        try
+        {
+            var store = Json.Load<AssistantChatStore>(Paths.AssistantChatFile);
+            if (store is null || store.Messages.Count == 0)
+            {
+                Say("你好，我是 Blaze。装版本、装模组、启动游戏这些我能直接动手；" +
+                    "闲聊和复杂问题可以点右上角齿轮接一个免费大模型。\n" +
+                    "· 本地动作：「补前置模组」「装个 sodium」「启动游戏」「检查 Java」\n" +
+                    "· 在线对话：配好模型后直接问，例如「帮我看看这个报错」", record: false);
+                return;
+            }
+            foreach (var msg in store.Messages.TakeLast(40))
+                Say(msg.Text, msg.Mine, record: false);
+            if (AssistantService.IsConfigured(_app.Settings))
+                _history.AddRange(store.Messages.TakeLast(20).Select(m => new AssistantService.ChatTurn(m.Mine ? "user" : "assistant", m.Text)));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Assistant", "读取聊天记录失败：" + ex.Message);
+        }
+    }
+
+    private void Persist(bool mine, string text)
+    {
+        try
+        {
+            var store = Json.Load<AssistantChatStore>(Paths.AssistantChatFile) ?? new AssistantChatStore();
+            store.Messages.Add(new AssistantChatEntry { Mine = mine, Text = text });
+            if (store.Messages.Count > 60) store.Messages.RemoveRange(0, store.Messages.Count - 60);
+            Json.Save(Paths.AssistantChatFile, store);
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("Assistant", "保存聊天记录失败：" + ex.Message);
+        }
     }
 
     private Control BuildChips()
@@ -260,7 +323,7 @@ public sealed class AssistantDialog : Window
 
     // ---------------------------------------------------------------- 气泡
 
-    private void Say(string text, bool mine = false)
+    private void Say(string text, bool mine = false, bool record = true)
     {
         var bubble = new Border
         {
@@ -278,6 +341,12 @@ public sealed class AssistantDialog : Window
             },
         };
         _chat.Children.Add(bubble);
+        if (record)
+        {
+            _history.Add(new AssistantService.ChatTurn(mine ? "user" : "assistant", text));
+            if (_history.Count > 30) _history.RemoveAt(0);
+            Persist(mine, text);
+        }
         ScrollToEnd();
     }
 
@@ -360,6 +429,19 @@ public sealed class AssistantDialog : Window
         try
         {
             reply = await HandleAsync(text, UpdateTyping);
+            if (reply == FallbackMarker)
+            {
+                if (AssistantService.IsConfigured(_app.Settings))
+                {
+                    UpdateTyping("Blaze 正在思考");
+                    reply = await ChatWithLlmAsync(text);
+                }
+                else
+                {
+                    reply = "这句我没太听懂。试试：「补前置模组」「装个 sodium」「装个 1.21.4 fabric」「检查 Java」「启动游戏」。\n" +
+                            "想闲聊或问复杂问题的话，点右上角齿轮接一个免费大模型（Pollinations 不用 Key）。";
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -579,7 +661,24 @@ public sealed class AssistantDialog : Window
                    "检查并安装 Java、清理缓存、打开目录、切换皮肤。\n" +
                    "直接说人话就行，比如「补前置」「装个 sodium」「装个 1.21.4 fabric」「启动游戏」。";
 
-        return "这句我没太听懂。试试：「补前置模组」「装个 sodium」「装个 1.21.4 fabric」「检查 Java」「启动游戏」。";
+        return FallbackMarker;
+    }
+
+    private async Task<string> ChatWithLlmAsync(string text)
+    {
+        var provider = AssistantService.GetProvider(_app.Settings.AssistantProvider);
+        var system =
+            "你是 Blaze Launcher（一个开源的 Minecraft Java 版启动器）内置的助手，名字叫 Blaze。" +
+            "请用简洁、友好的中文回答。你可以解释启动器功能（实例库、资源下载、种子地图、皮肤、假人 BOT、下载任务、联机、设置），" +
+            "也可以回答 Minecraft 相关问题。启动器的实际操作由「本地指令模式」执行；如果用户想执行安装、启动、检查 Java 等动作，" +
+            "请提示他直接说对应指令。不要编造已经执行的操作。\n" +
+            $"当前环境：数据目录 {Paths.DataDir}；游戏目录 {_app.CurrentGameDir}；实例数 {_app.Instances.Instances.Count}。" +
+            $"当前模型提供方：{provider.Name}。";
+        var turns = new List<AssistantService.ChatTurn> { new("system", system) };
+        turns.AddRange(_history.TakeLast(16));
+        if (!turns.Any(t => t.Role == "user" && t.Content == text))
+            turns.Add(new AssistantService.ChatTurn("user", text));
+        return await new AssistantService().ChatAsync(_app.Settings, turns);
     }
 
     public static async Task ShowAsync(Window owner, AppServices app)

@@ -34,7 +34,7 @@ public partial class App : Application
         Log.SetupCrashHandler();
         Services = new AppServices();
         Services.Theme.Apply();
-        Log.Info("App", $"Quartzcraft 启动，数据目录：{Paths.DataDir}");
+        Log.Info("App", $"Blaze Launcher 启动，数据目录：{Paths.DataDir}");
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {

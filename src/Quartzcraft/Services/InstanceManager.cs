@@ -96,7 +96,7 @@ public sealed class InstanceManager
         {
             DisplayName = displayName ?? name,
             CreatedAt = DateTime.Now,
-            Isolated = false,
+            Isolated = true,
         };
         Json.Save(Path.Combine(dir, "quartzcraft.json"), meta);
         foreach (var sub in new[] { "mods", "resourcepacks", "shaderpacks", "saves", "screenshots", "logs" })
@@ -124,7 +124,7 @@ public sealed class InstanceManager
         Directory.CreateDirectory(dir);
         var metaPath = Path.Combine(dir, "quartzcraft.json");
         if (!File.Exists(metaPath))
-            Json.Save(metaPath, new InstanceMetadata { DisplayName = displayName ?? name, CreatedAt = DateTime.Now });
+            Json.Save(metaPath, new InstanceMetadata { DisplayName = displayName ?? name, CreatedAt = DateTime.Now, Isolated = true });
         foreach (var sub in new[] { "mods", "resourcepacks", "shaderpacks", "saves", "screenshots", "logs" })
             Directory.CreateDirectory(Path.Combine(dir, sub));
 

@@ -18,7 +18,7 @@ public sealed class TasksPage : PageBase
     private readonly ProgressBar _bar = new() { Height = 6, Minimum = 0, Maximum = 100 };
     private readonly TextBlock _empty = new()
     {
-        Text = "还没有下载任务。在「资源下载」里装点什么，或者点左上角的「游戏下载」装个版本。",
+        Text = "还没有下载任务。在「资源下载」里装点什么，或者去「实例库」安装一个版本。",
         FontSize = 12.5,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
@@ -96,7 +96,8 @@ public sealed class TasksPage : PageBase
 
     private void OnTick(object? sender, EventArgs e)
     {
-        if (App.Downloads.Running.Any()) Render();
+        if (App.Downloads.Tasks.Any(t => t.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused))
+            Render();
     }
 
     private void Render()
@@ -124,7 +125,24 @@ public sealed class TasksPage : PageBase
 
     private Control BuildRow(DownloadTask t)
     {
-        var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var grid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+        };
+
+        var (icon, color) = CategoryIcon(t);
+        var badge = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(10),
+            Background = Ui.Res("PanelBrush"),
+            Child = Ui.Icon(icon, 18, color),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+        };
+        grid.Children.Add(badge);
 
         var title = new StackPanel { Spacing = 3 };
         title.Children.Add(new TextBlock
@@ -134,14 +152,25 @@ public sealed class TasksPage : PageBase
             FontWeight = FontWeight.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
+        var detail = t.IsFinished
+            ? $"{t.StateText} · {t.Items.Count} 个文件"
+            : $"{t.StateText} · {t.Percent:0}% · {FormatSize(t.Received)}/{FormatSize(t.Total)} · {FormatSpeed(t.Speed)}" +
+              (t.Eta > TimeSpan.Zero ? $" · 剩余 {FormatEta(t.Eta)}" : "");
         title.Children.Add(new TextBlock
         {
-            Text = t.IsFinished
-                ? $"{t.StateText} · {t.Items.Count} 个文件"
-                : $"{t.StateText} · {t.Percent:0}% · {FormatSize(t.Received)}/{FormatSize(t.Total)} · {FormatSpeed(t.Speed)}",
+            Text = detail,
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
         });
+        if ((t.State is DownloadState.Running or DownloadState.Paused) && !string.IsNullOrWhiteSpace(t.Current))
+            title.Children.Add(new TextBlock
+            {
+                Text = "当前：" + Ui.Ellipsis(t.Current, 58),
+                FontSize = 11,
+                Foreground = Ui.Res("TextSecondaryBrush"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+        Grid.SetColumn(title, 1);
         grid.Children.Add(title);
 
         var right = new StackPanel
@@ -152,11 +181,23 @@ public sealed class TasksPage : PageBase
         };
         if (!t.IsFinished)
         {
+            if (t.State == DownloadState.Paused)
+            {
+                var resume = new Button { Content = "继续", Classes = { "sm" }, Padding = new Thickness(10, 4) };
+                resume.Click += (_, _) => { App.Downloads.Resume(t); Render(); };
+                right.Children.Add(resume);
+            }
+            else
+            {
+                var pause = new Button { Content = "暂停", Classes = { "sm" }, Padding = new Thickness(10, 4) };
+                pause.Click += (_, _) => { App.Downloads.Pause(t); Render(); };
+                right.Children.Add(pause);
+            }
             var cancel = new Button { Content = "取消", Classes = { "sm" }, Padding = new Thickness(10, 4) };
             cancel.Click += (_, _) => { App.Downloads.Cancel(t); Render(); };
             right.Children.Add(cancel);
         }
-        Grid.SetColumn(right, 1);
+        Grid.SetColumn(right, 2);
         grid.Children.Add(right);
 
         var bar = new ProgressBar
@@ -169,6 +210,7 @@ public sealed class TasksPage : PageBase
             IsVisible = !t.IsFinished,
         };
         Grid.SetRow(bar, 1);
+        Grid.SetColumn(bar, 1);
         Grid.SetColumnSpan(bar, 2);
         grid.Children.Add(bar);
 
@@ -183,6 +225,22 @@ public sealed class TasksPage : PageBase
             Child = grid,
         };
     }
+
+    private static (string Icon, string Color) CategoryIcon(DownloadTask t)
+    {
+        var name = t.Name;
+        if (name.Contains("整合包", StringComparison.Ordinal)) return (Ico.Package, "AccentBrush");
+        if (name.Contains("服务端", StringComparison.Ordinal) || name.Contains("服务器", StringComparison.Ordinal)) return (Ico.Server, "AccentBrush");
+        if (name.Contains("模组", StringComparison.Ordinal)) return (Ico.Puzzle, "AccentBrush");
+        if (name.Contains("光影", StringComparison.Ordinal) || name.Contains("资源包", StringComparison.Ordinal)) return (Ico.Image, "AccentBrush");
+        if (name.Contains("联机", StringComparison.Ordinal)) return (Ico.Link, "AccentBrush");
+        if (name.Contains("Java", StringComparison.OrdinalIgnoreCase)) return (Ico.Java, "AccentBrush");
+        if (name.Contains("皮肤", StringComparison.Ordinal)) return (Ico.Shirt, "AccentBrush");
+        return (Ico.Download, "AccentBrush");
+    }
+
+    private static string FormatEta(TimeSpan eta) =>
+        eta.TotalHours >= 1 ? $"{(int)eta.TotalHours} 小时 {eta.Minutes} 分" : eta.TotalMinutes >= 1 ? $"{(int)eta.TotalMinutes} 分 {eta.Seconds} 秒" : $"{Math.Max(1, eta.Seconds)} 秒";
 
     internal static string FormatSize(long bytes) => bytes switch
     {

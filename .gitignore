@@ -10,6 +10,10 @@ obj/
 
 ## Launcher runtime data (portable mode)
 QuartzcraftData/
+Blaze Data/
+
+## Published binaries
+dist/
 
 ## OS
 .DS_Store

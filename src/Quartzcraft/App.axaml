@@ -12,6 +12,6 @@
   </Application.Resources>
 
   <Application.Styles>
-    <StyleInclude Source="avares://Quartzcraft/Styles/Base.axaml"/>
+    <StyleInclude Source="avares://BlazeLauncher/Styles/Base.axaml"/>
   </Application.Styles>
 </Application>

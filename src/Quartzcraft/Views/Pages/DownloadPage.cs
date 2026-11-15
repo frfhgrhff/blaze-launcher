@@ -56,6 +56,7 @@ public sealed class DownloadPage : PageBase
     private int _offset;
     private bool _loading;
     private bool _hasMore = true;
+    private bool _favoritesOnly;
     private CancellationTokenSource? _cts;
 
     private static readonly HttpClient ImgHttp = new() { Timeout = TimeSpan.FromSeconds(15) };
@@ -182,14 +183,14 @@ public sealed class DownloadPage : PageBase
         {
             var k = kind;
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            content.Children.Add(Ui.Icon(k.Icon, 14, k == _kind ? "AccentBrush" : "TextSecondaryBrush"));
+            content.Children.Add(Ui.Icon(k.Icon, 14, !_favoritesOnly && k == _kind ? "AccentBrush" : "TextSecondaryBrush"));
             content.Children.Add(new TextBlock
             {
                 Text = k.Title,
                 FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = k == _kind ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush"),
-                FontWeight = k == _kind ? FontWeight.SemiBold : FontWeight.Normal,
+                Foreground = !_favoritesOnly && k == _kind ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush"),
+                FontWeight = !_favoritesOnly && k == _kind ? FontWeight.SemiBold : FontWeight.Normal,
             });
 
             var btn = new Button
@@ -198,18 +199,47 @@ public sealed class DownloadPage : PageBase
                 Padding = new Thickness(11, 6),
                 Margin = new Thickness(0, 0, 4, 0),
                 CornerRadius = new CornerRadius(10),
-                Background = k == _kind ? Ui.Res("AccentBrushSoft") : Brushes.Transparent,
+                Background = !_favoritesOnly && k == _kind ? Ui.Res("AccentBrushSoft") : Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Tag = k.Key,
             };
             btn.Click += async (_, _) =>
             {
                 _kind = k;
+                _favoritesOnly = false;
                 BuildKindRow();
                 await ReloadAsync();
             };
             _kindRow.Children.Add(btn);
         }
+
+        // 收藏夹：本地筛选，不发网络请求
+        var favContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        favContent.Children.Add(Ui.Icon(Ico.StarLine, 14, _favoritesOnly ? "AccentBrush" : "TextSecondaryBrush"));
+        favContent.Children.Add(new TextBlock
+        {
+            Text = App.Favorites.Count == 0 ? "收藏夹" : $"收藏夹 {App.Favorites.Count}",
+            FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = _favoritesOnly ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush"),
+            FontWeight = _favoritesOnly ? FontWeight.SemiBold : FontWeight.Normal,
+        });
+        var favBtn = new Button
+        {
+            Content = favContent,
+            Padding = new Thickness(11, 6),
+            Margin = new Thickness(10, 0, 0, 0),
+            CornerRadius = new CornerRadius(10),
+            Background = _favoritesOnly ? Ui.Res("AccentBrushSoft") : Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+        };
+        favBtn.Click += async (_, _) =>
+        {
+            _favoritesOnly = true;
+            BuildKindRow();
+            await ReloadAsync();
+        };
+        _kindRow.Children.Add(favBtn);
     }
 
     public override async Task LoadAsync()
@@ -231,12 +261,53 @@ public sealed class DownloadPage : PageBase
         _offset = 0;
         _hasMore = true;
         _list.Children.Clear();
+
+        if (_favoritesOnly)
+        {
+            RenderFavorites();
+            return;
+        }
+
         _status.Text = "正在加载…";
         await LoadMoreAsync();
     }
 
+    private void RenderFavorites()
+    {
+        var keyword = (_search.Text ?? "").Trim();
+        var items = App.Favorites.Items
+            .Where(i => keyword.Length == 0 || i.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        _list.Children.Clear();
+        if (items.Count == 0)
+        {
+            _list.Children.Add(Ui.EmptyState(Ico.StarLine, "收藏夹是空的",
+                "在资源列表里点星标就能收藏，换电脑时收藏夹会跟着数据目录走。"));
+            _status.Text = "共 0 个收藏";
+            return;
+        }
+        foreach (var item in items)
+        {
+            var entry = new Entry(item.Source, item.Id, item.Slug, item.Title, "已收藏",
+                KindLabel(item.Kind), item.IconUrl, item.Downloads, item.Kind);
+            _list.Children.Add(EntryRow(entry));
+        }
+        _status.Text = $"共 {items.Count} 个收藏 · 点星标可取消收藏";
+    }
+
+    private static string KindLabel(string kind) => kind switch
+    {
+        "modpack" => "整合包",
+        "resourcepack" => "资源包",
+        "shader" => "光影",
+        "world" => "地图",
+        "schematic" => "投影",
+        _ => "模组",
+    };
+
     private async Task LoadMoreAsync()
     {
+        if (_favoritesOnly) return;
         if (_loading || !_hasMore) return;
         _loading = true;
         _busy.IsVisible = true;
@@ -445,8 +516,32 @@ public sealed class DownloadPage : PageBase
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        var cart = new Button { Classes = { "sm" }, Padding = new Thickness(9, 5) };
         var item = ToCartItem(e);
+
+        var star = new Button { Classes = { "sm" }, Padding = new Thickness(8, 5) };
+        void SyncStar()
+        {
+            star.Content = Ui.Icon(Ico.StarLine, 15,
+                App.Favorites.Contains(item) ? "AccentBrush" : "TextSecondaryBrush");
+            ToolTip.SetTip(star, App.Favorites.Contains(item) ? "取消收藏" : "收藏");
+        }
+        SyncStar();
+        star.Click += (_, _) =>
+        {
+            var added = App.Favorites.Toggle(item);
+            Toast.Show(this, added ? $"已收藏：{e.Title}" : $"已取消收藏：{e.Title}", ToastKind.Info);
+            if (_favoritesOnly)
+            {
+                BuildKindRow();
+                RenderFavorites();
+                return;
+            }
+            BuildKindRow();
+            SyncStar();
+        };
+        actions.Children.Add(star);
+
+        var cart = new Button { Classes = { "sm" }, Padding = new Thickness(9, 5) };
         cart.Content = App.Cart.Contains(item) ? "已加入" : "加入购物车";
         cart.Click += (_, _) =>
         {

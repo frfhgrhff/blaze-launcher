@@ -64,6 +64,9 @@ public static class ThemeInit
 {
     private static bool _hooked;
 
+    /// <summary>面板不透明度。设置壁纸后降到 0.15~1，让内容区能透出壁纸；没有壁纸时为 1。</summary>
+    public static double SurfaceAlpha { get; private set; } = 1;
+
     public static void Install(Application app)
     {
         var r = app.Resources;
@@ -87,19 +90,40 @@ public static class ThemeInit
         SetAccent(Palettes.Emerald);
     }
 
+    /// <summary>壁纸模式下调整面板透明度；这不会让窗口真的透明（输入法仍然正常），只是让内部面板半透明。</summary>
+    public static void SetSurface(double alpha)
+    {
+        var next = Math.Clamp(alpha, 0.15, 1.0);
+        if (Math.Abs(next - SurfaceAlpha) < 0.001) return;
+        SurfaceAlpha = next;
+        ApplyPalette(Application.Current?.ActualThemeVariant);
+        if (Application.Current is { } app && app.TryGetResource("AccentColor", app.ActualThemeVariant, out var raw) && raw is Color c)
+            SetAccent(c);
+    }
+
     /// <summary>按主题变体写入整套中性色。</summary>
     public static void ApplyPalette(ThemeVariant? variant)
     {
         if (Application.Current is not { } app) return;
         var r = app.Resources;
         var light = variant == ThemeVariant.Light;
+        var alpha = SurfaceAlpha;
 
-        void Set(string key, Color dark, Color pale) => r[key] = new ImmutableSolidColorBrush(light ? pale : dark);
+        // 背景（AppBrush）始终保持不透明：窗口外壳和页面之间不能透出桌面，
+        // 否则 Windows 会用透明窗口合成，输入法候选框会附不上去。
+        // 只把面板调成半透明，壁纸就能从面板下面透出来，观感一样但输入法不受影响。
+        void Set(string key, Color dark, Color pale) =>
+            r[key] = new ImmutableSolidColorBrush(light ? pale : dark);
+        void Panel(string key, Color dark, Color pale, double extra)
+        {
+            var color = light ? pale : dark;
+            r[key] = new ImmutableSolidColorBrush(WithAlpha(color, Math.Min(1, alpha + extra)));
+        }
 
         Set("AppBrush", Palettes.Ink, Palettes.Paper);
-        Set("PanelBrush", Palettes.InkPanel, Palettes.PaperPanel);
-        Set("Panel2Brush", Palettes.InkPanel2, Palettes.PaperPanel2);
-        Set("ElevatedBrush", Palettes.InkElevated, Palettes.PaperElevated);
+        Panel("PanelBrush", Palettes.InkPanel, Palettes.PaperPanel, 0.0);
+        Panel("Panel2Brush", Palettes.InkPanel2, Palettes.PaperPanel2, 0.04);
+        Panel("ElevatedBrush", Palettes.InkElevated, Palettes.PaperElevated, 0.08);
         Set("BorderBrushBase", Palettes.InkBorder, Palettes.PaperBorder);
         Set("BorderBrushSoft", Palettes.InkBorderSoft, Palettes.PaperBorderSoft);
         Set("DividerBrush", Palettes.InkBorderSoft, Palettes.PaperBorderSoft);
@@ -119,16 +143,34 @@ public static class ThemeInit
         r["InfoBrush"] = new ImmutableSolidColorBrush(light ? ThemeService_Darken(Palettes.Info, 0.12) : Palettes.Info);
     }
 
+    private static Color WithAlpha(Color c, double alpha) =>
+        Color.FromArgb((byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255), c.R, c.G, c.B);
+
     private static Color ThemeService_Darken(Color c, double amount) =>
         Color.FromArgb(c.A, (byte)(c.R * (1 - amount)), (byte)(c.G * (1 - amount)), (byte)(c.B * (1 - amount)));
 
+    /// <summary>写强调色，并顺带算出按钮上应该用黑字还是白字（浅色强调色用白字会看不清）。</summary>
     public static void SetAccent(Color color)
     {
-        var r = Application.Current!.Resources;
+        if (Application.Current is not { } app) return;
+        var r = app.Resources;
         r["AccentColor"] = color;
         r["AccentBrush"] = new ImmutableSolidColorBrush(color);
         r["AccentBrushSoft"] = new ImmutableSolidColorBrush(color, 0.18);
         r["AccentBrushSofter"] = new ImmutableSolidColorBrush(color, 0.09);
         r["AccentBrushStrong"] = new ImmutableSolidColorBrush(Services.ThemeService.Darken(color, 0.18));
+
+        // 相对亮度：> 0.55 的强调色配深色文字，否则配白字
+        var luminance = (0.299 * color.R + 0.587 * color.G + 0.114 * color.B) / 255.0;
+        r["AccentTextBrush"] = new ImmutableSolidColorBrush(luminance > 0.55 ? Color.Parse("#08130E") : Colors.White);
+
+        // Fluent 控件（复选框、开关、进度条、选中态）读的是 SystemAccentColor 系列
+        r["SystemAccentColor"] = color;
+        r["SystemAccentColorLight1"] = Services.ThemeService.Lighten(color, 0.15);
+        r["SystemAccentColorLight2"] = Services.ThemeService.Lighten(color, 0.32);
+        r["SystemAccentColorLight3"] = Services.ThemeService.Lighten(color, 0.5);
+        r["SystemAccentColorDark1"] = Services.ThemeService.Darken(color, 0.08);
+        r["SystemAccentColorDark2"] = Services.ThemeService.Darken(color, 0.18);
+        r["SystemAccentColorDark3"] = Services.ThemeService.Darken(color, 0.28);
     }
 }

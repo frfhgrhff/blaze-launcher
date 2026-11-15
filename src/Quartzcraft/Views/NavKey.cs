@@ -6,14 +6,16 @@ namespace Quartzcraft.Views
     {
         Home = 0,
         Instances = 1,
-        Download = 2,
-        /// <summary>不是页面：点它是打开「安装游戏」弹窗。</summary>
-        GameDownload = 3,
-        Projection = 4,
-        Skin = 5,
+        /// <summary>不是页面：点它是打开「安装版本」弹窗。</summary>
+        InstallVersion = 2,
+        Download = 3,
+        SeedMap = 4,
+        Projection = 5,
         Tasks = 6,
-        Server = 7,
-        Link = 8,
-        Settings = 9,
+        Skin = 7,
+        Server = 8,
+        Link = 9,
+        Bot = 10,
+        Settings = 11,
     }
 }

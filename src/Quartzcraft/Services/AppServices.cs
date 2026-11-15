@@ -29,6 +29,7 @@ public sealed class AppServices
     public ResourceUpdater Updater { get; }
     public SkinService Skins { get; }
     public CartStore Cart { get; }
+    public FavoriteStore Favorites { get; }
     public PlayLog Plays { get; }
 
     /// <summary>启动时的目录体检结果（配置目录能不能写、哪些游戏目录可用）。</summary>
@@ -69,6 +70,7 @@ public sealed class AppServices
 
         AccountStore = AccountStore.Load();
         Cart = CartStore.Load();
+        Favorites = FavoriteStore.Load();
         Plays = PlayLog.Load();
         Download = new DownloadService(Settings.DownloadSource, Settings.DownloadThreads, Settings.EnableSpeedLimit ? Settings.SpeedLimitMb : 0);
         Downloads = new DownloadCenter();

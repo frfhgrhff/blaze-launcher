@@ -29,7 +29,7 @@ public sealed class DownloadCenter
 
     public DownloadTask ActiveTask { get; private set; } = null!;
 
-    public bool HasActive => _tasks.Any(t => t.State is DownloadState.Waiting or DownloadState.Running);
+    public bool HasActive => _tasks.Any(t => t.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused);
     public IEnumerable<DownloadTask> Running => _tasks.Where(t => t.State is DownloadState.Waiting or DownloadState.Running);
     public double OverallPercent
     {
@@ -82,9 +82,12 @@ public sealed class DownloadCenter
     public void Cancel(DownloadTask task)
     {
         try { task.Cts.Cancel(); } catch { }
-        foreach (var item in task.Items) if (item.State is DownloadState.Waiting or DownloadState.Running) item.State = DownloadState.Cancelled;
-        if (task.State is DownloadState.Waiting or DownloadState.Running) task.State = DownloadState.Cancelled;
+        foreach (var item in task.Items) if (item.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused) item.State = DownloadState.Cancelled;
+        if (task.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused) task.State = DownloadState.Cancelled;
     }
+
+    public void Pause(DownloadTask task) => task.Pause();
+    public void Resume(DownloadTask task) => task.Resume();
 
     public void CancelAll()
     {

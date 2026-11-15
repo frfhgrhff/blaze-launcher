@@ -3,11 +3,11 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <RootNamespace>Quartzcraft</RootNamespace>
-    <AssemblyName>Quartzcraft</AssemblyName>
+    <AssemblyName>BlazeLauncher</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
-    <ApplicationIcon>Assets/quartzcraft.ico</ApplicationIcon>
+    <ApplicationIcon>Assets/blaze.ico</ApplicationIcon>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <PublishSingleFile>false</PublishSingleFile>
   </PropertyGroup>

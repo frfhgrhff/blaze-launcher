@@ -33,12 +33,20 @@ public sealed class SelfTest
     public async Task RunAsync()
     {
         Directory.CreateDirectory(_dir);
-        Head("Quartzcraft 启元 · 功能自检");
+        Head("Blaze Launcher · 功能自检");
         Line($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Line($"系统：{Environment.OSVersion} / .NET {Environment.Version}");
         Line($"数据目录：{Paths.DataDir}");
         Line($"自检目录：{_dir}");
         Line("");
+
+        // 自检会临时往 GameDirs / ExternalVersions 里塞沙盒目录。先记下真实配置，
+        // 结束时再还原，避免跑一次自检把用户的实例库弄丢。
+        var savedGameDirs = _app.Settings.GameDirs.Where(d => !IsUnder(d, _dir)).ToList();
+        var savedExternal = _app.Settings.ExternalVersions.Where(d => !IsUnder(d, _dir)).ToList();
+        _app.Settings.GameDirs = savedGameDirs.ToList();
+        _app.Settings.ExternalVersions = savedExternal.ToList();
+        _app.Settings.Save();
 
         await CheckAsync("Java 运行时探测", async () =>
         {
@@ -92,10 +100,23 @@ public sealed class SelfTest
         await CheckAsync("启动参数构建（版本解析 / classpath / 占位符）", async () =>
         {
             var list = await _app.Instances.ScanAsync();
-            var instance = list.FirstOrDefault();
-            if (instance is null) return "当前没有实例，跳过";
+            McInstance? instance = null;
+            ResolvedVersion? resolved = null;
+            // 自检目录里的假版本没有 libraries，优先挑真正能解析出 classpath 的实例
+            foreach (var candidate in list)
+            {
+                try
+                {
+                    var rv = await _app.Game.ResolveAsync(candidate);
+                    if (rv.Libraries.Count == 0) continue;
+                    instance = candidate;
+                    resolved = rv;
+                    break;
+                }
+                catch { }
+            }
+            if (instance is null || resolved is null) return "没有可解析的实例，跳过";
 
-            var resolved = await _app.Game.ResolveAsync(instance);
             var javaList = await _app.Java.DiscoverAsync();
             var java = javaList.OrderByDescending(j => j.Major).FirstOrDefault()
                        ?? throw new Exception("没有 Java，无法生成启动参数");
@@ -237,6 +258,7 @@ public sealed class SelfTest
         await CheckAsync("拖入文件类型识别（模组 / 资源包 / 光影 / 地图 / 投影 / 整合包）", () =>
         {
             var root = Path.Combine(_dir, "droptest");
+            if (Directory.Exists(root)) Directory.Delete(root, true);
             Directory.CreateDirectory(root);
 
             string MakeZip(string name, params (string Path, string Text)[] entries)
@@ -962,6 +984,8 @@ public sealed class SelfTest
 
             // 引用导入：登记 → 扫描可见 → 原文件不动 → 删除=只移除引用
             _app.Settings.GameDirs.Clear();
+            _app.Settings.ExternalVersions.Clear();
+            _app.Settings.Save();
             var referenced = await _app.Instances.RegisterExternalAsync(Path.Combine(extVersions, "1.21.1"));
             if (referenced is null || !referenced.IsExternal) throw new Exception("引用导入没登记成功");
             var refResolved = await _app.Game.ResolveAsync(referenced);
@@ -970,7 +994,7 @@ public sealed class SelfTest
                 throw new Exception("扫描结果里没有外部引用实例");
             if (!File.Exists(Path.Combine(extVersions, "1.21.1", "1.21.1.json")))
                 throw new Exception("引用导入不该动原文件");
-            await _app.Instances.DeleteAsync(_app.Instances.Instances.First(i => i.IsExternal));
+            await _app.Instances.DeleteAsync(referenced);
             if (_app.Settings.ExternalVersions.Count != 0) throw new Exception("移除引用后注册表没清空");
             if (!Directory.Exists(Path.Combine(extVersions, "1.21.1")))
                 throw new Exception("移除引用动了原位置文件！");
@@ -1026,6 +1050,12 @@ public sealed class SelfTest
 
             return "两种文件夹格式区分正确 / Modrinth 实例复制带内容且隔离 / .mrpack 全流程安装成功";
         });
+
+        // 还原真实配置：自检建的沙盒目录一律移出实例库
+        _app.Settings.GameDirs = savedGameDirs.ToList();
+        _app.Settings.ExternalVersions = savedExternal.ToList();
+        _app.Settings.Save();
+        try { await _app.Instances.ScanAsync(); } catch { }
 
         Line("");
         Head("汇总");        Line($"通过 {_pass} 项 / 失败 {_fail} 项 / 跳过 {_skip} 项");
@@ -1465,5 +1495,18 @@ public sealed class SelfTest
         var source = instance.InheritsFrom ?? instance.VersionId;
         var m = Regex.Match(source ?? "", @"\d+\.\d+(?:\.\d+)?");
         return m.Success ? m.Value : null;
+    }
+
+    /// <summary>判断配置里的目录是否位于自检沙盒内（用于跳过 / 清理自检自己塞进去的路径）。</summary>
+    private static bool IsUnder(string? path, string root)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        try
+        {
+            var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+            var prefix = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            return full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
     }
 }

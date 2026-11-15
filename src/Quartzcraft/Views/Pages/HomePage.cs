@@ -413,14 +413,14 @@ public sealed class HomePage : PageBase
             Child = Ui.Icon(Ico.Cube, 46, "AccentBrush"),
         };
         panel.Children.Add(badge);
-        panel.Children.Add(new TextBlock { Text = instance is null ? "Quartzcraft" : (instance.JarText()), HorizontalAlignment = HorizontalAlignment.Center, Classes = { "faint" } });
+        panel.Children.Add(new TextBlock { Text = instance is null ? "Blaze Launcher" : (instance.JarText()), HorizontalAlignment = HorizontalAlignment.Center, Classes = { "faint" } });
         return panel;
     }
 
     private Control BuildQuickActions()
     {
         var panel = new StackPanel { Spacing = 12, VerticalAlignment = VerticalAlignment.Stretch };
-        panel.Children.Add(QuickAction(Ico.Download, "下载游戏", "原版 / Fabric / Forge / 快照", () => Shell.Navigate(NavKey.Download)));
+        panel.Children.Add(QuickAction(Ico.Install, "安装版本", "原版 / Fabric / Forge / 快照", () => Shell.OnAddGame(null, new Avalonia.Interactivity.RoutedEventArgs())));
         panel.Children.Add(QuickAction(Ico.Server, "本地服务器", "一键创建并管理服务端", () => Shell.Navigate(NavKey.Server)));
         panel.Children.Add(QuickAction(Ico.Users, "陶瓦联机", "和好友一起玩，无需公网 IP", () => Shell.Navigate(NavKey.Link)));
         return panel;

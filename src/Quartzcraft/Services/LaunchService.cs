@@ -162,16 +162,25 @@ public sealed class LaunchService
             // 原目录写不进去时这些动作全会崩。数据目录是启动器自己验证过可写的，
             // 在里面给这个实例搭一个运行区：assets / libraries / saves 用 junction
             // 指回原目录（只读复用），其余目录真实创建、落在可写盘上。
-            var sandbox = EnsureWritableRunArea(instance, resolved);
-            if (sandbox is not null)
+            // 外部引用（共享）实例要求「就地使用原位置」，不能重定向到 runs 运行区，
+            // 否则模组、存档、配置就跑到启动器数据目录里去了，和共享语义冲突。
+            if (instance.IsExternal)
             {
-                Log.Info("Launch", "已切换到可写运行区：" + sandbox);
-                instance = CloneWithGameDir(instance, sandbox);
-                gameDir = sandbox;
+                Log.Info("Launch", "外部引用实例：按共享模式直接使用原位置 " + instance.GameDir);
             }
             else
             {
-                Log.Warn("Launch", "无法创建可写运行区，游戏仍使用原目录（写入可能失败）");
+                var sandbox = EnsureWritableRunArea(instance, resolved);
+                if (sandbox is not null)
+                {
+                    Log.Info("Launch", "已切换到可写运行区：" + sandbox);
+                    instance = CloneWithGameDir(instance, sandbox);
+                    gameDir = sandbox;
+                }
+                else
+                {
+                    Log.Warn("Launch", "无法创建可写运行区，游戏仍使用原目录（写入可能失败）");
+                }
             }
         }
 
@@ -251,12 +260,13 @@ public sealed class LaunchService
 
         // 4) 拼参数
         StatusChanged?.Invoke("正在生成启动参数…");
-        var memoryMb = instance.MemoryMb ?? _app.Settings.MaxMemoryMb;
+        // 6 GB 是启动器允许的上限：旧配置或智能建议再高也压回来，避免一开游戏整机卡死。
+        var memoryMb = Math.Clamp(instance.MemoryMb ?? _app.Settings.MaxMemoryMb, 256, 6144);
         if (instance.MemoryMb is null && _app.Settings.SmartMemory)
         {
             // 智能分配：模组越多给得越多，但一定给系统留够余量，避免整机被拖死。
             var advice = MemoryAdvisor.Recommend(MemoryAdvisor.CountMods(instance.ContentRoot));
-            memoryMb = advice.MemoryMb;
+            memoryMb = Math.Clamp(advice.MemoryMb, _app.Settings.MinMemoryMb, 6144);
             Log.Info("Launch", $"智能内存：{advice.Reason}");
         }
         var args = await BuildArgumentsAsync(instance, resolved, gameDir, java, options, playerName, uuid, accessToken, userType, memoryMb, ct);
@@ -558,9 +568,12 @@ public sealed class LaunchService
             IconPath = source.IconPath,
             Loaders = new List<string>(source.Loaders),
             Isolated = source.Isolated,
+            IsExternal = source.IsExternal,
             MemoryMb = source.MemoryMb,
             JavaPath = source.JavaPath,
             ServerAddress = source.ServerAddress,
+            WindowTitle = source.WindowTitle,
+            BackgroundImage = source.BackgroundImage,
             JvmArgsOverride = new List<string>(source.JvmArgsOverride),
             GameArgsOverride = new List<string>(source.GameArgsOverride),
             LastModified = source.LastModified,
@@ -810,7 +823,7 @@ public sealed class LaunchService
             ["user_properties"] = "{}",
             ["clientid"] = string.Empty,
             ["auth_xuid"] = _app.Accounts.Current?.Xuid ?? string.Empty,
-            ["launcher_name"] = "Quartzcraft",
+            ["launcher_name"] = "Blaze Launcher",
             ["launcher_version"] = "1.0.1",
             ["classpath"] = string.Join(Path.PathSeparator, classpath),
             ["classpath_separator"] = Path.PathSeparator.ToString(),

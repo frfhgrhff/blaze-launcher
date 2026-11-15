@@ -162,14 +162,34 @@
 
   <Style Selector="Button.primary">
     <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
-    <Setter Property="Foreground" Value="#071712"/>
+    <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="FontWeight" Value="Bold"/>
     <Setter Property="Padding" Value="18,10"/>
   </Style>
   <Style Selector="Button.primary:pointerover">
     <Setter Property="Background" Value="{DynamicResource AccentBrushStrong}"/>
-    <Setter Property="Foreground" Value="#FFFFFF"/>
+    <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
+  </Style>
+
+  <!-- 图标轨道：方圆形按钮，选中圆圈由 NavIndicator 画在它后面 -->
+  <Style Selector="Button.rail">
+    <Setter Property="Width" Value="40"/>
+    <Setter Property="Height" Value="40"/>
+    <Setter Property="Padding" Value="0"/>
+    <Setter Property="CornerRadius" Value="20"/>
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Cursor" Value="Hand"/>
+  </Style>
+  <Style Selector="Button.rail:pointerover">
+    <Setter Property="Background" Value="{DynamicResource AccentBrushSofter}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+  </Style>
+  <Style Selector="Button.rail:pressed">
+    <Setter Property="RenderTransform" Value="scale(0.92)"/>
   </Style>
 
   <Style Selector="Button.ghost">
@@ -249,7 +269,7 @@
   </Style>
   <Style Selector="ToggleButton.chip:checked">
     <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
-    <Setter Property="Foreground" Value="#071712"/>
+    <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
     <Setter Property="FontWeight" Value="Bold"/>
     <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
   </Style>

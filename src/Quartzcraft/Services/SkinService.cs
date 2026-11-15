@@ -30,7 +30,7 @@ public sealed record SkinEntry(string Path, string Name, string Source, bool Bui
 /// </summary>
 public sealed class SkinService
 {
-    private const string DefaultSkinAsset = "avares://Quartzcraft/Assets/skins/steve.png";
+    private const string DefaultSkinAsset = "avares://BlazeLauncher/Assets/skins/steve.png";
 
     private readonly List<SkinEntry> _entries = new();
     private readonly Dictionary<string, SkinImage> _cache = new(StringComparer.OrdinalIgnoreCase);

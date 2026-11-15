@@ -39,20 +39,7 @@ public sealed class ThemeService
         ThemeInit.ApplyPalette(app.ActualThemeVariant);
 
         var accent = Color.TryParse(_app.Settings.AccentColor, out var c) ? c : Color.Parse("#3CC98C");
-        app.Resources["AccentColor"] = accent;
-        app.Resources["AccentBrush"] = new SolidColorBrush(accent);
-        app.Resources["AccentBrushSoft"] = new SolidColorBrush(accent, 0.16);
-        app.Resources["AccentBrushSofter"] = new SolidColorBrush(accent, 0.08);
-        app.Resources["AccentBrushStrong"] = new SolidColorBrush(Darken(accent, 0.15));
-
-        // Fluent 控件（复选框、开关、进度条、选中态）读的是 SystemAccentColor 系列
-        app.Resources["SystemAccentColor"] = accent;
-        app.Resources["SystemAccentColorLight1"] = Lighten(accent, 0.15);
-        app.Resources["SystemAccentColorLight2"] = Lighten(accent, 0.32);
-        app.Resources["SystemAccentColorLight3"] = Lighten(accent, 0.5);
-        app.Resources["SystemAccentColorDark1"] = Darken(accent, 0.08);
-        app.Resources["SystemAccentColorDark2"] = Darken(accent, 0.18);
-        app.Resources["SystemAccentColorDark3"] = Darken(accent, 0.28);
+        ThemeInit.SetAccent(accent);
 
         Log.Info("Theme", $"应用主题 {_app.Settings.Theme} / {_app.Settings.AccentColor}");
     }

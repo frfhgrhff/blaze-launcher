@@ -40,7 +40,7 @@ public static class Ui
             Avalonia.Media.Imaging.Bitmap? bmp = null;
             try
             {
-                var uri = new Uri("avares://Quartzcraft/Assets/" + relative);
+                var uri = new Uri("avares://BlazeLauncher/Assets/" + relative);
                 using var stream = Avalonia.Platform.AssetLoader.Open(uri);
                 bmp = new Avalonia.Media.Imaging.Bitmap(stream);
             }

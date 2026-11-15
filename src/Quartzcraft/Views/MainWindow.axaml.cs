@@ -27,8 +27,10 @@ public partial class MainWindow : Window
     private NavKey _current = NavKey.Home;
     private bool _initialized;
     private StackPanel? _navPanel;
+    private Border? _navIndicator;
     private ContentControl? _host;
     private ContentControl? _prev;
+    private DispatcherTimer? _navAnim;
 
     public AppServices App => _app;
 
@@ -45,8 +47,9 @@ public partial class MainWindow : Window
         Width = Math.Max(1100, _app.Settings.WindowWidth);
         Height = Math.Max(680, _app.Settings.WindowHeight);
         if (this.FindControl<TextBlock>("SideVersion") is { } version)
-            version.Text = "启元 · v" + Ui.AppVersion;
+            version.Text = "v" + Ui.AppVersion;
         _navPanel = this.FindControl<StackPanel>("NavPanel");
+        _navIndicator = this.FindControl<Border>("NavIndicator");
         _host = this.FindControl<ContentControl>("PageHost");
         _prev = this.FindControl<ContentControl>("PagePrev");
         BuildNav();
@@ -211,7 +214,8 @@ public partial class MainWindow : Window
         });
     }
 
-    public void NavigateForSmokeTest(int index) => Navigate((NavKey)Math.Clamp(index, 0, 8));
+    public void NavigateForSmokeTest(int index) =>
+        Navigate((NavKey)Math.Clamp(index, 0, Enum.GetValues<NavKey>().Length - 1));
 
     // ------------------------------------------------------ 启动流程
 
@@ -371,19 +375,21 @@ public partial class MainWindow : Window
         Toast.Show(this, $"已结束 {name}", ToastKind.Info);
     }
 
-    private sealed record NavItem(NavKey Key, string Title, string Icon);
+    private sealed record NavItem(NavKey Key, string Title, string Icon, bool Action = false);
 
     private static readonly NavItem[] NavItems =
     {
         new(NavKey.Home, "首页", Ico.Home),
         new(NavKey.Instances, "实例库", Ico.Library),
-        new(NavKey.GameDownload, "游戏下载", Ico.Cube),
+        new(NavKey.InstallVersion, "安装版本", Ico.Install, Action: true),
         new(NavKey.Download, "资源下载", Ico.Download),
+        new(NavKey.SeedMap, "种子地图", Ico.SeedMap),
         new(NavKey.Projection, "投影预览", Ico.Projector),
         new(NavKey.Tasks, "下载任务", Ico.TaskList),
         new(NavKey.Skin, "皮肤", Ico.Shirt),
         new(NavKey.Server, "服务器", Ico.Server),
         new(NavKey.Link, "联机", Ico.Link),
+        new(NavKey.Bot, "假人 BOT", Ico.Bot),
         new(NavKey.Settings, "设置", Ico.Settings),
     };
 
@@ -394,29 +400,35 @@ public partial class MainWindow : Window
         foreach (var item in NavItems)
             _navPanel.Children.Add(CreateNavButton(item));
         UpdateNavSelection();
+
+        // 布局完成后才知道按钮的实际高度，这里再校准一次指示器位置
+        Dispatcher.UIThread.Post(() => MoveIndicator(false), DispatcherPriority.Loaded);
     }
 
     private Button CreateNavButton(NavItem item)
     {
         var icon = Ui.Icon(item.Icon, 19, "TextSecondaryBrush");
-        var text = Ui.Text(item.Title, 13.5, "TextSecondaryBrush");
-        text.Margin = new Thickness(10, 0, 0, 0);
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Children = { icon, text } };
         var button = new Button
         {
-            Content = panel,
+            Content = icon,
             Tag = item.Key,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
-            Padding = new Thickness(12, 10),
-            CornerRadius = new CornerRadius(11),
+            Classes = { "rail" },
+            Width = 38,
+            Height = 38,
+            CornerRadius = new CornerRadius(19),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
-            Margin = new Thickness(0, 1),
-            Cursor = new Cursor(StandardCursorType.Hand),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center,
         };
+        ToolTip.SetTip(button, item.Title);
         button.Click += (_, _) =>
         {
+            if (item.Action)
+            {
+                OnAddGame(button, new RoutedEventArgs());
+                return;
+            }
             Navigate(item.Key);
         };
         return button;
@@ -428,23 +440,76 @@ public partial class MainWindow : Window
         foreach (var button in _navPanel.Children.OfType<Button>())
         {
             if (button.Tag is not NavKey key) continue;
-            var selected = key == _current;
-            button.Background = selected ? Ui.Res("AccentBrushSoft") : Brushes.Transparent;
-            if (button.Content is StackPanel sp && sp.Children.Count == 2)
-            {
-                var icon = (IconShape)sp.Children[0];
-                var text = (TextBlock)sp.Children[1];
+            var item = NavItems.FirstOrDefault(n => n.Key == key);
+            var selected = item is not { Action: true } && key == _current;
+            if (button.Content is IconShape icon)
                 icon.IconBrush = selected ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush");
-                text.Foreground = selected ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush");
-                text.FontWeight = selected ? FontWeight.SemiBold : FontWeight.Normal;
-            }
         }
+        MoveIndicator();
+    }
+
+    /// <summary>选中指示器：O → 竖胶囊 → O 的位移动画。</summary>
+    private void MoveIndicator(bool animate = true)
+    {
+        if (_navIndicator is null || _navPanel is null) return;
+        var index = Array.FindIndex(NavItems, n => !n.Action && n.Key == _current);
+        if (index < 0)
+        {
+            _navIndicator.Opacity = 0;
+            return;
+        }
+        _navIndicator.Opacity = 1;
+
+        const double stride = 41.0;   // 38 高 + 3 间距
+        var target = index * stride;
+        var start = _navIndicator.Margin.Top;
+
+        _navAnim?.Stop();
+        if (!animate || !Anim.Enabled || Math.Abs(start - target) < 0.5)
+        {
+            _navIndicator.Margin = new Thickness(0, target, 0, 0);
+            if (_navIndicator.RenderTransform is ScaleTransform st) { st.ScaleX = 1; st.ScaleY = 1; }
+            return;
+        }
+
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        var elapsed = 0.0;
+        const double duration = 280;
+        timer.Tick += (_, _) =>
+        {
+            elapsed += 16;
+            var t = Math.Clamp(elapsed / duration, 0, 1);
+            var ease = t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
+            _navIndicator.Margin = new Thickness(0, start + (target - start) * ease, 0, 0);
+            if (_navIndicator.RenderTransform is ScaleTransform scale)
+            {
+                // 中途拉长成竖胶囊，最后回到正圆
+                var stretch = Math.Sin(Math.PI * t) * 0.42;
+                scale.ScaleY = 1 + stretch;
+                scale.ScaleX = 1 - stretch * 0.22;
+            }
+            if (t >= 1)
+            {
+                timer.Stop();
+                _navAnim = null;
+                _navIndicator.Margin = new Thickness(0, target, 0, 0);
+                if (_navIndicator.RenderTransform is ScaleTransform s2) { s2.ScaleX = 1; s2.ScaleY = 1; }
+            }
+        };
+        _navAnim = timer;
+        timer.Start();
     }
 
     public void Navigate(NavKey key)
     {
+        Navigate(key, force: false);
+    }
+
+    public void Navigate(NavKey key, bool force)
+    {
         if (_host is null) return;
-        if (key == _current && _host.Content is not null) return;
+        if (key == NavKey.InstallVersion) return;
+        if (!force && key == _current && _host.Content is not null) return;
 
         var previous = _host.Content as Control;
         _current = key;
@@ -453,19 +518,30 @@ public partial class MainWindow : Window
         PageBase page = key switch
         {
             NavKey.Instances => new InstancesPage(_app, this),
-            NavKey.GameDownload => new GameDownloadPage(_app, this),
             NavKey.Download => new DownloadPage(_app, this),
+            NavKey.SeedMap => new SeedMapPage(_app, this),
             NavKey.Projection => new ProjectionPage(_app, this),
             NavKey.Tasks => new TasksPage(_app, this),
             NavKey.Skin => new SkinPage(_app, this),
             NavKey.Server => new ServerPage(_app, this),
             NavKey.Link => new LinkPage(_app, this),
+            NavKey.Bot => new BotPage(_app, this),
             NavKey.Settings => new SettingsPage(_app, this),
             _ => new HomePage(_app, this),
         };
         _host.Content = page;
         CrossFade(page, previous);
         _ = page.LoadAsync();
+    }
+
+    /// <summary>主题 / 强调色 / 面板透明度变化后强制重建当前页，避免代码里快照的画笔颜色不更新。</summary>
+    public void ReloadCurrentPage()
+    {
+        if (_host is null) return;
+        var key = _current;
+        _host.Content = null;
+        if (_prev is not null) { _prev.Content = null; _prev.Opacity = 0; }
+        Navigate(key, force: true);
     }
 
     /// <summary>
@@ -488,6 +564,7 @@ public partial class MainWindow : Window
         {
             lower.Content = null;
             incoming.Opacity = 1;
+            incoming.RenderTransform = null;
             return;
         }
 
@@ -495,29 +572,53 @@ public partial class MainWindow : Window
         {
             lower.Content = outgoing;
             lower.Opacity = 1;
+            lower.RenderTransform = null;
         }
 
+        // 新页从右侧轻轻滑入；旧页向左退一点再淡出，方向感比单纯淡变清楚得多
         incoming.Opacity = 0;
+        incoming.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateX(22px)");
         incoming.Transitions = new Transitions
         {
-            new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(170) },
+            new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(180) },
+            new TransformOperationsTransition
+            {
+                Property = Visual.RenderTransformProperty,
+                Duration = TimeSpan.FromMilliseconds(240),
+                Easing = new Avalonia.Animation.Easings.CubicEaseOut(),
+            },
         };
 
-        Dispatcher.UIThread.Post(() => incoming.Opacity = 1, DispatcherPriority.Loaded);
+        Dispatcher.UIThread.Post(() =>
+        {
+            incoming.Opacity = 1;
+            incoming.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateX(0px)");
+        }, DispatcherPriority.Loaded);
 
         if (outgoing is not null)
         {
             lower.Transitions = new Transitions
             {
                 new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(190) },
+                new TransformOperationsTransition
+                {
+                    Property = Visual.RenderTransformProperty,
+                    Duration = TimeSpan.FromMilliseconds(220),
+                    Easing = new Avalonia.Animation.Easings.CubicEaseOut(),
+                },
             };
-            Dispatcher.UIThread.Post(() => lower.Opacity = 0, DispatcherPriority.Loaded);
-            _ = Task.Delay(280).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
+            Dispatcher.UIThread.Post(() =>
+            {
+                lower.Opacity = 0;
+                lower.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateX(-14px)");
+            }, DispatcherPriority.Loaded);
+            _ = Task.Delay(300).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
             {
                 if (ReferenceEquals(lower.Content, outgoing))
                 {
                     lower.Content = null;
                     lower.Opacity = 0;
+                    lower.RenderTransform = null;
                 }
             }));
         }
@@ -703,6 +804,8 @@ public partial class MainWindow : Window
             ("importgame", () => new Views.Dialogs.ImportGameDialog(_app)),
             ("cart", () => Views.Dialogs.CartDialog.Create(_app, instance?.DisplayName ?? "1.21.11-Fabric", _ => Task.FromResult(true))),
             ("assistant", () => new Views.Dialogs.AssistantDialog(_app, this)),
+            ("assistant-settings", () => new Views.Dialogs.AssistantSettingsDialog(_app)),
+            ("skin-editor", () => _app.Skins.Active is { } skin ? new Views.Dialogs.SkinEditorDialog(_app, skin) : null),
             ("screenshots", () => new Views.Dialogs.ScreenshotBrowserDialog(_app, instance)),
             ("addgame", () => new Views.Dialogs.AddGameDialog()),
             ("importversion", () => new Views.Dialogs.ImportVersionDialog(_app)),
@@ -766,6 +869,7 @@ public partial class MainWindow : Window
             });
             try
             {
+                Log.Info("Shots", $"截图 {key}：PageHost={_host?.Content?.GetType().Name ?? "null"}，PagePrev={PagePrev.Content?.GetType().Name ?? "null"}，当前={_current}");
                 var size = new PixelSize(Math.Max(1, (int)Bounds.Width), Math.Max(1, (int)Bounds.Height));
                 using var bitmap = new Avalonia.Media.Imaging.RenderTargetBitmap(size, new Vector(96, 96));
                 bitmap.Render(this);
@@ -841,8 +945,12 @@ public partial class MainWindow : Window
         _app.Settings.Theme = _app.Settings.Theme == "light" ? "dark" : "light";
         _app.Settings.Save();
         _app.Theme.Apply();
-        Navigate(_current);
+        BuildNav();
+        ApplyBackdrop();
+        ReloadCurrentPage();
     }
+
+    private void OnBrandClick(object? sender, RoutedEventArgs e) => Navigate(NavKey.Home);
 
     private void OnOpenLogs(object? sender, RoutedEventArgs e) => global::Quartzcraft.App.OpenUrl(Paths.LogsDir);
 
@@ -1019,7 +1127,7 @@ public partial class MainWindow : Window
     // ------------------------------------------------------ 外观：壁纸 / 毛玻璃
 
     /// <summary>应用背景壁纸、模糊、压暗与卡片不透明度。</summary>
-    public void ApplyBackdrop()
+    public void ApplyBackdrop(bool rebuildPage = false)
     {
         var img = this.FindControl<Image>("WallpaperImage");
         var tint = this.FindControl<Border>("WallpaperTint");
@@ -1045,6 +1153,9 @@ public partial class MainWindow : Window
         }
         else img.IsVisible = false;
 
+        // 面板半透明只在有壁纸时启用；没有壁纸就恢复不透明，避免界面灰蒙蒙
+        ThemeInit.SetSurface(has ? Math.Clamp(_app.Settings.PanelOpacity, 0.15, 1.0) : 1.0);
+
         var blur = _app.Settings.BackgroundBlur;
         img.Effect = has && blur > 0.5 ? new BlurEffect { Radius = blur } : null;
         tint.Opacity = has ? Math.Clamp(_app.Settings.BackgroundDim, 0, 0.9) : 0;
@@ -1054,18 +1165,20 @@ public partial class MainWindow : Window
         if (WindowFx.UseOpaqueShell)
         {
             // 不透明外壳：卡片不透明，壁纸层在 RootGrid 里照常显示在内容下面。
-            // 这样既保住了「有壁纸」的观感，也避免了透明窗口把输入法弄哑。
+            // 面板本身是半透明的，所以壁纸会从侧栏 / 卡片下面透出来，同时输入法仍然正常。
             WindowFx.SetSurface(this, Ui.Res("AppBrush"));
             WindowFx.EnableAcrylic(this, false);
+            if (rebuildPage) ReloadCurrentPage();
             return;
         }
 
-        // 透明外壳：有壁纸时把卡片底色变半透明，否则整块不透明会把壁纸完全挡住
+        // 透明外壳：有壁纸时把窗口底色也调透明，露出桌面
         var baseBrush = Ui.Res("AppBrush") as ISolidColorBrush;
         var color = baseBrush?.Color ?? Colors.Black;
         var alpha = has ? Math.Clamp(_app.Settings.PanelOpacity, 0.15, 1.0) : 1.0;
         WindowFx.SetSurface(this, new SolidColorBrush(Color.FromArgb((byte)(alpha * 255), color.R, color.G, color.B)));
         WindowFx.EnableAcrylic(this, _app.Settings.AcrylicBlur);
+        if (rebuildPage) ReloadCurrentPage();
     }
 
     // 动态壁纸：壁纸缓慢平移 + 轻微呼吸缩放。纯变换动画，不重绘位图，几乎不占 CPU。

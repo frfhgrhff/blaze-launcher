@@ -9,10 +9,10 @@
     <NoWarn>$(NoWarn);CS1591;NU1701;MVVMTK0045;CS8618;CS8602;CS8604</NoWarn>
     <InvariantGlobalization>false</InvariantGlobalization>
     <NeutralLanguage>zh-Hans</NeutralLanguage>
-    <Product>Quartzcraft 启元</Product>
-    <Company>Quartzcraft</Company>
-    <Version>1.7.0</Version>
-    <AssemblyVersion>1.7.0.0</AssemblyVersion>
-    <FileVersion>1.7.0.0</FileVersion>
+    <Product>Blaze Launcher</Product>
+    <Company>Blaze Launcher</Company>
+    <Version>2.0.0</Version>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <FileVersion>2.0.0.0</FileVersion>
   </PropertyGroup>
 </Project>

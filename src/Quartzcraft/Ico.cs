@@ -8,16 +8,17 @@ namespace Quartzcraft;
 public static class Ico
 {
     // ---- 导航与通用
-    public const string Home = "M12 3.1 2.6 10.6a1 1 0 0 0 .6 1.8h1.6v7.4a1.4 1.4 0 0 0 1.4 1.4h3.9v-5.7h3.8v5.7h3.9a1.4 1.4 0 0 0 1.4-1.4v-7.4h1.6a1 1 0 0 0 .6-1.8L12 3.1Z";
-    public const string Library = "M4 4h6.5v7H4V4Zm0 9h6.5v7H4v-7Zm8.5-9H20v7h-7.5V4Zm0 9H20v7h-7.5v-7Z";
-    public const string Download = "M11 3v10.2l-3.6-3.6L6 11l6 6 6-6-1.4-1.4L13 13.2V3h-2Zm-7 16h16v2H4v-2Z";
-    public const string Server = "M3 4h18v6H3V4Zm0 2h10v2H5V6Zm0 8h18v6H3v-6Zm0 2h14v2H5v-2Zm14-2h2v2h-2v-2Zm0-8h2v2h-2V6Z";
+    public const string Home = "M3.5 10.4 12 3.2l8.5 7.2M5.6 9.2V20h12.8V9.2M9.4 20v-5.6h5.2V20";
+    public const string Library = "M4 4.5h6v6H4v-6Zm0 9h6v6H4v-6Zm10-9h6v6h-6v-6Zm0 9h6v6h-6v-6Z";
+    public const string Download = "M12 3v11.2m0 0 4.2-4.2M12 14.2 7.8 10M4 19.5h16";
+    public const string Server = "M3.5 4.5h17v5.8h-17V4.5Zm0 9.2h17v5.8h-17v-5.8Zm3 1.9h.01M6.5 6.4h.01M18 6.4h.01";
     public const string Link = "M10.6 13.4a1 1 0 0 1 0-1.4 4 4 0 0 0 5.7-5.7 4 4 0 0 0-5.7 0l-1.4 1.4-1.4-1.4L9.2 4.9a6 6 0 1 1 8.5 8.5l-1.4 1.4a1 1 0 0 1-1.4 0l-4.3-1.4Zm-4.9 6a1 1 0 0 1 0-1.4l1.4-1.4 1.4 1.4-1.4 1.4a1 1 0 0 1-1.4 0Z";
     public const string Discover = "M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z";
     /// <summary>齿轮：程序生成的正八角齿形，保证左右完全对称（手写的贝塞尔路径很容易画歪）。</summary>
     public static readonly string Settings = BuildGear();
     public const string Play = "M8 5.1v13.8a1 1 0 0 0 1.5.9l11-6.9a1 1 0 0 0 0-1.8l-11-6.9A1 1 0 0 0 8 5.1Z";
     public const string Stop = "M6 6h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z";
+    public const string Pause = "M8 5h3v14H8V5Zm5 0h3v14h-3V5Z";
 
     // ---- 窗口按钮：几何全部按 24×24 网格算出来，保证横平竖直、三个图标视觉重量一致
     public static readonly string WinMin = "M7.4 11.2h9.2a.8.8 0 0 1 0 1.6H7.4a.8.8 0 0 1 0-1.6Z";
@@ -79,6 +80,32 @@ public static class Ico
     public const string Power = "M11 2h2v9h-2V2ZM12 22a9 9 0 0 1-5.6-16l1.4 1.4A7 7 0 1 0 18.2 7.4L19.6 6A9 9 0 0 1 12 22Z";
     public const string Box = "M3 6.5 12 2l9 4.5v11L12 22l-9-4.5v-11Zm2.2.1v9.6l6 3v-9.6l-6-3ZM13.8 20.2l6-3V7.6l-6 3v9.6Z";
     public const string External = "M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14V3ZM5 5h6v2H7v10h10v-4h2v6H5V5Z";
+
+    // ---- Blaze 新增模块
+    /// <summary>安装版本：圆圈里一个加号。</summary>
+    public const string Install = "M12 2.6a9.4 9.4 0 1 0 0 18.8 9.4 9.4 0 0 0 0-18.8ZM11 7.5h2v3.6h3.6v2H13v3.6h-2v-3.6H7.4v-2H11V7.5Z";
+    /// <summary>种子地图：指南针 + 地形折线。</summary>
+    public const string SeedMap = "M12 2.4a9.6 9.6 0 1 0 0 19.2 9.6 9.6 0 0 0 0-19.2Zm2.8 6.8-1.7 4.1-4.1 1.7 1.7-4.1 4.1-1.7ZM3.2 12h2.1m13.4 0h2.1M12 3.2v2.1m0 13.4v2.1";
+    /// <summary>假人 BOT：机器人头 + 天线。</summary>
+    public const string Bot = "M9.2 2.8h5.6v2.1H9.2V2.8ZM12 4.9v2.3M6.6 7.2h10.8a2 2 0 0 1 2 2v9.6a2 2 0 0 1-2 2H6.6a2 2 0 0 1-2-2V9.2a2 2 0 0 1 2-2Zm2 3.6h.01m6.8 0h.01M8.4 15.6h7.2";
+    /// <summary>调色盘。</summary>
+    public const string Palette = "M12 3a9 9 0 0 0 0 18h1.6a2.1 2.1 0 0 0 1.3-3.7 1.7 1.7 0 0 1 1.1-3h2.3A2.7 2.7 0 0 0 21 11.6 8.9 8.9 0 0 0 12 3ZM7.6 8.2h.01m-.9 4.4h.01m3.3-5h.01m4.9.1h.01";
+    /// <summary>画笔（皮肤编辑器）。</summary>
+    public const string Brush = "M4 20.2c2.6.3 4.3-.8 5.2-3.3l-.9-1.2-1.5-.7c-2.4 1-3.4 2.7-2.8 5.2ZM8.6 15.2 17.9 5.9a2 2 0 0 1 2.8 0l.4.4a2 2 0 0 1 0 2.8l-9.3 9.3";
+    /// <summary>橡皮擦。</summary>
+    public const string Eraser = "M4.8 15.4 13.9 6.3a2 2 0 0 1 2.8 0l3 3a2 2 0 0 1 0 2.8l-6.5 6.5H7.4l-2.6-2.5a2 2 0 0 1 0-2.7ZM9 20.6h10";
+    /// <summary>收藏（描边星，选中时由代码填色）。</summary>
+    public const string StarLine = "M12 3.3 14.9 9l6.4.9-4.6 4.5 1.1 6.4-5.8-3.1-5.8 3.1 1.1-6.4L2.7 9.9 9.1 9 12 3.3Z";
+
+    /// <summary>本身是实心几何、描边后会糊掉的图标（窗口按钮、加号、暂停等）。</summary>
+    public static bool IsSolid(string? path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        return path == WinMin || path == WinMax || path == WinRestore || path == WinClose ||
+               path == More || path == Plus || path == Add || path == Stop || path == Pause ||
+               path == Check || path == Close || path == Trash;
+    }
+
 
     // ------------------------------------------------------------ 生成式图标
 

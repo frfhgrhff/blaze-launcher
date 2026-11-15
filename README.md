@@ -1,10 +1,12 @@
-# Quartzcraft 启元
+# Blaze Launcher
 
 一个从零自研的 **Minecraft Java 版启动器**，使用 **Avalonia 11.3 + C# / .NET 10** 编写，
-在 **Windows / Linux / macOS** 上运行同一份代码。
+同一份代码可在 **Windows / Linux / macOS** 上运行。
 
-本项目是独立实现：不包含、不移植任何 PCL、HMCL 或其他启动器的源码。
+本项目是独立实现：不包含、不移植任何 PCL、HMCL、Axolotl 或其他启动器的源码。
 功能规划参考了社区启动器的通用做法，代码全部自写。
+
+> 内部命名空间仍为 `Quartzcraft`（历史原因），界面品牌、数据目录和发行文件均已切换为 **Blaze Launcher / Blaze Data**。
 
 ---
 
@@ -22,94 +24,117 @@ dotnet run -c Release
 dotnet build Quartzcraft.sln -c Release
 ```
 
-产物：`src/Quartzcraft/bin/Release/net10.0/Quartzcraft.exe`（Windows）
-/ `Quartzcraft`（Linux / macOS）
+产物：`src/Quartzcraft/bin/Release/net10.0/BlazeLauncher.exe`（Windows）
+/ `BlazeLauncher`（Linux / macOS）。
 
 ### 数据存放位置
 
-| 平台 | 路径 |
-| --- | --- |
-| Windows | `%APPDATA%\Quartzcraft` |
-| macOS | `~/Library/Application Support/Quartzcraft` |
-| Linux | `~/.config/Quartzcraft` |
+默认优先使用便携模式：数据写在程序同级的 `Blaze Data/`。
+如果程序目录不可写，则回退到用户配置目录，并自动迁移旧版 `QuartzcraftData` / `%APPDATA%\Quartzcraft`。
 
-启动器目录下放一个名为 `portable` 的空文件即可切换为便携模式（数据存到程序旁的 `QuartzcraftData/`）。
-环境变量 `QC_HOME` 可覆盖以上全部行为。
+| 内容 | 路径 |
+| --- | --- |
+| 启动器数据 | `Blaze Data/`（便携）或系统配置目录 |
+| 游戏目录 | 用户选择，默认 `Blaze Data` 同级的 `.minecraft` |
+| 日志 | `Blaze Data/logs/` |
+| 缓存 | `Blaze Data/cache/` |
+
+环境变量 `QC_HOME` 可强制指定数据目录。
+程序目录下放一个名为 `portable` 的空文件可强制便携模式。
 
 ---
 
 ## 功能
 
+### 界面
+
+- 品牌化 **Blaze Launcher**，旋风人风格图标与启动画面
+- 78px 图标侧栏：悬停显示模块名，选中态为圆形指示器，切换时播放「圆 → 竖胶囊 → 圆」动画
+- 页面交叉淡入 + 轻微滑动；对话框统一圆角无边框与淡入动画
+- 深色 / 浅色主题、强调色色板与自定义十六进制取色
+- 自定义壁纸 + 半透明面板 + 毛玻璃 / 暗化 / 模糊调节（保持 Windows 中文输入法可用）
+- 界面缩放、侧栏文字显隐、动效开关
+
 ### 实例与版本
 
-- **实例库**：卡片列表 + 详情页，每个实例独立的世界、模组、设置
-- **新建实例**：原版 / Fabric / Quilt / Forge / NeoForge / OptiFine
-- **Fabric / Quilt 自下载安装**：直接调官方 meta 接口生成版本 JSON，不依赖任何外部安装器；
-  写入前校验 `mainClass` / `libraries`，不合法就不落盘
-- **实例管理**：重命名、复制、导出 zip、导入 zip、删除（进回收站）
-- **全自动版本升级**：安装目标版本并迁移世界 / 资源包 / 光影 / 配置，生成迁移报告
+- **实例库**：Axolotl 风格左侧实例列表 + 右侧详情页，每个实例独立世界、模组与设置
+- **新建 / 安装版本**：原版 / Fabric / Quilt / Forge / NeoForge / OptiFine，安装入口在侧栏
+- **共享模式**：直接引用原版本位置，不复制文件、不额外占用空间
+- **隔离模式默认开启**：模组 / 存档 / 配置互相独立；可随时关闭，与游戏根目录共用资源
+- **实例设置**：显示名、描述、内存上限（0.5–6.0 GB，1 位小数）、跟随全局内存、Java 选择、隔离开关、启动参数、默认服务器
+- **版本升级**：安装目标版本并迁移世界 / 资源包 / 光影 / 配置，生成迁移报告
+- **补全游戏文件**：一键校验并补全缺失的 libraries / 客户端 jar / 资源索引，不动模组和存档
+- **导入 / 导出**：复制导入（含父版本链）、引用原位置、zip 导入导出、回收站删除
 
 ### 实例子页
 
 概览 / 世界 / 资源包 / 光影 / 模组 / 日志 / 截图 / 服务器 / 联机
 
-- **世界**：读取真实世界名、版本、游戏模式、难度、种子；支持「世界设置」
-- **世界设置**：直接读写 `level.dat`（gzip NBT），改游戏模式 / 难度 / 允许作弊 / 世界名 / 种子，
-  写入前自动备份 `level.dat.bak`，可一键还原
-- **资源包 / 光影**：从包内提取 `pack.png` 作为图标；启用 / 禁用 / 删除
-- **模组**：启用 / 禁用（改名加 `.disabled`）、安装、删除
-- **日志**：日志与崩溃报告查看器，一键复制
-- **截图**：缩略图墙（按宽降采样解码），预览 / 复制图片 / 复制路径 / 重命名 / 删除
+- **世界**：读取真实世界名、版本、模式、难度、种子；世界设置直接读写 `level.dat`（自动备份）
+- **资源包 / 光影**：从包内提取 `pack.png` 图标；启用 / 禁用 / 删除
+- **模组**：启用 / 禁用、安装、删除、前置模组自动补齐
+- **日志**：日志与崩溃报告查看器
+- **截图**：缩略图墙、预览、复制图片 / 路径、重命名、删除
+- **资源更新**：按安装清单或 jar 内元数据匹配 Modrinth 新版本，下载 → 校验 → 备份 → 替换 → 失败回滚
 
-### 前置模组自动安装
+### 资源下载与任务
 
-Fabric API、QSL、Architectury API、Cloth Config、Indium、Balm、Bookshelf、
-Kotlin for Forge、Fabric Language Kotlin、GeckoLib。
+- 模组 / 整合包 / 资源包 / 光影 / 地图 / 投影，资源类型分源加载
+- 搜索、排序、骨架屏、滚到底自动翻页
+- 购物车批量安装；**收藏夹**与星标一键收藏
+- 下载任务页显示当前文件、分类图标、进度、速度、ETA
+- **暂停 / 继续 / 取消**，`.qcpart` 断点续传（HTTP Range），失败自动重试
+- 多线程下载与下载源选择
 
-- 按实例加载器自动筛选该装哪些
-- 一键补齐基础前置（Fabric → Fabric API，Quilt → QSL）
-- **去重**：已装过直接跳过，不重复下载，也不覆盖用户自己换过的版本
-- 装完复核文件真的落到 `mods/` 才报成功
+### 种子地图
 
-### 资源更新
+- 扫描实例里的本地存档，读取 `level.dat` 中的世界种子
+- 按种子生成近似的 1024 × 1024 地形预览（含海洋、沙滩、森林、沙漠、雪山的近似着色与山体阴影）
+- 支持导入任意存档文件夹、复制种子、随机种子
+- 一键跳转 Chunkbase / MCSeedMap 查看精确地图
 
-按资源类型检查 Modrinth 上的新版本：
+> 预览是按种子哈希生成的示意渲染，不代表真实群系边界；精确结果以在线地图为准。
 
-- **能确定的才认**：启动器自己装的（有安装清单）精确比对；
-  用户手动放进来的读 jar 内 `fabric.mod.json` 的 id 去匹配
-- 识别不出来标「无法识别来源」，**绝不猜**——猜错会把无关模组替换掉
-- 更新流程：下载到临时文件 → 校验 → 备份旧文件 → 替换 → 失败自动回滚
+### 假人 BOT
 
-### 下载
+- 通过 **RCON** 连接本地服务端，自动从 `server.properties` 读取地址、端口与密码
+- 检测 Carpet / Fabric Carpet，使用 `/player` 生成、踢出、跟随、停下、攻击、跳跃、使用、丢物品、看向玩家
+- **自然语言指挥**：本地规则优先；配置 Blaze 助手大模型后，复杂指令会交给 LLM 翻译成安全的 `player` 命令
+- 指令日志实时回显
 
-- **游戏下载**：版本列表、加载器选择、安装进度全程可见
-- **资源下载**：模组 / 整合包 / 资源包 / 光影 / 地图 / 投影，购物车批量安装
-- **下载任务**：总进度、当前文件、已下载 / 总大小、实时速度、失败原因，可单个或全部取消
+### 皮肤
+
+- 3D 皮肤预览，拖动旋转
+- 导入 64×64 / 64×32 PNG，列表切换、双击应用
+- **像素编辑器**：放大逐像素涂色、右键吸色、橡皮擦、撤销、自定义十六进制颜色，保存为新皮肤
+- **离线皮肤资源包**：把当前皮肤打包进实例 `resourcepacks`，离线账号也能在游戏里显示
 
 ### 服务器与联机
 
-- **本地服务器**：原版 / Fabric / Quilt / Forge / NeoForge / Paper / Purpur，
-  一键创建、启停、实时控制台、发指令、EULA 确认、编辑 `server.properties`、
-  生成 `start.bat` / `start.sh` 可脱离启动器运行
-- **陶瓦联机**：以**外部进程 + 本机 HTTP 接口**方式调用第三方工具「陶瓦联机」，
-  不修改、不链接其任何代码；界面标注其版权与 AGPL 例外条款
+- **本地服务器**：原版 / Fabric / Quilt / Forge / NeoForge / Paper / Purpur
+- 一键创建、启停、实时控制台、发指令、EULA 确认、编辑 `server.properties`、生成启动脚本
+- **陶瓦联机**：以外部进程 + 本机 HTTP 接口调用第三方工具，不修改、不链接其代码
 
 ### 账号
 
 - 离线账号（UUID = `OfflinePlayer:<名字>` 的 MD5）
-- 微软账号（设备码 OAuth；需自行在 Azure 注册客户端 ID 后填入 `AccountService.MicrosoftClientId`）
-- 第三方登录（authlib-injector 风格接口，如 LittleSkin / Blessing Skin）
-- 皮肤 3D 预览、换肤
+- 微软账号（设备码 OAuth）
+- 第三方登录（authlib-injector 风格接口）
+- 账号头像、皮肤切换
+
+### Blaze 助手
+
+- 本地意图引擎：装前置、装模组、装版本、启动游戏、检查 Java、清缓存等真实动作
+- 可选接入 OpenAI 兼容大模型：Pollinations（免 Key）、OpenRouter、Gemini、Groq、Ollama、LM Studio、自定义接口
+- 助手设置里可测试连通性；聊天记录持久化
 
 ### 其他
 
+- 投影预览（3D 体素渲染 + `.schem` 导出 / 编辑）
 - 设置导出 / 导入（JSON，不含账号与登录信息）
-- 最近游玩 / 固定到首页
-- 游戏日历（游玩时长热力图）
-- 深色 / 浅色主题、6 种强调色
+- 最近游玩 / 固定到首页、游玩日历
 - Java 自动探测与自动安装
-- AI 助手「小Q」：本地意图识别 + 真实执行（装前置、装模组、装版本、启动、清缓存等），**不联网、不需要 API Key**
-- 投影预览（3D 体素渲染 + 导出 `.schem`）
+- 启动前文件体检与失败诊断
 
 ---
 
@@ -122,49 +147,68 @@ Kotlin for Forge、Fabric Language Kotlin、GeckoLib。
 | MVVM | 轻量自写 + CommunityToolkit.Mvvm |
 | JSON | System.Text.Json |
 | NBT | 自写读写器（支持 gzip / zlib / 未压缩） |
+| RCON | 自写 Source RCON 客户端 |
 
 第三方 NuGet 依赖见 `src/Quartzcraft/Quartzcraft.csproj`。
 
 ---
 
-## 合规说明
+## 构建发行版
 
-- 本启动器不包含、不链接 Mojang 的任何代码或资源；游戏文件按需从官方源下载
-- 陶瓦联机以未修改的二进制形式启动并通过其提供的本机接口通信，符合其 AGPL-3.0 例外条款
-- 资源搜索使用 Modrinth 公开 API 与 CurseForge 社区镜像
-- 分发时请遵守 Minecraft 最终用户许可协议
+```bash
+# Windows 单文件、自包含（不需要用户预装 .NET）
+dotnet publish src/Quartzcraft/Quartzcraft.csproj -c Release -r win-x64 --self-contained true \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+  -o "dist/Blaze Launcher"
+```
+
+产物：`dist/Blaze Launcher/BlazeLauncher.exe`。
+首次运行会在 exe 同级创建 `Blaze Data/`。
 
 ---
 
-## 开发
+## 开发与验收
 
-### 页面截图验收
-
-启动器内置截图/自检入口，仅供开发调试（默认关闭）：
+启动器内置截图 / 自检入口，仅在 `QC_DEV=1` 时启用：
 
 ```bash
-# 逐页渲染 PNG（含实例子页）
-QC_DEV=1 Quartzcraft.exe --shots <输出目录>
+# 逐页渲染 PNG
+QC_DEV=1 BlazeLauncher.exe --shots <输出目录>
 
 # 对话框截图
-QC_DEV=1 Quartzcraft.exe --dialogs <输出目录>
+QC_DEV=1 BlazeLauncher.exe --dialogs <输出目录>
 
-# 自检
-QC_DEV=1 Quartzcraft.exe --selftest <输出目录>
+# 功能自检（网络、下载、NBT、投影、导入、皮肤裁切等）
+QC_DEV=1 BlazeLauncher.exe --selftest <输出目录>
 ```
+
+最近一次自检：**36 项通过 / 0 项失败 / 2 项按需跳过**。
 
 ### 项目结构
 
 ```
 src/Quartzcraft/
 ├─ Core/        基础设施：路径、日志、NBT、文件操作、文件选择器
-├─ Models/      数据模型：实例、设置、账号、版本 JSON
-├─ Services/    业务逻辑：安装、启动、下载、更新、服务器、联机、皮肤…
+├─ Models/      数据模型：实例、设置、账号、版本 JSON、收藏
+├─ Services/    业务逻辑：安装、启动、下载、更新、服务器、联机、皮肤、RCON、助手…
 ├─ Views/
-│  ├─ Pages/    一级页面（首页 / 实例库 / 下载 / 服务器 / 联机 / 投影 / 皮肤 / 任务 / 设置）
-│  ├─ Dialogs/  对话框
+│  ├─ Pages/    一级页面（首页 / 实例库 / 资源下载 / 种子地图 / 假人 BOT / 投影 / 皮肤 / 任务 / 设置）
+│  ├─ Dialogs/  对话框（含皮肤像素编辑器）
 │  ├─ Controls/ 自绘控件（3D 皮肤预览、3D 投影视图）
 │  └─ Chrome/   窗口特效
 ├─ Styles/      XAML 样式
-└─ Assets/      图标
+└─ Assets/      图标与内置皮肤
 ```
+
+---
+
+## 合规说明
+
+- 本启动器不包含、不链接 Mojang 的任何代码或资源；游戏文件按需从官方源下载
+- 陶瓦联机以未修改的二进制形式启动，并通过其提供的本机接口通信，符合其 AGPL-3.0 例外条款
+- 资源搜索使用 Modrinth 公开 API 与 CurseForge 社区镜像
+- 分发时请遵守 Minecraft 最终用户许可协议
+
+## 许可证
+
+MIT License，见 [LICENSE](LICENSE)。

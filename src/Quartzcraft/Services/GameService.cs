@@ -453,7 +453,7 @@ public sealed class GameService
 
     // ---------------------------------------------------------------- 写回
 
-    public void SaveInstanceMetadata(McInstance instance)
+    public bool SaveInstanceMetadata(McInstance instance)
     {
         var dir = instance.Dir;
         Directory.CreateDirectory(dir);
@@ -472,7 +472,7 @@ public sealed class GameService
             GameArgs = instance.GameArgsOverride,
             LastLaunched = instance.LastModified,
         };
-        Json.Save(instance.InstanceFile, meta);
+        return Json.Save(instance.InstanceFile, meta);
     }
 
     public static void SetModEnabled(McInstance instance, string fileName, bool enabled)

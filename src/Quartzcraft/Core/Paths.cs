@@ -7,8 +7,18 @@ namespace Quartzcraft.Core;
 
 public static class Paths
 {
-    /// <summary>启动器自身的数据目录（便携优先：默认就是 exe 同级的 QuartzcraftData）。</summary>
+    /// <summary>品牌名（界面、日志、导出文件都用它，避免到处硬编码）。</summary>
+    public const string Brand = "Blaze Launcher";
+    public const string BrandShort = "Blaze";
+    /// <summary>数据目录名。从 QuartzcraftData 迁移过来的用户会继续用同一份配置。</summary>
+    public const string DataFolderName = "Blaze Data";
+    private const string LegacyDataFolderName = "QuartzcraftData";
+
+    /// <summary>启动器自身的数据目录（便携优先：默认就是 exe 同级的 Blaze Data）。</summary>
     public static string DataDir { get; } = ResolveDataDir();
+
+    /// <summary>启动时是否从旧版 Quartzcraft 数据目录迁移过（供日志与「关于」提示）。</summary>
+    public static string? MigrationNote { get; private set; }
 
     /// <summary>应用根目录（exe 所在目录，便携模式的根）。</summary>
     public static string AppDir { get; } = AppContext.BaseDirectory;
@@ -24,8 +34,10 @@ public static class Paths
     public static string RecentFile => Path.Combine(DataDir, "recent.json");
     public static string ServersFile => Path.Combine(DataDir, "servers.json");
     public static string CartFile => Path.Combine(DataDir, "cart.json");
+    public static string FavoritesFile => Path.Combine(DataDir, "favorites.json");
     public static string SkinsDir => EnsureDir(Path.Combine(DataDir, "skins"));
     public static string PlaysFile => Path.Combine(DataDir, "playtime.json");
+    public static string AssistantChatFile => Path.Combine(DataDir, "assistant-chat.json");
     public static string ScreenshotsCache => EnsureDir(Path.Combine(CacheDir, "shots"));
     public static string AssetsCache => EnsureDir(Path.Combine(CacheDir, "assets"));
 
@@ -48,12 +60,12 @@ public static class Paths
         //    （火绒 HIPS / 毒霸）会把「陌生程序写 Roaming」当成勒索行为直接拒绝，
         //    用户看到的就是 "Access to the path ... is denied"。
         if (CanWrite(appDir))
-            return EnsureDir(Path.Combine(appDir, "QuartzcraftData"));
+            return Portable(appDir);
 
         // 3) 老版本留下的 portable 标记
         var portableMark = Path.Combine(appDir, "portable");
         if (File.Exists(portableMark))
-            return EnsureDir(Path.Combine(appDir, "QuartzcraftData"));
+            return Portable(appDir);
 
         // 4) 回退到标准用户目录
         string baseDir;
@@ -65,7 +77,79 @@ public static class Paths
             baseDir = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME")
                       ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config");
 
-        return EnsureDir(Path.Combine(baseDir, "Quartzcraft"));
+        // 旧版把配置放在 %APPDATA%\Quartzcraft，升级后沿用同一份数据
+        var legacy = Path.Combine(baseDir, "Quartzcraft");
+        var current = Path.Combine(baseDir, "BlazeLauncher");
+        MigrateDirectory(legacy, current, "用户配置目录");
+        return EnsureDir(current);
+    }
+
+    private static string Portable(string appDir)
+    {
+        var current = Path.Combine(appDir, DataFolderName);
+        var legacy = Path.Combine(appDir, LegacyDataFolderName);
+        MigrateDirectory(legacy, current, "便携数据目录");
+        return EnsureDir(current);
+    }
+
+    /// <summary>
+    /// 把旧品牌的数据目录搬到新位置。优先整目录 Move（同一分区瞬间完成、不复制几十 G 的缓存）；
+    /// 失败（跨分区 / 被占用 / 权限）时退回逐文件复制，且不跟随目录联接，避免 runs 里的 junction 成环。
+    /// </summary>
+    private static void MigrateDirectory(string oldDir, string newDir, string label)
+    {
+        try
+        {
+            if (!Directory.Exists(oldDir)) return;
+            if (Directory.Exists(newDir) && Directory.EnumerateFileSystemEntries(newDir).Any()) return;
+
+            if (!Directory.Exists(newDir))
+            {
+                try
+                {
+                    Directory.Move(oldDir, newDir);
+                    MigrationNote = $"{label}：{oldDir} → {newDir}";
+                    return;
+                }
+                catch
+                {
+                    Directory.CreateDirectory(newDir);
+                }
+            }
+
+            CopyTree(oldDir, newDir);
+            MigrationNote = $"{label}（已复制）：{oldDir} → {newDir}";
+        }
+        catch
+        {
+            // 迁移失败不能拦住启动：新目录会由调用方创建，用户最多重新登录一次
+        }
+    }
+
+    private static void CopyTree(string src, string dest, int depth = 0)
+    {
+        if (depth > 12) return;
+        Directory.CreateDirectory(dest);
+        foreach (var file in Directory.EnumerateFiles(src))
+        {
+            try
+            {
+                var target = Path.Combine(dest, Path.GetFileName(file));
+                if (!File.Exists(target)) File.Copy(file, target);
+            }
+            catch { }
+        }
+        foreach (var dir in Directory.EnumerateDirectories(src))
+        {
+            try
+            {
+                var info = new DirectoryInfo(dir);
+                // runs 里的 junction 指回游戏目录，复制会无限递归
+                if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                CopyTree(dir, Path.Combine(dest, info.Name), depth + 1);
+            }
+            catch { }
+        }
     }
 
     /// <summary>真正建个临时文件试一下——只判断 Directory.Exists 是不够的。</summary>

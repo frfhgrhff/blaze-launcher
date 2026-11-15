@@ -22,6 +22,7 @@ public sealed class InstanceSettingsDialog : DialogBase
     private readonly TextBox _displayName;
     private readonly TextBox _description;
     private readonly NumericUpDown _memory;
+    private readonly CheckBox _followGlobal;
     private readonly ComboBox _javaBox = new() { MinHeight = 34 };
     private readonly TextBox _javaPath;
     private readonly TextBox _server;
@@ -44,13 +45,19 @@ public sealed class InstanceSettingsDialog : DialogBase
         _description = Input(instance.Description, "一句话描述这个实例");
         _memory = new NumericUpDown
         {
-            Minimum = 512,
-            Maximum = 65536,
-            Increment = 512,
-            Value = instance.MemoryMb ?? app.Settings.MaxMemoryMb,
+            Minimum = 0.5m,
+            Maximum = 6.0m,
+            Increment = 0.5m,
+            Value = Math.Clamp((instance.MemoryMb ?? app.Settings.MaxMemoryMb) / 1024m, 0.5m, 6.0m),
             MinHeight = 34,
-            FormatString = "0",
+            FormatString = "0.0",
         };
+        _followGlobal = Check("跟随全局内存设置（推荐）", instance.MemoryMb is null);
+        _followGlobal.IsCheckedChanged += (_, _) =>
+        {
+            _memory.IsEnabled = _followGlobal.IsChecked != true;
+        };
+        _memory.IsEnabled = _followGlobal.IsChecked != true;
         _javaPath = Input(instance.JavaPath, "留空则自动选择匹配的 Java");
         _server = Input(instance.ServerAddress, "例如 play.example.com 或 127.0.0.1:25565");
         _windowTitle = Input(instance.WindowTitle, "自定义游戏窗口标题，可留空");
@@ -65,7 +72,8 @@ public sealed class InstanceSettingsDialog : DialogBase
         Body.Children.Add(Field("显示名称", _displayName));
         Body.Children.Add(Field("描述", _description));
         Body.Children.Add(SectionTitle("运行"));
-        Body.Children.Add(Field("内存上限（MB）", _memory, $"全局默认 {app.Settings.MaxMemoryMb} MB。生存向整合包建议 4096 以上。"));
+        Body.Children.Add(Field("内存上限（GB）", new StackPanel { Spacing = 6, Children = { _memory, _followGlobal } },
+            $"全局默认 {app.Settings.MaxMemoryMb / 1024.0:0.0} GB，单个实例最高 6.0 GB。大整合包建议 4.0 ~ 6.0 GB。"));
         Body.Children.Add(Field("Java 运行时", new StackPanel { Spacing = 6, Children = { _javaBox, _javaPath } }));
         Body.Children.Add(_isolated);
         Body.Children.Add(SectionTitle("启动参数"));
@@ -179,7 +187,9 @@ public sealed class InstanceSettingsDialog : DialogBase
         }
         _instance.DisplayName = name;
         _instance.Description = string.IsNullOrWhiteSpace(_description.Text) ? null : _description.Text!.Trim();
-        _instance.MemoryMb = (int)(_memory.Value ?? _app.Settings.MaxMemoryMb);
+        _instance.MemoryMb = _followGlobal.IsChecked == true
+            ? null
+            : Math.Clamp((int)Math.Round((_memory.Value ?? 4.0m) * 1024m), 512, 6144);
         _instance.JavaPath = _javaBox.SelectedIndex > 0
             ? _javas[Math.Min(_javaBox.SelectedIndex - 1, _javas.Count - 1)].Path
             : (string.IsNullOrWhiteSpace(_javaPath.Text) ? null : _javaPath.Text!.Trim());
@@ -189,7 +199,11 @@ public sealed class InstanceSettingsDialog : DialogBase
         _instance.GameArgsOverride = Tokenize(_gameArgs.Text);
         _instance.Isolated = _isolated.IsChecked == true;
 
-        _app.Game.SaveInstanceMetadata(_instance);
+        if (!_app.Game.SaveInstanceMetadata(_instance))
+        {
+            SetStatus("写入实例目录失败，请检查磁盘权限或空间；设置没有保存。");
+            return;
+        }
         _saved = true;
     }
 

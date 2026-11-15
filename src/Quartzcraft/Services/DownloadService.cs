@@ -44,7 +44,7 @@ public sealed class DownloadItem : ObservableObject
     public override string ToString() => $"{DisplayName} ({State})";
 }
 
-public enum DownloadState { Waiting, Running, Completed, Failed, Cancelled }
+public enum DownloadState { Waiting, Running, Paused, Completed, Failed, Cancelled }
 
 public sealed class DownloadTask : ObservableObject
 {
@@ -61,6 +61,9 @@ public sealed class DownloadTask : ObservableObject
     public string? Detail { get; set; }
     public List<DownloadItem> Items { get; } = new();
     public CancellationTokenSource Cts { get; } = new();
+    private CancellationTokenSource _pauseCts = new();
+    private readonly ManualResetEventSlim _pauseGate = new(true);
+    public CancellationToken PauseToken => _pauseCts.Token;
     public DateTime CreatedAt { get; } = DateTime.Now;
 
     public long Received { get => _received; set { _received = value; OnPropertyChanged(); } }
@@ -79,11 +82,39 @@ public sealed class DownloadTask : ObservableObject
     {
         DownloadState.Waiting => "等待中",
         DownloadState.Running => "下载中",
+        DownloadState.Paused => "已暂停",
         DownloadState.Completed => "已完成",
         DownloadState.Failed => "失败",
         DownloadState.Cancelled => "已取消",
         _ => ""
     };
+
+    /// <summary>暂停：阻断后续文件，并中断当前传输（.qcpart 留在原位，恢复时用 Range 续传）。</summary>
+    public void Pause()
+    {
+        if (IsFinished) return;
+        _pauseGate.Reset();
+        try { _pauseCts.Cancel(); } catch { }
+        State = DownloadState.Paused;
+        Speed = 0;
+    }
+
+    /// <summary>恢复：放开闸门并允许当前文件重新从头续传。</summary>
+    public void Resume()
+    {
+        if (State != DownloadState.Paused) return;
+        _pauseCts = new CancellationTokenSource();
+        _pauseGate.Set();
+        State = DownloadState.Running;
+    }
+
+    public async Task WaitWhilePausedAsync(CancellationToken ct)
+    {
+        if (_pauseGate.IsSet) return;
+        State = DownloadState.Paused;
+        while (!_pauseGate.IsSet)
+            await Task.Delay(150, ct);
+    }
 
     public event Action<DownloadTask>? ProgressChangedInternal;
 
@@ -254,12 +285,38 @@ public sealed class DownloadService
 
     private async Task<bool> TryDownloadAsync(string url, DownloadItem item, string partial, Func<double, double, Task> onProgress, CancellationToken ct)
     {
+        var existing = 0L;
+        try { if (File.Exists(partial)) existing = new FileInfo(partial).Length; } catch { existing = 0; }
+        // 已经下完的残片直接当成品交给上层校验（Range 从文件尾开始会被 416 拒绝）
+        if (item.ExpectedSize is > 0 && existing == item.ExpectedSize)
+        {
+            item.Received = existing;
+            item.Total = existing;
+            return true;
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (existing > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(existing, null);
         using var response = await SharedHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (response.StatusCode == System.Net.HttpStatusCode.RequestedRangeNotSatisfiable && existing > 0)
+        {
+            // 服务器认为范围越界：残片可能已经完整，交给上层校验
+            item.Received = existing;
+            item.Total = existing;
+            return true;
+        }
         if (!response.IsSuccessStatusCode)
         {
             Log.Debug("Download", $"{url} 返回 {(int)response.StatusCode}");
             return false;
+        }
+
+        // 服务器不支持 Range → 只能从头下，先清掉残片
+        var resumed = existing > 0 && response.StatusCode == System.Net.HttpStatusCode.PartialContent;
+        if (existing > 0 && !resumed)
+        {
+            try { File.Delete(partial); } catch { }
+            existing = 0;
         }
 
         // 有些镜像会返回畸形的 Content-Length（例如带多余分隔符），
@@ -268,7 +325,7 @@ public sealed class DownloadService
         try
         {
             var len = response.Content.Headers.ContentLength;
-            if (len is > 0) total = len.Value;
+            if (len is > 0) total = len.Value + existing;
         }
         catch (Exception ex)
         {
@@ -276,10 +333,11 @@ public sealed class DownloadService
         }
         item.Total = total;
         await using var input = await response.Content.ReadAsStreamAsync(ct);
-        await using var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous);
+        await using var output = new FileStream(partial, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous);
 
         var buffer = new byte[1 << 16];
-        long received = 0;
+        long received = existing;
+        item.Received = received;
         var sw = Stopwatch.StartNew();
         var lastReport = 0L;
 
@@ -305,14 +363,14 @@ public sealed class DownloadService
             item.Received = received;
             if (_speedLimit > 0)
             {
-                var expectedMs = received / (_speedLimit * 1024 * 1024) * 1000.0;
+                var expectedMs = (received - existing) / (_speedLimit * 1024 * 1024) * 1000.0;
                 if (sw.Elapsed.TotalMilliseconds < expectedMs)
                     await Task.Delay(TimeSpan.FromMilliseconds(expectedMs - sw.Elapsed.TotalMilliseconds), ct);
             }
             if (sw.ElapsedMilliseconds - lastReport > 200)
             {
                 lastReport = sw.ElapsedMilliseconds;
-                var speed = received / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
+                var speed = (received - existing) / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
                 item.Speed = speed;
                 await onProgress(received, total);
             }
@@ -381,21 +439,39 @@ public sealed class DownloadService
 
         var work = task.Items.Select(async item =>
         {
-            await sem.WaitAsync(ct).ConfigureAwait(false);
-            try
+            while (!ct.IsCancellationRequested)
             {
-                if (ct.IsCancellationRequested) return;
-                await DownloadFileAsync(item, (_, _) => Task.CompletedTask, ct).ConfigureAwait(false);
+                await sem.WaitAsync(ct).ConfigureAwait(false);
+                var retry = false;
+                try
+                {
+                    if (ct.IsCancellationRequested) return;
+                    await task.WaitWhilePausedAsync(ct);
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, task.PauseToken);
+                    try
+                    {
+                        await DownloadFileAsync(item, (_, _) => Task.CompletedTask, linked.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        // 暂停导致的中断：保留 .qcpart，恢复后继续
+                        item.State = DownloadState.Waiting;
+                        item.Speed = 0;
+                        retry = true;
+                    }
+                }
+                catch (OperationCanceledException) { item.State = DownloadState.Cancelled; }
+                catch (Exception ex)
+                {
+                    item.State = DownloadState.Failed;
+                    item.Error = ex.Message;
+                    lock (failed) failed.Add(item);
+                    Log.Warn("Download", $"{item.DisplayName}：{ex.Message}");
+                }
+                finally { sem.Release(); }
+
+                if (!retry || ct.IsCancellationRequested) return;
             }
-            catch (OperationCanceledException) { item.State = DownloadState.Cancelled; }
-            catch (Exception ex)
-            {
-                item.State = DownloadState.Failed;
-                item.Error = ex.Message;
-                lock (failed) failed.Add(item);
-                Log.Warn("Download", $"{item.DisplayName}：{ex.Message}");
-            }
-            finally { sem.Release(); }
         }).ToArray();
 
         try
