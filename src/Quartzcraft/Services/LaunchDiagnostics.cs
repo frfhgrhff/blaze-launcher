@@ -96,6 +96,7 @@ public static class LaunchDiagnostics
                             Log.Info("Launch", $"{dir} 权限已自动修复");
                             continue;   // 修好了，不算失败
                         }
+                        err = again;    // 仍失败：把最新的原因写进提示，而不是修复前的
                     }
                 }
                 catch (Exception ex) { Log.Warn("Launch", "自动修复权限失败：" + ex.Message); }
@@ -141,43 +142,29 @@ public static class LaunchDiagnostics
     /// 所有者是 BUILTIN\Administrators，普通权限进程打开就会被拒，报成
     /// "FileNotFoundException: xxx.json (拒绝访问)"。只测「目录能否创建新文件」发现不了。
     ///
-    /// 抽查 config 目录里的前几个文件，用 Open(Write, ReadWrite) 试探，不实际写入内容。
+    /// 遍历目录顶层与 config 子树里的**全部**已有文件，逐个用 Open(Write, ReadWrite) 试探，
+    /// 不实际写入内容。返回第一个不可写的文件名（并附上总数），供自动修复和崩溃窗口定位。
     /// </summary>
     public static string? ProbeExistingFilesWritable(string gameDir)
     {
-        foreach (var sub in new[] { "config", "options.txt" })
+        try
         {
-            var target = Path.Combine(gameDir, sub);
-            try
-            {
-                if (Directory.Exists(target))
-                {
-                    foreach (var file in Directory.EnumerateFiles(target, "*", SearchOption.TopDirectoryOnly).Take(3))
-                    {
-                        try
-                        {
-                            using var fs = new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
-                        }
-                        catch (UnauthorizedAccessException ex)
-                        {
-                            return "已有配置文件不可写：" + Path.GetFileName(file) + "（" + ex.Message + "）";
-                        }
-                        catch (IOException) { /* 被别的进程独占，不算权限问题 */ }
-                    }
-                }
-                else if (File.Exists(target))
-                {
-                    using var fs = new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
-                }
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return sub + " 不可写（" + ex.Message + "）";
-            }
-            catch (IOException) { }
-            catch (Exception ex) { Log.Debug("Launch", "抽查已有文件跳过：" + ex.Message); }
+            var bad = FsGuard.FindUnwritableFiles(gameDir);
+            if (bad.Count == 0) return null;
+
+            var names = string.Join("、", bad.Take(3).Select(Path.GetFileName));
+            var more = bad.Count > 3 ? $" 等 {bad.Count} 个文件" : "";
+            return $"已有配置文件不可写：{names}{more}";
         }
-        return null;
+        catch (UnauthorizedAccessException ex)
+        {
+            return "无法遍历目录（" + ex.Message + "）";
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("Launch", "抽查已有文件跳过：" + ex.Message);
+            return null;
+        }
     }
 
     /// <summary>

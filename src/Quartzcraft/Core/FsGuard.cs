@@ -87,9 +87,90 @@ public static class FsGuard
             // 经常不生效，而且单个文件失败会让整条命令抛异常被 catch 吞掉。
             ClearReadOnly(dir);
 
+            // 整批授权未必能覆盖所有文件（个别文件可能带显式 DENY，或所有权特殊）。
+            // 这里把仍然写不进去的文件逐个接管 + 重置 ACL 再试一次：
+            // 模组是「哪个 config 写不进去就崩哪个」，漏一个就会在游戏里报
+            // FileNotFoundException: xxx.json (拒绝访问)。
+            foreach (var file in FindUnwritableFiles(dir, 60))
+                TryFixFileCore(file);
+
             return DirectoryWritableAndFilesWritable(dir);
         }
         catch { return false; }
+    }
+
+    /// <summary>
+    /// 找出目录里「已有文件但当前进程打不开写」的文件。
+    ///
+    /// 扫描范围：目录顶层所有文件 + config 子目录（递归）。这两处是模组启动时
+    /// 真正会 FileWriter 打开的位置；漏掉一个，游戏就会在加载阶段崩给用户看。
+    /// 返回空列表表示没有发现写权限问题（被别的进程正常占用的文件不算）。
+    /// </summary>
+    public static IReadOnlyList<string> FindUnwritableFiles(string dir, int limit = 600)
+    {
+        var bad = new List<string>();
+        if (!IsWindows || string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return bad;
+
+        var files = new List<string>();
+        try { files.AddRange(Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly)); }
+        catch { }
+        try
+        {
+            var config = Path.Combine(dir, "config");
+            if (Directory.Exists(config))
+                files.AddRange(Directory.EnumerateFiles(config, "*", SearchOption.AllDirectories));
+        }
+        catch { }
+
+        foreach (var file in files)
+        {
+            if (bad.Count >= Math.Max(1, limit)) break;
+            if (FileWritable(file)) continue;
+            bad.Add(file);
+        }
+        return bad;
+    }
+
+    /// <summary>单独修一个文件的写权限（清只读 → 接管所有权 → 重置 ACL → 显式授权）。</summary>
+    public static bool TryFixFile(string file)
+    {
+        if (!IsWindows || string.IsNullOrWhiteSpace(file)) return false;
+        TryFixFileCore(file);
+        return File.Exists(file) ? FileWritable(file) : true;
+    }
+
+    private static void TryFixFileCore(string file)
+    {
+        try
+        {
+            if (File.Exists(file))
+            {
+                var attr = File.GetAttributes(file);
+                if ((attr & FileAttributes.ReadOnly) != 0) File.SetAttributes(file, attr & ~FileAttributes.ReadOnly);
+            }
+
+            // /reset 会丢掉文件上的显式 ACE（包括 DENY）并恢复继承，比单纯 /grant 更彻底。
+            var user = GetWindowsUser();
+            TryRun("takeown", $"/f \"{file}\"");
+            TryRun("icacls", $"\"{file}\" /reset");
+            if (user is not null)
+                TryRun("icacls", $"\"{file}\" /grant \"{user}:F\"");
+            TryRun("icacls", $"\"{file}\" /grant \"*S-1-5-32-545:F\"");
+        }
+        catch (Exception ex) { Log.Debug("FsGuard", $"修文件权限失败 {file}：{ex.Message}"); }
+    }
+
+    /// <summary>试打开写（不写内容）。返回 true 表示可写；被其他进程占用不算权限问题。</summary>
+    private static bool FileWritable(string file)
+    {
+        try
+        {
+            using var fs = new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (IOException) { return true; }
+        catch { return true; }
     }
 
     /// <summary>跑一条外部命令，失败只记日志不抛（没提权 / 文件被占用都属正常）。</summary>
@@ -109,31 +190,9 @@ public static class FsGuard
         // 检查目录树里**已有的文件**，尤其是 config/ 子目录里的模组配置。
         // 只查顶层会漏掉真正的故障点：模组写的都是 config/*.json，
         // 顶层恰好没文件时就会误判「一切正常」，短路掉后面的自愈流程。
-        var probes = new List<string>();
-        try { probes.AddRange(Directory.EnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly).Take(3)); }
-        catch { }
-        foreach (var sub in new[] { "config" })
-        {
-            try
-            {
-                var d = Path.Combine(dir, sub);
-                if (Directory.Exists(d))
-                    probes.AddRange(Directory.EnumerateFiles(d, "*", SearchOption.TopDirectoryOnly).Take(5));
-            }
-            catch { }
-        }
-
-        foreach (var file in probes)
-        {
-            try
-            {
-                // Open(Write, ReadWrite 共享) 检测能否被 FileWriter 之类打开，不实际写入内容。
-                using var fs = new FileStream(file, FileMode.Open, FileAccess.Write, FileShare.ReadWrite);
-            }
-            catch (UnauthorizedAccessException) { return false; }
-            catch (IOException) { /* 被别的进程独占，不算权限问题 */ }
-        }
-        return true;
+        // 这里改成全量扫描（顶层 + config 递归），避免只抽查前 3 个文件时
+        // 恰好漏掉那个真正写不进去的配置。
+        return FindUnwritableFiles(dir, 400).Count == 0;
     }
 
     /// <summary>

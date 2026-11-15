@@ -208,6 +208,47 @@ public sealed class SelfTest
         });
 
 
+        await CheckAsync("配置文件权限扫描与自动修复", () =>
+        {
+            // 复现用户的真实故障：config/threadtweak.json 带只读属性（或所有者是
+            // Administrators）时，目录本身能建文件，但模组 FileWriter 打开就崩。
+            // 要求：扫描能发现 → 预检能报出 → 自愈能修好。
+            var root = Path.Combine(_dir, "permcheck", "gamedir");
+            var config = Path.Combine(root, "config");
+            Directory.CreateDirectory(config);
+            var file = Path.Combine(config, "threadtweak.json");
+            File.WriteAllText(file, "{\"enabled\":true}");
+            File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
+
+            try
+            {
+                var bad = FsGuard.FindUnwritableFiles(root);
+                if (!bad.Any(p => string.Equals(p, file, StringComparison.OrdinalIgnoreCase)))
+                    throw new Exception("扫描没有发现只读的 config 文件");
+
+                var diag = LaunchDiagnostics.ProbeExistingFilesWritable(root);
+                if (diag is null || !diag.Contains("threadtweak.json"))
+                    throw new Exception("启动预检没有报出只读配置文件");
+
+                if (!FsGuard.TryFixFile(file)) throw new Exception("单文件权限修复失败");
+                if (FsGuard.FindUnwritableFiles(root).Count != 0)
+                    throw new Exception("单文件修复后仍不可写");
+
+                // 再来一遍整目录自愈，确认 TryGrant 的批量路径也有效
+                File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
+                if (!FsGuard.TryGrant(root)) throw new Exception("整目录自愈失败");
+                if (LaunchDiagnostics.ProbeExistingFilesWritable(root) is not null)
+                    throw new Exception("整目录自愈后预检仍报错");
+
+                return "只读 config/*.json 被扫描到并自动修复（单文件 + 整目录）";
+            }
+            finally
+            {
+                try { File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly); } catch { }
+            }
+        });
+
+
         await CheckAsync("真实下载并安装模组（网络 + 落盘）", async () =>
         {
             // 在自检目录里造一个隔离的「假实例」，只验证「查版本 → 下载 → 落到 mods」这条链路，

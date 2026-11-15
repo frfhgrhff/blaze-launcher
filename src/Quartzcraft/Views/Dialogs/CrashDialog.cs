@@ -22,6 +22,13 @@ public sealed class CrashDialog : DialogBase
     private readonly string _clipboardText;
     private readonly string _gameDir;
 
+    // 从 Java 输出里抓「xxx.json (拒绝访问)」这类路径。游戏崩在哪个配置文件上，
+    // 修复按钮就针对哪个文件，比笼统地让用户「以管理员身份运行」精确得多。
+    private static readonly System.Text.RegularExpressions.Regex DeniedPath =
+        new(@"(?<p>[A-Za-z]:\\[^\r\n""“”<>|*?]+?\.(?:json|toml|cfg|txt|properties|ya?ml|dat|nbt|conf|log))",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+            System.Text.RegularExpressions.RegexOptions.Compiled);
+
     private CrashDialog(string title, string subtitle, LaunchDiagnosis diagnosis, IReadOnlyList<string> output, string gameDir)
         : base(title, subtitle, 620)
     {
@@ -71,6 +78,36 @@ public sealed class CrashDialog : DialogBase
             {
                 App.OpenUrl(_gameDir);
                 return Task.CompletedTask;
+            });
+        }
+
+        // 「拒绝访问」是可自动修的：接管所有权 + 重置 ACL 之后，模组就能重写配置文件。
+        // 优先修输出里点名的文件；没点名时按诊断结论整目录修一遍。
+        var denied = FindDeniedFiles(output);
+        if (denied.Count > 0)
+        {
+            AddFooter($"修复 {denied.Count} 个文件权限", async () =>
+            {
+                SetStatus("正在接管所有权并重新授权…");
+                var fixedCount = await Task.Run(() => denied.Count(FsGuard.TryFixFile));
+                if (fixedCount == denied.Count)
+                {
+                    SetStatus("文件权限已修复，重新启动游戏试试");
+                    Toast.Show(this, "文件权限已修复", ToastKind.Success, 4000);
+                }
+                else
+                {
+                    SetStatus($"修复 {fixedCount}/{denied.Count}，仍失败请以管理员身份运行启动器");
+                }
+            });
+        }
+        else if (diagnosis.Permission && Directory.Exists(_gameDir))
+        {
+            AddFooter("修复目录权限", async () =>
+            {
+                SetStatus("正在修复游戏目录权限…");
+                var ok = await Task.Run(() => FsGuard.TryGrant(_gameDir));
+                SetStatus(ok ? "目录权限已修复，重新启动游戏试试" : "修复失败，请以管理员身份运行启动器");
             });
         }
 
@@ -125,6 +162,38 @@ public sealed class CrashDialog : DialogBase
         var diagnosis = LaunchDiagnostics.Analyze(lines, 1);
         var name = instance?.DisplayName ?? instance?.Name ?? "1.21.11-Fabric";
         return new CrashDialog(diagnosis.Title, name, diagnosis, lines, instance?.GameDir ?? "");
+    }
+
+    /// <summary>扫描输出里的权限拒绝行，提取真实存在的文件路径（去重、限量）。</summary>
+    private static List<string> FindDeniedFiles(IReadOnlyList<string> output)
+    {
+        var found = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var limit = 24;
+
+        foreach (var line in output)
+        {
+            if (found.Count >= limit) break;
+            if (line.IndexOf("拒绝访问", StringComparison.OrdinalIgnoreCase) < 0 &&
+                line.IndexOf("AccessDenied", StringComparison.OrdinalIgnoreCase) < 0 &&
+                line.IndexOf("Access is denied", StringComparison.OrdinalIgnoreCase) < 0 &&
+                line.IndexOf("Permission denied", StringComparison.OrdinalIgnoreCase) < 0 &&
+                line.IndexOf("PermissionDenied", StringComparison.OrdinalIgnoreCase) < 0)
+                continue;
+
+            foreach (System.Text.RegularExpressions.Match m in DeniedPath.Matches(line))
+            {
+                var path = m.Groups["p"].Value.Trim();
+                if (path.Length < 5 || !seen.Add(path)) continue;
+                try
+                {
+                    if (File.Exists(path) || Directory.Exists(path)) found.Add(path);
+                }
+                catch { }
+                if (found.Count >= limit) break;
+            }
+        }
+        return found;
     }
 
     private static Control BuildHeadline(LaunchDiagnosis diagnosis)
