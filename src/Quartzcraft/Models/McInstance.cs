@@ -43,6 +43,14 @@ public sealed class McInstance
     /// </summary>
     [JsonIgnore] public string? AssetDirOverride { get; set; }
 
+    /// <summary>
+    /// 可写运行区模式下强制指定工作目录（--gameDir）。
+    /// 运行区把 mods / config / saves 都放在 runs/&lt;实例&gt;/.minecraft 下，
+    /// 而 Dir 仍按 GameDir/versions/&lt;名字&gt; 计算；不覆盖的话 ContentRoot
+    /// 会指到空的版本子目录，游戏就读不到复制过去的模组和配置。
+    /// </summary>
+    [JsonIgnore] public string? ContentRootOverride { get; set; }
+
     [JsonIgnore] public string Dir => System.IO.Path.Combine(GameDir, "versions", Name);
 
     /// <summary>
@@ -60,6 +68,7 @@ public sealed class McInstance
     {
         get
         {
+            if (!string.IsNullOrWhiteSpace(ContentRootOverride)) return ContentRootOverride;
             if (Isolated) return Dir;
             // 非隔离实例：实例目录里已经有 mods/saves/config 之类的实际内容 → 就用实例目录
             try

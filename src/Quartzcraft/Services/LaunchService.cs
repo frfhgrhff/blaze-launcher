@@ -104,18 +104,22 @@ public sealed class LaunchService
         // 所以：不可写 → 记警告 + 交给下面「文件是否齐全」来判定；真缺文件才会失败。
         StatusChanged?.Invoke("正在检查运行环境…");
         var envError = LaunchDiagnostics.Prepare(instance.ContentRoot, instance.Dir, m => Log.Debug("Launch", m));
-        if (envError is not null)
+        // 只有「目录真的不可写」才该走下面的可写运行区。
+        // 之前这里用 warnings.Count 判断，把「文件补全失败」（网络抖动、镜像连不上）也算成不可写，
+        // 结果游戏被悄悄切到数据目录的 runs 沙盒里跑 —— 模组、存档、配置全跑到别处，看着像「写入失败」。
+        var dirNotWritable = envError is not null;
+        if (dirNotWritable)
         {
-            Log.Warn("Launch", "目录自检未通过，继续尝试启动（只在需要写入时才可能失败）：" + envError.Replace('\n', ' '));
+            Log.Warn("Launch", "目录自检未通过，继续尝试启动（只在需要写入时才可能失败）：" + envError!.Replace('\n', ' '));
             StatusChanged?.Invoke("目录不可写，已跳过写入类操作，继续启动…");
-            warnings.Add(envError);
+            warnings.Add(envError!);
         }
 
         // 1) 文件完整性检查 + 补全（首次运行 / 文件缺失时自动补齐）
         //
         // 目录不可写时跳过补全：下载必然失败，只会白白拖时间并刷一屏错误。
         // 让后面的「关键文件是否齐全」来判定，缺了再给明确指引。
-        if (_app.Settings.AutoVerifyFiles && warnings.Count == 0)
+        if (_app.Settings.AutoVerifyFiles && !dirNotWritable)
         {
             StatusChanged?.Invoke("正在检查游戏文件完整性…");
             try
@@ -132,14 +136,14 @@ public sealed class LaunchService
                 warnings.Add("部分游戏文件未能补全：" + ex.Message);
             }
         }
-        else if (warnings.Count > 0)
+        else if (dirNotWritable)
         {
             Log.Info("Launch", "目录不可写，跳过文件补全，直接检查现有文件是否足够启动");
         }
 
         // 1.5) 真正决定能不能起的是「必需文件在不在」，而不是「能不能写」。
         // 缺文件时给出精确清单，别再让用户去猜 Java 的 FileNotFoundException。
-        if (warnings.Count > 0)
+        if (dirNotWritable)
         {
             var missing = FindMissingCriticalFiles(instance, resolved, gameDir);
             if (missing.Count > 0)
@@ -160,27 +164,27 @@ public sealed class LaunchService
             //
             // 游戏（以及各种模组）会在 --gameDir 下写 config / logs / options.txt，
             // 原目录写不进去时这些动作全会崩。数据目录是启动器自己验证过可写的，
-            // 在里面给这个实例搭一个运行区：assets / libraries / saves 用 junction
-            // 指回原目录（只读复用），其余目录真实创建、落在可写盘上。
-            // 外部引用（共享）实例要求「就地使用原位置」，不能重定向到 runs 运行区，
-            // 否则模组、存档、配置就跑到启动器数据目录里去了，和共享语义冲突。
-            if (instance.IsExternal)
+            // 在里面给这个实例搭一个运行区：可写的目录用 junction 共享，写不进去的
+            // 目录（例如被安全软件锁住的 config）复制一份过去，保证游戏至少能启动。
+            //
+            // 外部引用（共享）实例原本要求「就地使用原位置」，但原位置不可写时
+            // 共享语义已经无法维持——继续硬启动只会让模组在 config 上崩掉。
+            // 这里改为回退到可写运行区，并在启动结果里明确告诉用户改动落在哪里。
+            var sandbox = EnsureWritableRunArea(instance, resolved);
+            if (sandbox is not null)
             {
-                Log.Info("Launch", "外部引用实例：按共享模式直接使用原位置 " + instance.GameDir);
+                Log.Info("Launch", "已切换到可写运行区：" + sandbox);
+                if (instance.IsExternal)
+                {
+                    warnings.Add("原游戏目录不可写，已回退到可写运行区：" + sandbox);
+                    Log.Warn("Launch", "外部引用实例原目录不可写，运行区：" + sandbox);
+                }
+                instance = CloneWithGameDir(instance, sandbox);
+                gameDir = sandbox;
             }
             else
             {
-                var sandbox = EnsureWritableRunArea(instance, resolved);
-                if (sandbox is not null)
-                {
-                    Log.Info("Launch", "已切换到可写运行区：" + sandbox);
-                    instance = CloneWithGameDir(instance, sandbox);
-                    gameDir = sandbox;
-                }
-                else
-                {
-                    Log.Warn("Launch", "无法创建可写运行区，游戏仍使用原目录（写入可能失败）");
-                }
+                Log.Warn("Launch", "无法创建可写运行区，游戏仍使用原目录（写入可能失败）");
             }
         }
 
@@ -464,18 +468,15 @@ public sealed class LaunchService
             // assets 不需要 junction：BuildArgumentsAsync 会用 AssetDirOverride 把
             // --assetsDir 直接指回原游戏目录（游戏只读 assets，无需可写）。
             var librariesOk = false;
-            foreach (var link in new[] { "libraries", "saves" })
+            var librariesLink = Path.Combine(runRoot, "libraries");
+            var librariesTarget = Path.Combine(instance.GameDir, "libraries");
+            if (Directory.Exists(librariesLink))
             {
-                var linkPath = Path.Combine(runRoot, link);
-                var target = Path.Combine(instance.GameDir, link);
-                if (Directory.Exists(linkPath))
-                {
-                    // 已存在：junction 可用；普通目录（游戏建的）也留着别动用户数据
-                    if (link == "libraries") librariesOk = true;
-                    continue;
-                }
-                if (!Directory.Exists(target)) continue;
-                if (TryCreateJunction(linkPath, target) && link == "libraries") librariesOk = true;
+                librariesOk = true;
+            }
+            else if (Directory.Exists(librariesTarget))
+            {
+                librariesOk = TryCreateJunction(librariesLink, librariesTarget);
             }
 
             // 关键兜底：libraries junction 失败（或没建）→ classpath 上没有 jar →
@@ -498,6 +499,29 @@ public sealed class LaunchService
                 var dst = Path.Combine(localInst, file);
                 if (File.Exists(src) && (!File.Exists(dst) || new FileInfo(dst).Length != new FileInfo(src).Length))
                     File.Copy(src, dst, true);
+            }
+
+            // classpath 找的是 versions/<jarVersion>/<jarVersion>.jar（通常是无后缀的游戏原版版本，
+            // 例如 Fabric 实例名是「1.21.11-Fabric 0.19.3」，但 jarVersion 是「1.21.11」）。
+            // 只复制 instance.Name 会让运行区缺客户端 jar，KnotClient 直接找不到主类。
+            var jarVersion = resolved.JarVersion ?? resolved.Id;
+            foreach (var baseDir in new[] { instance.GameDir, instance.Dir })
+            {
+                var srcDir = Path.Combine(baseDir, "versions", jarVersion);
+                if (!Directory.Exists(srcDir)) continue;
+                var dstDir = Path.Combine(localVersions, jarVersion);
+                Directory.CreateDirectory(dstDir);
+                foreach (var file in Directory.EnumerateFiles(srcDir))
+                {
+                    var dst = Path.Combine(dstDir, Path.GetFileName(file));
+                    try
+                    {
+                        if (!File.Exists(dst) || new FileInfo(dst).Length != new FileInfo(file).Length)
+                            File.Copy(file, dst, true);
+                    }
+                    catch (Exception ex) { Log.Debug("Launch", $"复制版本文件 {file} 失败：{ex.Message}"); }
+                }
+                if (File.Exists(Path.Combine(dstDir, jarVersion + ".jar"))) break;
             }
             // remap 缓存：Fabric 固定在 <gameDir>/.fabric/remappedJars 下找，
             // 所以必须复制到运行区根目录的 .fabric（不是 versions/<实例>/.fabric）。
@@ -536,8 +560,65 @@ public sealed class LaunchService
                 catch (Exception ex) { Log.Debug("Launch", "复制 remap 缓存失败：" + ex.Message); }
             }
 
-            // 可写目录
-            foreach (var d in new[] { "config", "logs", "crash-reports", "resourcepacks", "shaderpacks", "screenshots", "mods", ".fabric", "tmp" })
+            // 内容目录：能共享就 junction，写不进去就复制一份。
+            //
+            // 这一步是「共享模式 + 原目录只读」的关键：以前运行区里的 mods / config
+            // 是空目录，切过去以后模组全消失、配置也读不到。现在按目录能力分别处理：
+            //   - 可写 → junction，继续和原目录共享（存档、配置实时同步）；
+            //   - 只读但只读用（mods / 资源包 / 光影）→ junction，不占空间；
+            //   - 只读且需要写（config / saves）→ 复制到运行区，保证游戏不崩。
+            var sourceRoot = instance.ContentRoot;
+            foreach (var name in new[]
+                     {
+                         "mods", "config", "saves", "resourcepacks", "shaderpacks",
+                         "datapacks", "defaultconfigs", "screenshots",
+                     })
+            {
+                var linkPath = Path.Combine(runRoot, name);
+                var target = Path.Combine(sourceRoot, name);
+                if (Directory.Exists(linkPath)) continue;
+                if (!Directory.Exists(target))
+                {
+                    Directory.CreateDirectory(linkPath);
+                    continue;
+                }
+
+                var writable = IsDirWritable(target);
+                var readOnlyUse = name is "mods" or "resourcepacks" or "shaderpacks" or "datapacks" or "defaultconfigs" or "screenshots";
+                if ((writable || readOnlyUse) && TryCreateJunction(linkPath, target))
+                    continue;
+
+                try
+                {
+                    CopyDirectoryTree(target, linkPath);
+                    Log.Info("Launch", $"原目录 {name} 不可写，已复制到运行区");
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn("Launch", $"复制 {name} 到运行区失败：{ex.Message}");
+                    Directory.CreateDirectory(linkPath);
+                }
+            }
+
+            // 顶层的 options.txt / servers.dat 等：直接复制，避免游戏读到空配置。
+            foreach (var file in new[]
+                     {
+                         "options.txt", "optionsof.txt", "servers.dat", "usercache.json",
+                         "realms_persistence.json", "ops.json", "whitelist.json",
+                         "banned-ips.json", "banned-players.json",
+                     })
+            {
+                var src = Path.Combine(sourceRoot, file);
+                var dst = Path.Combine(runRoot, file);
+                if (File.Exists(src) && !File.Exists(dst))
+                {
+                    try { File.Copy(src, dst, true); }
+                    catch (Exception ex) { Log.Debug("Launch", $"复制 {file} 到运行区失败：{ex.Message}"); }
+                }
+            }
+
+            // 只写日志类目录，不需要继承原内容
+            foreach (var d in new[] { "logs", "crash-reports", "tmp", ".fabric", ".quilt" })
                 Directory.CreateDirectory(Path.Combine(runRoot, d));
 
             // 最终验证真的可写
@@ -569,6 +650,7 @@ public sealed class LaunchService
             Loaders = new List<string>(source.Loaders),
             Isolated = source.Isolated,
             IsExternal = source.IsExternal,
+            ContentRootOverride = newGameDir,
             MemoryMb = source.MemoryMb,
             JavaPath = source.JavaPath,
             ServerAddress = source.ServerAddress,
@@ -589,6 +671,38 @@ public sealed class LaunchService
         Directory.CreateDirectory(dst);
         foreach (var f in Directory.EnumerateFiles(src))
             File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
+    }
+
+    /// <summary>目录 + 已有文件是否可写。只用于运行区规划，失败一律按「不可写」处理。</summary>
+    private static bool IsDirWritable(string dir)
+    {
+        try
+        {
+            return LaunchDiagnostics.ProbeWritable(dir) is null &&
+                   LaunchDiagnostics.ProbeExistingFilesWritable(dir) is null;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>递归复制目录内容（配置/存档回退用），跳过符号链接避免环。</summary>
+    private static void CopyDirectoryTree(string src, string dst)
+    {
+        Directory.CreateDirectory(dst);
+        foreach (var file in Directory.EnumerateFiles(src))
+        {
+            try { File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), true); }
+            catch { }
+        }
+        foreach (var dir in Directory.EnumerateDirectories(src))
+        {
+            try
+            {
+                var attr = File.GetAttributes(dir);
+                if ((attr & FileAttributes.ReparsePoint) != 0) continue;
+                CopyDirectoryTree(dir, Path.Combine(dst, Path.GetFileName(dir)));
+            }
+            catch { }
+        }
     }
 
     /// <summary>
@@ -823,8 +937,8 @@ public sealed class LaunchService
             ["user_properties"] = "{}",
             ["clientid"] = string.Empty,
             ["auth_xuid"] = _app.Accounts.Current?.Xuid ?? string.Empty,
-            ["launcher_name"] = "Blaze Launcher",
-            ["launcher_version"] = "1.0.1",
+            ["launcher_name"] = Paths.Brand,
+            ["launcher_version"] = Paths.Version,
             ["classpath"] = string.Join(Path.PathSeparator, classpath),
             ["classpath_separator"] = Path.PathSeparator.ToString(),
             ["natives_directory"] = nativesDir,
@@ -1100,6 +1214,7 @@ public sealed class LaunchService
 
         if (task.Items.Count > 0)
         {
+            DedupeByDest(task);
             Log.Info("Launch", $"需要补全 {task.Items.Count} 个文件");
             await _app.Downloads.RunAsync(_app.Download, task);
             if (task.State == DownloadState.Failed)
@@ -1107,11 +1222,12 @@ public sealed class LaunchService
         }
 
         // 资源对象（分批下载，避免一次加入过多条目）
+        var assetFailures = 0;
         if (resolved.AssetIndex?.Id is { Length: > 0 } indexId)
         {
             var indexFile = Path.Combine(gameDir, "assets", "indexes", indexId + ".json");
             if (File.Exists(indexFile))
-                await EnsureAssetsAsync(indexFile, gameDir, ct);
+                assetFailures = await EnsureAssetsAsync(indexFile, gameDir, ct);
         }
 
         // natives 解压
@@ -1141,27 +1257,38 @@ public sealed class LaunchService
             if (!Directory.Exists(virtualDir) && File.Exists(Path.Combine(gameDir, "assets", "indexes", resolved.AssetIndex.Id + ".json")))
                 await MaterializeLegacyAssetsAsync(Path.Combine(gameDir, "assets", "indexes", resolved.AssetIndex.Id + ".json"), gameDir, virtualDir, ct);
         }
+
+        // 缺资源不一定拦得住启动（缺的通常是音效/画面细节），但必须让用户知道，
+        // 而不是像以前那样静默吞掉失败，等游戏里出问题再猜。
+        if (assetFailures > 0)
+            throw new IOException($"{assetFailures} 个游戏资源文件下载失败，可在「设置 → 下载」换一个下载源后重新启动补齐");
     }
 
-    private async Task EnsureAssetsAsync(string indexFile, string gameDir, CancellationToken ct)
+    /// <summary>补齐缺失的资源对象；返回没下成的文件数。</summary>
+    private async Task<int> EnsureAssetsAsync(string indexFile, string gameDir, CancellationToken ct)
     {
         AssetIndexFile? index;
         try { index = await JsonSerializer.DeserializeAsync<AssetIndexFile>(File.OpenRead(indexFile), Json.Options, ct); }
-        catch { return; }
-        if (index?.Objects is null) return;
+        catch { return 0; }
+        if (index?.Objects is null) return 0;
 
         var missing = new List<(string Name, AssetIndexFile.AssetObject Obj)>();
         var objectsDir = Path.Combine(gameDir, "assets", "objects");
+        // 资源索引里多个名字经常指向同一个 hash（音效、字体别名等），
+        // 按 hash 去重，否则同一个对象文件会被多个线程同时写 .qcpart 而失败
+        var seenHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, obj) in index.Objects)
         {
             if (obj.Hash.Length < 2) continue;
+            if (!seenHashes.Add(obj.Hash)) continue;
             var dest = Path.Combine(objectsDir, obj.Hash[..2], obj.Hash);
             if (!File.Exists(dest)) missing.Add((name, obj));
         }
-        if (missing.Count == 0) return;
+        if (missing.Count == 0) return 0;
 
         Log.Info("Launch", $"还缺 {missing.Count} 个游戏资源文件");
         const int chunk = 500;
+        var failedTotal = 0;
         for (var i = 0; i < missing.Count; i += chunk)
         {
             ct.ThrowIfCancellationRequested();
@@ -1179,6 +1306,34 @@ public sealed class LaunchService
                 });
             }
             await _app.Downloads.RunAsync(_app.Download, task);
+            var failed = task.Items.Count(it => it.State is DownloadState.Failed or DownloadState.Cancelled);
+            if (failed > 0)
+            {
+                failedTotal += failed;
+                Log.Warn("Launch", $"本批资源有 {failed} 个没下成（总共 {failedTotal}）");
+            }
+        }
+
+        return failedTotal;
+    }
+
+    /// <summary>同一个目标路径只保留一条下载项（库列表里同一 artifact 可能被多个条目引用）。</summary>
+    internal static void DedupeByDest(DownloadTask task)
+    {
+        var kept = new Dictionary<string, DownloadItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in task.Items.ToList())
+        {
+            string key;
+            try { key = Path.GetFullPath(item.Dest); } catch { key = item.Dest; }
+            if (!kept.TryGetValue(key, out var first))
+            {
+                kept[key] = item;
+                continue;
+            }
+            // 保留信息更全的一条（校验值 / 预期大小）
+            if (string.IsNullOrEmpty(first.Sha1) && !string.IsNullOrEmpty(item.Sha1)) first.Sha1 = item.Sha1;
+            if (first.ExpectedSize is null or 0 && item.ExpectedSize is > 0) first.ExpectedSize = item.ExpectedSize;
+            task.Items.Remove(item);
         }
     }
 

@@ -10,6 +10,8 @@ public static class Paths
     /// <summary>品牌名（界面、日志、导出文件都用它，避免到处硬编码）。</summary>
     public const string Brand = "Blaze Launcher";
     public const string BrandShort = "Blaze";
+    /// <summary>启动器版本。游戏侧 -Dminecraft.launcher.version 也取这个值。</summary>
+    public const string Version = "2.0.2";
     /// <summary>数据目录名。从 QuartzcraftData 迁移过来的用户会继续用同一份配置。</summary>
     public const string DataFolderName = "Blaze Data";
     private const string LegacyDataFolderName = "QuartzcraftData";

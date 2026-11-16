@@ -69,6 +69,13 @@ public partial class MainWindow : Window
         _app.Launch.RunningChanged += OnRunningChanged;
         Opened += OnOpened;
         Closing += OnClosing;
+
+        // 调试 / 截图用：QC_PAGE=<NavKey 序号> 启动后直接进入该页面，省得脚本去点左侧图标。
+        if (Environment.GetEnvironmentVariable("QC_PAGE") is { Length: > 0 } page
+            && int.TryParse(page, out var navIndex))
+        {
+            Dispatcher.UIThread.Post(() => NavigateForSmokeTest(navIndex), DispatcherPriority.Background);
+        }
     }
 
     /// <summary>标题栏按钮：关闭键悬停变红、图标转白；最大化键随状态换图标。</summary>
@@ -289,6 +296,11 @@ public partial class MainWindow : Window
         if (result.Success)
         {
             Toast.Show(this, $"已启动 {instance.DisplayName ?? instance.Name}", ToastKind.Success);
+            if (result.Warnings.Count > 0)
+            {
+                Log.Warn("Launch", string.Join("；", result.Warnings));
+                Toast.Show(this, result.Warnings[^1], ToastKind.Warning, 9000);
+            }
             if (_app.Settings.ShowGameConsole && _host?.Content is InstancesPage ip)
                 ip.RefreshConsole();
         }

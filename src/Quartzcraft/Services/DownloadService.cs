@@ -225,7 +225,47 @@ public sealed class DownloadService
 
     // ------------------------------------------------------------------ 单文件下载
 
+    /// <summary>
+    /// 同一个目标路径在进程内串行化。资源索引里多个名字可能指向同一个 hash、
+    /// 库列表也可能出现重复条目，并发写同一个 .qcpart 会直接触发
+    /// 「The process cannot access the file ... because it is being used by another process」，
+    /// 进而让整批下载失败、启动报「无法写入文件」。
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> DestGates =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public async Task DownloadFileAsync(DownloadItem item, Func<double, double, Task> onProgress, CancellationToken ct)
+    {
+        var key = item.Dest;
+        try { key = Path.GetFullPath(item.Dest); } catch { }
+        var gate = DestGates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            // 前一个同路径的条目可能已经把它下好了，直接复用结果，避免重复下载与写冲突
+            if (File.Exists(item.Dest))
+            {
+                var len = new FileInfo(item.Dest).Length;
+                if (item.ExpectedSize is null or 0 || len == item.ExpectedSize)
+                {
+                    if (string.IsNullOrEmpty(item.Sha1) || await VerifySha1Async(item.Dest, item.Sha1, ct))
+                    {
+                        item.State = DownloadState.Completed;
+                        item.Received = len;
+                        item.Total = len;
+                        return;
+                    }
+                }
+            }
+            await DownloadFileCoreAsync(item, onProgress, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task DownloadFileCoreAsync(DownloadItem item, Func<double, double, Task> onProgress, CancellationToken ct)
     {
         var urls = new List<string>();
         urls.AddRange(ExpandUrls(item.Url));
@@ -252,7 +292,7 @@ public sealed class DownloadService
             try
             {
                 item.State = DownloadState.Running;
-                var ok = await TryDownloadAsync(url, item, partial, onProgress, ct);
+                var ok = await TryDownloadWithRetryAsync(url, item, partial, onProgress, ct);
                 if (!ok) continue;
                 if (!string.IsNullOrEmpty(item.Sha1) && !await VerifySha1Async(partial, item.Sha1, ct))
                 {
@@ -282,6 +322,28 @@ public sealed class DownloadService
         item.Error = last?.Message ?? "所有下载源均不可用";
         throw new IOException($"下载失败：{item.DisplayName}（{item.Error}）", last);
     }
+
+    /// <summary>目标文件被别的进程占用（例如同时开了两个启动器）时，短暂等待后重试。</summary>
+    private async Task<bool> TryDownloadWithRetryAsync(string url, DownloadItem item, string partial,
+        Func<double, double, Task> onProgress, CancellationToken ct)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return await TryDownloadAsync(url, item, partial, onProgress, ct);
+            }
+            catch (IOException ex) when (attempt < 3 && IsFileInUse(ex))
+            {
+                Log.Warn("Download", $"{Path.GetFileName(item.Dest)} 被其他进程占用，{300 * (attempt + 1)}ms 后重试");
+                await Task.Delay(300 * (attempt + 1), ct);
+            }
+        }
+    }
+
+    private static bool IsFileInUse(Exception ex) =>
+        ex.Message.Contains("being used by another process", StringComparison.OrdinalIgnoreCase) ||
+        (ex.HResult & 0xFFFF) is 0x20 or 0x21;
 
     private async Task<bool> TryDownloadAsync(string url, DownloadItem item, string partial, Func<double, double, Task> onProgress, CancellationToken ct)
     {

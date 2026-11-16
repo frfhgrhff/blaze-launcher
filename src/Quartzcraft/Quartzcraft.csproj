@@ -16,6 +16,8 @@
     <AvaloniaResource Include="Assets\**" />
     <!-- 示例投影要能作为真实文件被读取（自检 / 「看看示例」按钮），所以单独复制到输出目录 -->
     <Content Include="Assets\demo\house.schem" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 种子地图用的 cubiomes 原生库，必须与 exe 同目录，否则 P/Invoke 找不到 -->
+    <None Include="native\cubiomes.dll" CopyToOutputDirectory="PreserveNewest" Link="cubiomes.dll" />
   </ItemGroup>
 
   <ItemGroup>

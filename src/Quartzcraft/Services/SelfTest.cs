@@ -779,6 +779,52 @@ public sealed class SelfTest
             return $"解出 {files.Count} 个文件（{string.Join(", ", files.Take(3))}）";
         });
 
+        await CheckAsync("种子地图（cubiomes 精确世界生成）", () =>
+        {
+            if (!SeedMapNative.Available)
+                throw new Exception("cubiomes 原生库未加载：" + (SeedMapNative.Error ?? "cubiomes.dll 不在 exe 同目录"));
+            if (SeedMapNative.Versions.Count < 10)
+                throw new Exception($"版本表异常：只有 {SeedMapNative.Versions.Count} 项");
+
+            var mc = SeedMapNative.ResolveVersion("1.20.6");
+            if (mc == 0) throw new Exception("1.20.6 映射不到生成器版本");
+            var mapped = SeedMapNative.ResolveVersion("1.21.11");
+            if (mapped == 0) throw new Exception("1.21.11 映射不到生成器版本");
+
+            // 确定性：同样的参数必须得到同一张图，否则「按坐标找群系」就没有意义
+            var a = SeedMapNative.GenerateBiomes(mc, 424242, 0, 4, 1024, -2048, 128, 128, false);
+            if (a is null) throw new Exception("主世界生成失败");
+            var b = SeedMapNative.GenerateBiomes(mc, 424242, 0, 4, 1024, -2048, 128, 128, false);
+            if (b is null || !a.SequenceEqual(b)) throw new Exception("同参数两次生成结果不一致");
+
+            var kinds = a.Distinct().Count();
+            if (kinds < 5) throw new Exception($"128×128 范围只有 {kinds} 种群系，明显偏少");
+
+            // 换种子必须换世界
+            var other = SeedMapNative.GenerateBiomes(mc, 999999, 0, 4, 1024, -2048, 128, 128, false);
+            if (other is null || other.SequenceEqual(a)) throw new Exception("换种子后地图没有变化");
+
+            // 下界 / 末地
+            var nether = SeedMapNative.GenerateBiomes(mc, 424242, -1, 4, 0, 0, 64, 64, false);
+            if (nether is null || nether.Distinct().Count() == 0) throw new Exception("下界生成失败");
+            var end = SeedMapNative.GenerateBiomes(mc, 424242, 1, 4, 0, 0, 64, 64, false);
+            if (end is null || end.Distinct().Count() == 0) throw new Exception("末地生成失败");
+
+            var spawn = SeedMapNative.Spawn(mc, 424242, false);
+            if (spawn is null) throw new Exception("出生点计算失败");
+
+            // 结构：只查村庄 + 要塞（全类型查一遍太慢，自检不必覆盖）
+            ulong mask = 0;
+            for (var t = 1; t < 32; t++)
+                if (t != 5 && t != SeedMapNative.StrongholdType) mask |= 1UL << t;
+            var st = SeedMapNative.Structures(mc, 424242, 0, -4096, -4096, 8192, 8192, mask, 2000);
+            if (st.Count == 0) throw new Exception("8192×8192 范围内没有找到任何结构");
+            if (!st.Any(s => s.Type == 5)) throw new Exception("没有找到村庄");
+            if (!st.Any(s => s.Type == SeedMapNative.StrongholdType)) throw new Exception("没有找到要塞");
+
+            return $"版本表 {SeedMapNative.Versions.Count} 项 · 主世界 {kinds} 种群系 · 出生点 ({spawn.Value.X},{spawn.Value.Z}) · 结构 {st.Count} 个";
+        });
+
         await CheckAsync("投影解析（Sponge .schem → 调色板 / 方块统计）", () =>
         {
             var file = Path.Combine(_dir, "proj.schem");

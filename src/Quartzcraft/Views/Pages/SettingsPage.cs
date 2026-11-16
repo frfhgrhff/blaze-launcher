@@ -889,8 +889,8 @@ public sealed class SettingsPage : PageBase
         {
             var payload = new
             {
-                app = "Blaze Launcher",
-                version = "2.0.0",
+                app = Paths.Brand,
+                version = Paths.Version,
                 exportedAt = DateTime.Now,
                 settings = App.Settings,
             };
