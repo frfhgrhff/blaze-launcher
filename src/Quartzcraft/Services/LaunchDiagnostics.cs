@@ -47,7 +47,7 @@ public static class LaunchDiagnostics
     /// 提前建好 <c>.fabric/remappedJars</c> 可以让 Fabric 跳过“首次启动创建目录”这一步，
     /// 绕过一部分安全软件对 java.exe 建目录的拦截。
     /// </summary>
-    public static string? Prepare(string gameDir, string instanceDir, Action<string>? log = null)
+    public static string? Prepare(string gameDir, string instanceDir)
     {
         var failures = new List<string>();
 
@@ -341,11 +341,13 @@ public static class LaunchDiagnostics
         return null;
     }
 
+    // 带上 HResult：0x80070005 是真没权限，0x80070020 只是别的进程正占着这个文件。
+    // 两者以前都显示成「拒绝访问」，排障时完全分不清，误判会把可写目录当成只读。
     private static string Short(Exception ex) => ex switch
     {
-        UnauthorizedAccessException => "拒绝访问",
+        UnauthorizedAccessException u => $"拒绝访问(0x{u.HResult:X8})",
         DirectoryNotFoundException => "目录不存在",
-        IOException io => io.Message,
+        IOException io => $"{io.Message}(0x{io.HResult:X8})",
         _ => ex.GetType().Name,
     };
 }

@@ -19,7 +19,6 @@ namespace Quartzcraft.Views.Pages;
 public sealed class SkinPage : PageBase
 {
     private readonly SkinPreview3D _preview = new() { Width = 300, Height = 380 };
-    private readonly StackPanel _names = new() { Spacing = 6 };
     private readonly TextBlock _title = new() { FontSize = 15, FontWeight = FontWeight.Bold };
     private readonly TextBlock _subtitle = new() { FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") };
     private readonly WrapPanel _grid = new() { ItemWidth = double.NaN };

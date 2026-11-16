@@ -32,7 +32,6 @@ public sealed class SkinEditorDialog : DialogBase
     };
 
     private readonly AppServices _app;
-    private readonly SkinEntry _source;
     private readonly byte[] _rgba;
     private readonly int _w, _h;
     private readonly Image _view = new()
@@ -50,7 +49,6 @@ public sealed class SkinEditorDialog : DialogBase
     public SkinEditorDialog(AppServices app, SkinEntry source) : base("皮肤编辑器", "左键涂色，右键吸取颜色；保存后会生成一张新的皮肤。", 720)
     {
         _app = app;
-        _source = source;
         var image = app.Skins.Load(source);
         if (image is null) throw new InvalidOperationException("这张皮肤读不出来，无法编辑。");
         _w = image.Width;

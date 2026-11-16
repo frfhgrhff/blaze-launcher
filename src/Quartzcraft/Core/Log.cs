@@ -18,7 +18,6 @@ public static class Log
     private static readonly List<LogEntry> Buffer = new();
     private static StreamWriter? _writer;
     private static string? _currentFile;
-    private static Timer? _flushTimer;
     private const int MaxBuffer = 4000;
 
     public static event Action<LogEntry>? OnLog;
@@ -46,7 +45,6 @@ public static class Log
             catch { }
         }
         CleanupOldLogs();
-        _flushTimer = new Timer(_ => { }, null, Timeout.Infinite, Timeout.Infinite);
     }
 
     private static void CleanupOldLogs()

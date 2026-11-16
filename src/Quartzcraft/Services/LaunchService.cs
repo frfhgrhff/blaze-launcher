@@ -103,7 +103,7 @@ public sealed class LaunchService
         // 文件其实是齐的，直接开就能玩；一刀切拦下来反而让人以为启动器坏了。
         // 所以：不可写 → 记警告 + 交给下面「文件是否齐全」来判定；真缺文件才会失败。
         StatusChanged?.Invoke("正在检查运行环境…");
-        var envError = LaunchDiagnostics.Prepare(instance.ContentRoot, instance.Dir, m => Log.Debug("Launch", m));
+        var envError = LaunchDiagnostics.Prepare(instance.ContentRoot, instance.Dir);
         // 只有「目录真的不可写」才该走下面的可写运行区。
         // 之前这里用 warnings.Count 判断，把「文件补全失败」（网络抖动、镜像连不上）也算成不可写，
         // 结果游戏被悄悄切到数据目录的 runs 沙盒里跑 —— 模组、存档、配置全跑到别处，看着像「写入失败」。
@@ -352,20 +352,6 @@ public sealed class LaunchService
         };
     }
 
-    /// <summary>目录可写探测（建临时文件），失败返回 false。</summary>
-    private static bool IoProbeWritable(string dir)
-    {
-        try
-        {
-            Directory.CreateDirectory(dir);
-            var probe = Path.Combine(dir, ".qc_w_" + Guid.NewGuid().ToString("N")[..8]);
-            File.WriteAllText(probe, "1");
-            File.Delete(probe);
-            return true;
-        }
-        catch { return false; }
-    }
-
     /// <summary>
     /// 找已 remap 好的客户端 jar（intermediary 命名）。
     ///
@@ -381,7 +367,9 @@ public sealed class LaunchService
         var gameVersion = instance.VersionId;
         if (string.IsNullOrWhiteSpace(gameVersion))
             gameVersion = resolved.JarVersion ?? resolved.Id;
-        var loaderTag = "minecraft-" + gameVersion;
+        // 缓存目录名固定是 minecraft-<游戏版本>-<loader 版本>，前缀必须整段匹配：
+        // 用 Contains 会让 1.21.1 命中 1.21.11 的缓存目录，把别的版本 jar 喂给游戏。
+        var cachePrefix = "minecraft-" + gameVersion;
 
         var candidates = new[]
         {
@@ -398,7 +386,8 @@ public sealed class LaunchService
                 {
                     // 目录名形如 minecraft-1.21.11-0.19.3，只要含游戏版本就认
                     var dirName = Path.GetFileName(dir);
-                    if (!dirName.Contains(gameVersion, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!dirName.Equals(cachePrefix, StringComparison.OrdinalIgnoreCase) &&
+                        !dirName.StartsWith(cachePrefix + "-", StringComparison.OrdinalIgnoreCase)) continue;
                     var jar = Path.Combine(dir, "client-intermediary.jar");
                     if (File.Exists(jar) && new FileInfo(jar).Length > 1024 * 1024)
                         return jar;
@@ -886,7 +875,7 @@ public sealed class LaunchService
 
     public async Task<List<string>> BuildArgumentsAsync(McInstance instance, ResolvedVersion resolved, string gameDir,
         JavaRuntime java, LaunchOptions options, string playerName, string uuid, string accessToken, string userType,
-        int memoryMb, CancellationToken ct, bool dirWriteRestricted = false)
+        int memoryMb, CancellationToken ct)
     {
         // 运行区模式下用覆盖的 assets 路径（指回原游戏目录）；
         // 正常模式保持原行为（gameDir/assets）。
@@ -977,7 +966,17 @@ public sealed class LaunchService
 
         var jvmFromJson = ExpandArguments(resolved.JvmArguments, tokenMap);
         if (jvmFromJson.Count > 0) jvmArgs.AddRange(jvmFromJson);
-        else jvmArgs.Add("-Djava.library.path=" + nativesDir);
+        else
+        {
+            // 版本 JSON 没有 jvm 段（精简 JSON / 手写整合包常见）：必须自己补
+            // natives 路径和 -cp，否则 java 找不到主类，启动直接失败。
+            jvmArgs.Add("-Djava.library.path=" + nativesDir);
+            if (classpath.Count > 0)
+            {
+                jvmArgs.Add("-cp");
+                jvmArgs.Add(string.Join(Path.PathSeparator, classpath));
+            }
+        }
 
         jvmArgs.AddRange(instance.JvmArgsOverride.Where(a => !string.IsNullOrWhiteSpace(a)));
 
@@ -1092,10 +1091,15 @@ public sealed class LaunchService
     {
         foreach (var flag in flags)
         {
-            for (var i = args.Count - 2; i >= 0; i--)
-                if (args[i] == flag && string.IsNullOrWhiteSpace(args[i + 1]))
-                    args.RemoveRange(i, 2);
-            args.RemoveAll(a => a == flag);   // 只剩参数名、没有值的情况
+            for (var i = args.Count - 1; i >= 0; i--)
+            {
+                if (args[i] != flag) continue;
+                // 只清两种情况：参数名在末尾（压根没值），或者后面跟的是空值。
+                // 以前这里还有一句 args.RemoveAll(a => a == flag)，会把「有名有值」的
+                // 参数名也删掉，只剩一个孤立的路径丢给游戏，直接启动失败。
+                if (i == args.Count - 1) args.RemoveAt(i);
+                else if (string.IsNullOrWhiteSpace(args[i + 1])) args.RemoveRange(i, 2);
+            }
         }
     }
 
@@ -1123,7 +1127,35 @@ public sealed class LaunchService
         });
     }
 
-    public static List<string> SplitArgs(string? raw) =>        string.IsNullOrWhiteSpace(raw) ? new List<string>() : raw.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+    /// <summary>
+    /// 按空白切分参数串，支持单/双引号包裹。
+    /// 直接 Split(' ') 会把 <c>-Dfoo="a b"</c> 切成两段，JVM 收到半个参数就拒绝启动。
+    /// </summary>
+    public static List<string> SplitArgs(string? raw)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(raw)) return result;
+        var sb = new System.Text.StringBuilder();
+        var quote = '\0';
+        foreach (var ch in raw)
+        {
+            if (quote != '\0')
+            {
+                if (ch == quote) quote = '\0';
+                else sb.Append(ch);
+            }
+            else if (ch is '"' or '\'') quote = ch;
+            else if (ch is ' ' or '\t')
+            {
+                if (sb.Length == 0) continue;
+                result.Add(sb.ToString());
+                sb.Clear();
+            }
+            else sb.Append(ch);
+        }
+        if (sb.Length > 0) result.Add(sb.ToString());
+        return result;
+    }
 
     /// <summary>需要 <c>-XX:+UnlockExperimentalVMOptions</c> 才能用的实验性 VM 选项。</summary>
     private static readonly string[] ExperimentalOptions =
@@ -1187,7 +1219,7 @@ public sealed class LaunchService
 
         foreach (var lib in libs)
         {
-            var path = TryLibraryPath(gameDir, lib, out var native);
+            var path = TryLibraryPath(gameDir, lib, out _);
             if (path is null) continue;
             if (File.Exists(path)) continue;
             long size = lib.Downloads?.Artifact?.Size ?? 0;
@@ -1268,7 +1300,12 @@ public sealed class LaunchService
     private async Task<int> EnsureAssetsAsync(string indexFile, string gameDir, CancellationToken ct)
     {
         AssetIndexFile? index;
-        try { index = await JsonSerializer.DeserializeAsync<AssetIndexFile>(File.OpenRead(indexFile), Json.Options, ct); }
+        try
+        {
+            // 流必须自己关：DeserializeAsync 不会释放传入的 stream，每次启动漏一个句柄
+            await using var fs = File.OpenRead(indexFile);
+            index = await JsonSerializer.DeserializeAsync<AssetIndexFile>(fs, Json.Options, ct);
+        }
         catch { return 0; }
         if (index?.Objects is null) return 0;
 
@@ -1340,7 +1377,11 @@ public sealed class LaunchService
     private static async Task MaterializeLegacyAssetsAsync(string indexFile, string gameDir, string virtualDir, CancellationToken ct)
     {
         AssetIndexFile? index;
-        try { index = await JsonSerializer.DeserializeAsync<AssetIndexFile>(File.OpenRead(indexFile), Json.Options, ct); }
+        try
+        {
+            await using var fs = File.OpenRead(indexFile);
+            index = await JsonSerializer.DeserializeAsync<AssetIndexFile>(fs, Json.Options, ct);
+        }
         catch { return; }
         if (index?.Objects is null) return;
         var objectsDir = Path.Combine(gameDir, "assets", "objects");

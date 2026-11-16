@@ -97,8 +97,6 @@ public static class BlockShape
         return fallback;
     }
 
-    private const string NoNamespacePrefix = "";
-
     private static readonly HashSet<string> Plants = new(StringComparer.Ordinal)
     {
         "grass", "short_grass", "tall_grass", "fern", "large_fern", "dead_bush", "bush",

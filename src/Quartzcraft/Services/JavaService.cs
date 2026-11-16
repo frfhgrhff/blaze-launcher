@@ -146,7 +146,6 @@ public sealed class JavaService
 
     public static int ParseMajor(string version)
     {
-        var v = version.TrimStart('1', '.');
         if (version.StartsWith("1.8") || version.StartsWith("1.7") || version.StartsWith("1.6")) return 8;
         var m = Regex.Match(version, @"^(\d+)");
         return m.Success ? int.Parse(m.Groups[1].Value) : 0;

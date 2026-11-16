@@ -98,7 +98,19 @@ public sealed class RconClient : IAsyncDisposable
         var offset = 0;
         while (offset < buffer.Length)
         {
-            var read = await _stream!.ReadAsync(buffer.AsMemory(offset), ct);
+            // 服务端卡死或网络半开时 ReadAsync 会一直挂着，调用方（UI 线程）就跟着死等。
+            // 每次读都套一层超时，超时按「连接不可用」处理。
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            int read;
+            try
+            {
+                read = await _stream!.ReadAsync(buffer.AsMemory(offset), timeout.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new IOException("RCON 读取超时（15 秒无响应）");
+            }
             if (read <= 0) throw new IOException("RCON 连接已断开");
             offset += read;
         }
@@ -125,5 +137,10 @@ public sealed class RconClient : IAsyncDisposable
         await Task.CompletedTask;
     }
 
-    public async ValueTask DisposeAsync() => await DisconnectAsync();
+    /// <summary>断开连接并释放内部同步量（_gate 之前从不释放，属于资源泄漏）。</summary>
+    public async ValueTask DisposeAsync()
+    {
+        await DisconnectAsync();
+        _gate.Dispose();
+    }
 }

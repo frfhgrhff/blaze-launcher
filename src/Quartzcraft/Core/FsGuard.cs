@@ -284,7 +284,6 @@ public static class FsGuard
     public static string Explain(Exception ex, string? path = null)
     {
         var target = path;
-        if (string.IsNullOrEmpty(target) && ex is IOException io) target = null;
 
         return ex switch
         {

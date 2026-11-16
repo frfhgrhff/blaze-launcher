@@ -1577,13 +1577,6 @@ public sealed class SelfTest
         return result;
     }
 
-    private static string? GameVersionOf(McInstance instance)
-    {
-        var source = instance.InheritsFrom ?? instance.VersionId;
-        var m = Regex.Match(source ?? "", @"\d+\.\d+(?:\.\d+)?");
-        return m.Success ? m.Value : null;
-    }
-
     /// <summary>判断配置里的目录是否位于自检沙盒内（用于跳过 / 清理自检自己塞进去的路径）。</summary>
     private static bool IsUnder(string? path, string root)
     {

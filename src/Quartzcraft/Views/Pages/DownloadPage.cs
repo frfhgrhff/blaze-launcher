@@ -256,7 +256,6 @@ public sealed class DownloadPage : PageBase
     {
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
-        var ct = _cts.Token;
 
         _offset = 0;
         _hasMore = true;
@@ -605,7 +604,7 @@ public sealed class DownloadPage : PageBase
         string file = "";
         try
         {
-            var key = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(url!))).ToLowerInvariant();
+            var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(url!))).ToLowerInvariant();
             file = Path.Combine(IconDir, key + ".img");
             if (File.Exists(file))
             {

@@ -160,14 +160,6 @@ public sealed class ScreenshotBrowserDialog : Window
         Rebuild();
     }
 
-    private List<McInstance> SelectedInstances()
-    {
-        if (_fixedInstance is not null) return new List<McInstance> { _fixedInstance };
-        if (_instanceBox.SelectedIndex > 0 && _instanceBox.SelectedIndex - 1 < _instances.Count)
-            return new List<McInstance> { _instances[_instanceBox.SelectedIndex - 1] };
-        return _instances;
-    }
-
     private void FillWorlds()
     {
         var worlds = _shots.Where(s => s.WorldName is not null).Select(s => s.WorldName!)

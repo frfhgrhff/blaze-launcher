@@ -841,19 +841,6 @@ public sealed class HomePage : PageBase
         }
         flyout.ShowAt(anchor);
     }
-
-    private async Task LaunchSelectedAsync(bool server)
-    {
-        if (_selected is null)
-        {
-            Shell.Navigate(NavKey.Instances);
-            return;
-        }
-        await Shell.LaunchAsync(_selected, new LaunchOptions
-        {
-            ServerAddress = server ? _selected.ServerAddress : null,
-        });
-    }
 }
 
 internal static class InstanceTextExtensions

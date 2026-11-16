@@ -72,8 +72,6 @@ public sealed class JavaInstaller
             System.Runtime.InteropServices.Architecture.Arm64 => "aarch64",
             _ => "x64",
         };
-        var image = os == "windows" ? "zip" : "tar.gz";
-
         var url = $"https://api.adoptium.net/v3/assets/latest/{major}/hotspot" +
                   $"?architecture={arch}&image_type=jdk&os={os}&vendor=eclipse&project=jdk";
 

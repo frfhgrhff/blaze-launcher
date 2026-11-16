@@ -98,10 +98,10 @@ public static class ProjectionLoader
 
         var proj = format switch
         {
-            ProjectionFormat.Litematica => ReadLitematica(root, path),
-            ProjectionFormat.Sponge => ReadSponge(root, path),
-            ProjectionFormat.Structure => ReadStructure(root, path),
-            ProjectionFormat.Mcedit => ReadMcedit(root, path),
+            ProjectionFormat.Litematica => ReadLitematica(root),
+            ProjectionFormat.Sponge => ReadSponge(root),
+            ProjectionFormat.Structure => ReadStructure(root),
+            ProjectionFormat.Mcedit => ReadMcedit(root),
             _ => throw new InvalidDataException("认不出这个投影格式，目前支持 .litematic / .schem / .nbt / .schematic"),
         };
 
@@ -163,7 +163,7 @@ public static class ProjectionLoader
         public int Bits;
     }
 
-    private static Projection ReadLitematica(NbtCompound root, string path)
+    private static Projection ReadLitematica(NbtCompound root)
     {
         var regionsRoot = root.GetCompound("Regions");
         var parsed = new List<Region>();
@@ -283,7 +283,7 @@ public static class ProjectionLoader
 
     // ------------------------------------------------------------ Sponge .schem
 
-    private static Projection ReadSponge(NbtCompound root, string path)
+    private static Projection ReadSponge(NbtCompound root)
     {
         root.TryGetInt("Width", out var w);
         root.TryGetInt("Height", out var h);
@@ -347,7 +347,7 @@ public static class ProjectionLoader
 
     // ------------------------------------------------------------ 结构方块 .nbt
 
-    private static Projection ReadStructure(NbtCompound root, string path)
+    private static Projection ReadStructure(NbtCompound root)
     {
         var sizeList = root["size"] as NbtList;
         if (sizeList is null || sizeList.Items.Count < 3) throw new InvalidDataException("结构文件缺少尺寸信息");
@@ -416,7 +416,7 @@ public static class ProjectionLoader
         [251] = "minecraft:white_concrete", [252] = "minecraft:white_concrete_powder",
     };
 
-    private static Projection ReadMcedit(NbtCompound root, string path)
+    private static Projection ReadMcedit(NbtCompound root)
     {
         root.TryGetInt("Width", out var w);
         root.TryGetInt("Height", out var h);

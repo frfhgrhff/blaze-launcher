@@ -362,7 +362,9 @@ public sealed class VersionInstaller
         {
             var xml = await _app.Download.GetStringAsync("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml", ct);
             var all = System.Text.RegularExpressions.Regex.Matches(xml, "<version>([^<]+)</version>").Select(m => m.Groups[1].Value).ToList();
-            var prefix = request.McVersion.StartsWith("1.21") ? request.McVersion[2..] : request.McVersion;
+            // NeoForge 的版本号是把游戏版本前面的 "1." 去掉：1.20.6 → 20.6.x，1.21.11 → 21.11.x。
+            // 以前只判断了 1.21，1.20.x 会拿完整版本号去匹配，永远找不到。
+            var prefix = request.McVersion.StartsWith("1.", StringComparison.Ordinal) ? request.McVersion[2..] : request.McVersion;
             if (loaderVersion == "latest")
                 loaderVersion = all.LastOrDefault(v => v.StartsWith(prefix + ".", StringComparison.Ordinal))
                                 ?? throw new InvalidOperationException($"找不到适配 {request.McVersion} 的 NeoForge");
@@ -438,7 +440,22 @@ public sealed class VersionInstaller
         var rp = ProcessLauncher.StartJava(java.Path, new[] { "-jar", installerPath }, request.GameDir, log);
         var code = await Task.Run(() => { rp.Process.WaitForExit(); return rp.Process.ExitCode; }, ct);
         log?.Invoke($"OptiFine 安装器退出码：{code}");
-        return "optifine";
+        if (code != 0) throw new InvalidOperationException($"OptiFine 安装器返回 {code}，请查看上方输出");
+
+        // 安装器自己会生成 1.21.11-OptiFine_HD_U_J1 这样的版本目录。
+        // 以前这里硬编码返回 "optifine"，调用方按这个名字去 versions/ 里找不到实例，
+        // 整合包和实例创建都会失败（还看不出版本到底装没装成）。
+        var versionsDir = Path.Combine(request.GameDir, "versions");
+        var found = Directory.Exists(versionsDir)
+            ? Directory.EnumerateDirectories(versionsDir).Select(Path.GetFileName)
+                .FirstOrDefault(n => n is not null
+                    && n.StartsWith(request.McVersion + "-", StringComparison.OrdinalIgnoreCase)
+                    && n.Contains("OptiFine", StringComparison.OrdinalIgnoreCase))
+            : null;
+        if (found is null)
+            throw new InvalidOperationException("OptiFine 安装器没有生成版本目录，请检查安装日志");
+        log?.Invoke($"安装完成：{found}");
+        return found;
     }
 
     // ------------------------------------------------------------ 列表数据

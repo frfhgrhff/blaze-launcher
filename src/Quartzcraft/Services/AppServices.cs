@@ -79,7 +79,7 @@ public sealed class AppServices
         Instances = new InstanceManager(this);
         Launch = new LaunchService(this);
         Accounts = new AccountService(this);
-        Recent = new RecentService(this);
+        Recent = new RecentService();
         Servers = new ServerService(this);
         Terracotta = new TerracottaService(this);
         Worlds = new WorldService();

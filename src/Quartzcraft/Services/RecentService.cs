@@ -9,13 +9,11 @@ namespace Quartzcraft.Services;
 /// <summary>「最近游玩 / 固定到首页」（对应 G06 的语义：实例、世界、服务器统一记录）。</summary>
 public sealed class RecentService
 {
-    private readonly AppServices _app;
     private RecentStore _store;
     public event Action? Changed;
 
-    public RecentService(AppServices app)
+    public RecentService()
     {
-        _app = app;
         _store = RecentStore.Load();
     }
 

@@ -1,0 +1,60 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = crlf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{csproj,props,targets,xml,axaml,json}]
+indent_size = 2
+
+[*.cs]
+# 死代码 / 无用成员：一律报出来，构建时可见
+dotnet_diagnostic.IDE0051.severity = warning   # 未使用的私有成员
+dotnet_diagnostic.IDE0052.severity = warning   # 未读取的私有成员
+dotnet_diagnostic.IDE0059.severity = warning   # 不必要的赋值
+dotnet_diagnostic.IDE0060.severity = warning   # 未使用的参数
+dotnet_diagnostic.IDE0005.severity = warning   # 不必要的 using
+dotnet_diagnostic.IDE0035.severity = warning   # 不可达代码
+dotnet_diagnostic.IDE0011.severity = silent    # 加大括号（风格，不强制）
+dotnet_diagnostic.CA1801.severity = warning    # 未使用的参数（旧编号）
+dotnet_diagnostic.CA1823.severity = warning    # 未使用的私有字段
+dotnet_diagnostic.CA1814.severity = warning    # 未使用的私有方法
+
+# 真实缺陷类：保持开启
+dotnet_diagnostic.CA2000.severity = warning    # 未释放
+dotnet_diagnostic.CA2213.severity = warning    # 字段未释放
+dotnet_diagnostic.CA1001.severity = warning    # 拥有可释放字段但类型不可释放
+dotnet_diagnostic.CA2016.severity = warning    # 未传递 CancellationToken
+
+# 纯风格噪声：降级，避免淹没真问题
+dotnet_diagnostic.CA2007.severity = silent     # ConfigureAwait（桌面应用无同步上下文问题）
+dotnet_diagnostic.CA1515.severity = silent
+dotnet_diagnostic.CA1307.severity = silent     # 字符串比较用 StringComparison（已手写 Ordinal 的居多）
+dotnet_diagnostic.CA1310.severity = silent
+dotnet_diagnostic.CA1305.severity = silent
+dotnet_diagnostic.CA1308.severity = silent
+dotnet_diagnostic.CA1034.severity = silent
+dotnet_diagnostic.CA2227.severity = silent
+dotnet_diagnostic.CA1002.severity = silent
+dotnet_diagnostic.CA1003.severity = silent
+dotnet_diagnostic.CA1051.severity = silent
+dotnet_diagnostic.CA1054.severity = silent
+dotnet_diagnostic.CA1056.severity = silent
+dotnet_diagnostic.CA1819.severity = silent
+dotnet_diagnostic.CA1720.severity = silent
+dotnet_diagnostic.CA1849.severity = silent
+dotnet_diagnostic.CA2201.severity = silent     # 抛泛型异常
+dotnet_diagnostic.CA1062.severity = silent     # 参数空检查（内部调用为主）
+dotnet_diagnostic.CA1859.severity = silent
+dotnet_diagnostic.CA1861.severity = silent
+dotnet_diagnostic.CA1869.severity = silent
+dotnet_diagnostic.CA2234.severity = silent
+dotnet_diagnostic.CA1805.severity = silent
+dotnet_diagnostic.CA1724.severity = silent
+dotnet_diagnostic.CA5392.severity = silent
+dotnet_diagnostic.CA2008.severity = silent
+dotnet_diagnostic.CA1031.severity = silent     # catch(Exception) 在本项目是刻意的兜底

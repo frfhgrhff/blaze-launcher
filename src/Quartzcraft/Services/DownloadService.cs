@@ -39,7 +39,6 @@ public sealed class DownloadItem : ObservableObject
     public DownloadState State { get => _state; set { _state = value; OnPropertyChanged(); } }
     public string? Error { get => _error; set { _error = value; OnPropertyChanged(); } }
     public double Percent => Total > 0 ? Math.Clamp(Received * 100.0 / Total, 0, 100) : 0;
-    public bool IsFileTask => true;
 
     public override string ToString() => $"{DisplayName} ({State})";
 }
@@ -172,8 +171,6 @@ public sealed class DownloadService
 
     // ------------------------------------------------------------------ 镜像处理
 
-    private static readonly string[] MirrorHosts = { "bmclapi2.bangbang93.com", "download.mcbbs.net" };
-
     public IEnumerable<string> ExpandUrls(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) yield break;
@@ -294,6 +291,16 @@ public sealed class DownloadService
                 item.State = DownloadState.Running;
                 var ok = await TryDownloadWithRetryAsync(url, item, partial, onProgress, ct);
                 if (!ok) continue;
+                // 大小先对一遍：有些源会「正常结束」但只给了半个文件，
+                // 没带 SHA1 的条目就会把残缺文件当成功写进去。
+                if (item.ExpectedSize is > 0 && new FileInfo(partial).Length != item.ExpectedSize)
+                {
+                    var actual = new FileInfo(partial).Length;
+                    last = new IOException($"文件大小不符（期望 {item.ExpectedSize}，实际 {actual}）");
+                    Log.Warn("Download", $"{Path.GetFileName(item.Dest)} 大小不符，换下一个源");
+                    File.Delete(partial);
+                    continue;
+                }
                 if (!string.IsNullOrEmpty(item.Sha1) && !await VerifySha1Async(partial, item.Sha1, ct))
                 {
                     Log.Warn("Download", $"SHA1 校验失败，重试：{Path.GetFileName(item.Dest)}");
@@ -446,31 +453,33 @@ public sealed class DownloadService
         return true;
     }
 
+    /// <summary>
+    /// 校验文件 SHA1。IO 异常（文件被占用、读不到）直接抛出，不能当成「校验不通过」——
+    /// 以前这里 catch 全部返回 false，调用方就会把好好的文件删掉重下。
+    ///
+    /// 用 SHA1 是 Mojang 版本清单（version.json / asset index）只给 SHA1，属于协议约定，
+    /// 换成 SHA256 就没有可比的期望值了。
+    /// </summary>
+#pragma warning disable CA5350 // 协议要求 SHA1，不是为了抗碰撞
     public static async Task<bool> VerifySha1Async(string file, string expectedSha1, CancellationToken ct)
-    {
-        try
-        {
-            await using var fs = File.OpenRead(file);
-            var hash = await SHA1.HashDataAsync(fs, ct);
-            var hex = Convert.ToHexString(hash).ToLowerInvariant();
-            return hex.Equals(expectedSha1.Trim().ToLowerInvariant(), StringComparison.Ordinal);
-        }
-        catch { return false; }
-    }
-
-    public static async Task<string> Sha1OfFileAsync(string file, CancellationToken ct = default)
     {
         await using var fs = File.OpenRead(file);
         var hash = await SHA1.HashDataAsync(fs, ct);
-        return Convert.ToHexString(hash).ToLowerInvariant();
+        return Convert.ToHexString(hash).Equals(expectedSha1.Trim(), StringComparison.OrdinalIgnoreCase);
     }
+#pragma warning restore CA5350
 
     // ------------------------------------------------------------------ 批量（任务）
 
     /// <summary>并发执行任务中的全部下载条目，实时汇总进度。</summary>
     public async Task RunTaskAsync(DownloadTask task, CancellationToken? externalCt = null)
     {
-        var ct = task.Cts.Token;
+        // 外部取消必须和任务自身的取消联动：之前 externalCt 完全没被使用，
+        // 调用方（关窗口 / 切页面）取消之后下载还在后台跑，进度条却已经销毁。
+        using var linkedCts = externalCt is { CanBeCanceled: true } outer
+            ? CancellationTokenSource.CreateLinkedTokenSource(task.Cts.Token, outer)
+            : null;
+        var ct = linkedCts?.Token ?? task.Cts.Token;
         task.State = DownloadState.Running;
         task.Started = DateTime.Now;
         task.Error = null;
@@ -480,9 +489,9 @@ public sealed class DownloadService
         if (task.Total <= 0) task.Total = task.Items.Count;
 
         var failed = new List<DownloadItem>();
-        var sem = new SemaphoreSlim(_threads);
+        using var sem = new SemaphoreSlim(_threads);
         var stopwatch = Stopwatch.StartNew();
-        var pumpCts = new CancellationTokenSource();
+        using var pumpCts = new CancellationTokenSource();
 
         var pump = Task.Run(async () =>
         {
@@ -541,7 +550,11 @@ public sealed class DownloadService
             await Task.WhenAll(work);
             task.Received = task.Items.Sum(i => i.Received);
             task.Speed = 0;
-            task.State = failed.Count == 0 ? DownloadState.Completed : DownloadState.Failed;
+            // 被用户取消的任务不能算「完成」：之前 failed 为空就标 Completed，
+            // 界面会显示成功、实际一堆文件没下。
+            task.State = failed.Count > 0 ? DownloadState.Failed
+                : ct.IsCancellationRequested ? DownloadState.Cancelled
+                : DownloadState.Completed;
             if (failed.Count > 0) task.Error = $"{failed.Count} 个文件下载失败";
             Log.Info("Download", $"任务「{task.Name}」完成：{task.CompletedCount}/{task.Items.Count}，用时 {stopwatch.Elapsed:mm\\:ss}");
         }
@@ -605,85 +618,25 @@ public sealed class DownloadService
         throw new HttpRequestException($"请求失败：{url}", last);
     }
 
-    // ------------------------------------------------------------------ 资源库补全
-
-    /// <summary>按资源库名下载到本地 libraries 目录，返回完整路径。</summary>
-    public async Task<string> DownloadLibraryAsync(string gameDir, MinecraftLibrary lib, string platform, string? nativeClassifier = null,
-        Func<string, string, Task>? progress = null, CancellationToken ct = default)
-    {
-        var baseName = lib.Name; // group:artifact:version[:classifier]
-        var parts = baseName.Split(':');
-        if (parts.Length < 3) throw new InvalidDataException($"非法库名：{baseName}");
-        var group = parts[0];
-        var artifact = parts[1];
-        var version = parts[2];
-        var classifier = parts.Length > 3 ? parts[3] : null;
-        var ext = parts.Length > 4 ? "." + parts[4].TrimStart('.') : ".jar";
-
-        string? path = null;
-        string? url = null;
-
-        if (lib.Downloads is not null)
-        {
-            if (nativeClassifier is null && lib.Downloads.Artifact is not null)
-            {
-                path = lib.Downloads.Artifact.Path;
-                url = lib.Downloads.Artifact.Url;
-            }
-        }
-
-        if (path is null && lib.Natives is not null && nativeClassifier is not null && lib.Natives.TryGetValue(platform, out var nativeKey))
-        {
-            // 旧版 natives 规则：natives 中的 key 是 classifiers 键
-            if (lib.Downloads?.Classifiers is not null && lib.Downloads.Classifiers.TryGetValue(nativeKey, out var cls))
-            {
-                path = cls.Path;
-                url = cls.Url;
-            }
-        }
-
-        if (path is null && lib.Downloads?.Classifiers is not null && classifier is not null &&
-            lib.Downloads.Classifiers.TryGetValue(classifier, out var c2))
-        {
-            path = c2.Path;
-            url = c2.Url;
-        }
-
-        if (path is null)
-        {
-            // 兼容 Forge / Fabric 等缺失 downloads 字段的写法
-            var filePart = classifier is null ? $"{artifact}-{version}{ext}" : $"{artifact}-{version}-{classifier}{ext}";
-            path = $"{group.Replace('.', '/')}/{artifact}/{version}/{filePart}";
-            url = $"https://libraries.minecraft.net/{path}";
-        }
-
-        var dest = Path.Combine(gameDir, "libraries", path.Replace('/', Path.DirectorySeparatorChar));
-        if (File.Exists(dest))
-        {
-            progress?.Invoke(baseName, "已存在");
-            return dest;
-        }
-
-        var item = new DownloadItem { Url = url!, Dest = dest, DisplayName = $"libraries/{baseName}", Sha1 = lib.Downloads?.GetSha1(classifier) };
-        item.AltUrls.Add(url!);
-        await DownloadFileAsync(item, (_, _) => Task.CompletedTask, ct);
-        progress?.Invoke(baseName, "完成");
-        return dest;
-    }
-
     // ------------------------------------------------------------------ 解压
 
     public static void ExtractZip(string zipPath, string destDir, bool overwrite = true)
     {
         Directory.CreateDirectory(destDir);
+        var root = Path.GetFullPath(destDir);
+        var rootPrefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
         using var zip = System.IO.Compression.ZipFile.OpenRead(zipPath);
         foreach (var entry in zip.Entries)
         {
             if (string.IsNullOrEmpty(entry.Name) && !entry.FullName.EndsWith('/')) continue;
-            var target = Path.GetFullPath(Path.Combine(destDir, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
-            if (!Path.GetFullPath(destDir).TrimEnd(Path.DirectorySeparatorChar).Length.Equals(0) &&
-                !target.StartsWith(Path.GetFullPath(destDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                continue; // zip slip 防护
+            var target = Path.GetFullPath(Path.Combine(root, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
+            // zip slip 防护：条目名里写 ../ 或绝对路径就能把文件释放到目标目录之外，
+            // 一律丢弃并留日志（以前是静默 continue，出问题时完全查不到线索）。
+            if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                Log.Warn("Download", $"跳过越界的压缩条目：{entry.FullName}");
+                continue;
+            }
             if (string.IsNullOrEmpty(entry.Name))
             {
                 Directory.CreateDirectory(target);

@@ -274,7 +274,9 @@ public sealed class GameService
             if (!seen.Add(current)) throw new InvalidDataException($"版本继承链存在循环：{current}");
             var jsonPath = Path.Combine(instance.GameDir, "versions", current, current + ".json");
             if (!File.Exists(jsonPath)) throw new FileNotFoundException($"缺少依赖版本：{current}（{jsonPath}）");
-            var json = await JsonSerializer.DeserializeAsync<McVersionJson>(File.OpenRead(jsonPath), Json.Options, ct)
+            // 必须 await using：DeserializeAsync 不会替你关流，继承链每解析一次就漏一个文件句柄
+            await using var fs = File.OpenRead(jsonPath);
+            var json = await JsonSerializer.DeserializeAsync<McVersionJson>(fs, Json.Options, ct)
                        ?? throw new InvalidDataException($"版本 JSON 解析失败：{jsonPath}");
             top ??= json;
             chain.Add(json);

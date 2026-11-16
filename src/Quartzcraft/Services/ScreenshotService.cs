@@ -40,8 +40,6 @@ public sealed class ScreenshotService
         public DateTime Last { get; set; }
     }
 
-    private readonly WorldService _worlds = new();   // 预留：后续世界详情复用
-
     /// <summary>扫描一个实例的截图（非隔离实例用游戏根目录，隔离实例用实例目录）。</summary>
     public List<Shot> ScanInstance(McInstance instance)
     {

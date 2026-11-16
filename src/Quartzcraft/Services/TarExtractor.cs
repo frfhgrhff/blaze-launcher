@@ -228,10 +228,11 @@ public static class TarExtractor
         Span<byte> magic = stackalloc byte[2];
         var read = file.Read(magic);
         file.Seek(0, SeekOrigin.Begin);
-        Stream stream = read == 2 && magic[0] == 0x1F && magic[1] == 0x8B
+        // 解压流必须自己释放：GZipStream 有自己的 zlib 缓冲，只关底层 FileStream 不会回收它
+        using var gz = read == 2 && magic[0] == 0x1F && magic[1] == 0x8B
             ? new GZipStream(file, CompressionMode.Decompress)
-            : file;
-
+            : null;
+        Stream stream = (Stream?)gz ?? file;
         var header = new byte[512];
         string? longName = null;
         while (true)

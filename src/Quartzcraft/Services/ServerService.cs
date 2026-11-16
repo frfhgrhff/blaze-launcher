@@ -87,7 +87,7 @@ public sealed class ServerService
                 await InstallFabricAsync(entry, mcVersion, loaderVersion, log);
                 break;
             case "quilt":
-                await InstallQuiltAsync(entry, mcVersion, loaderVersion, log);
+                await InstallQuiltAsync(entry, log);
                 break;
             case "forge":
             case "neoforge":
@@ -163,7 +163,7 @@ public sealed class ServerService
         File.WriteAllText(Path.Combine(entry.Dir, "fabric-loader-version.txt"), loaderVersion);
     }
 
-    private async Task InstallQuiltAsync(ServerEntry entry, string mcVersion, string loaderVersion, Action<string>? log)
+    private async Task InstallQuiltAsync(ServerEntry entry, Action<string>? log)
     {
         var dest = Path.Combine(entry.Dir, "quilt-server-launch.jar");
         log?.Invoke("下载 Quilt 启动器…");
@@ -267,23 +267,45 @@ public sealed class ServerService
     {
         var memory = entry.MemoryMb > 0 ? entry.MemoryMb : 2048;
         var jar = FindServerJar(entry);
+        // Forge 1.17+ 的服务端没有单独的 server jar：启动参数拆在 win_args.txt / unix_args.txt 里，
+        // 由安装器生成的 run.bat / run.sh 负责拼。这种服务端只能走它自己的脚本，
+        // 直接 java -jar 会找不到主类。安装时已经把脚本名记在 run-mode.txt 里。
+        var recorded = ReadRunMode(entry);
         if (OperatingSystem.IsWindows())
         {
             var sb = new StringBuilder();
             sb.AppendLine("@echo off");
             sb.AppendLine("chcp 65001 >nul");
             sb.AppendLine($"cd /d \"{entry.Dir}\"");
-            sb.AppendLine($"java -Xms512M -Xmx{memory}M {_app.Settings.ServerJavaArgs} -jar \"{jar}\" nogui");
+            if (recorded is not null) sb.AppendLine($"call \"{recorded}\"");
+            else sb.AppendLine($"java -Xms512M -Xmx{memory}M {_app.Settings.ServerJavaArgs} -jar \"{jar}\" nogui");
             sb.AppendLine("pause");
             File.WriteAllText(Path.Combine(entry.Dir, "start.bat"), sb.ToString(), Encoding.UTF8);
         }
         else
         {
-            var sh = $"#!/bin/sh\ncd \"$(dirname \"$0\")\"\njava -Xms512M -Xmx{memory}M {_app.Settings.ServerJavaArgs} -jar \"{jar}\" nogui\n";
+            var body = recorded is not null
+                ? $"sh \"./{recorded}\"\n"
+                : $"java -Xms512M -Xmx{memory}M {_app.Settings.ServerJavaArgs} -jar \"{jar}\" nogui\n";
+            var sh = $"#!/bin/sh\ncd \"$(dirname \"$0\")\"\n{body}";
             var path = Path.Combine(entry.Dir, "start.sh");
             File.WriteAllText(path, sh);
             try { File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.OtherRead); } catch { }
         }
+    }
+
+    /// <summary>读 run-mode.txt（安装 Forge 系服务端时记下的启动脚本名）。返回 null 表示按普通 jar 启动。</summary>
+    private static string? ReadRunMode(ServerEntry entry)
+    {
+        try
+        {
+            var file = Path.Combine(entry.Dir, "run-mode.txt");
+            if (!File.Exists(file)) return null;
+            var name = Path.GetFileName(File.ReadAllText(file).Trim());
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            return File.Exists(Path.Combine(entry.Dir, name)) ? name : null;
+        }
+        catch { return null; }
     }
 
     private static string FindServerJar(ServerEntry entry)

@@ -22,7 +22,6 @@ public sealed class AccountChangedEventArgs : EventArgs
 /// </summary>
 public sealed class AccountService
 {
-    private readonly AppServices _app;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
 
     /// <summary>微软账号需要你在 Azure 门户注册一个“移动和桌面应用”并填写此处的客户端 ID。</summary>
@@ -33,7 +32,6 @@ public sealed class AccountService
 
     public AccountService(AppServices app)
     {
-        _app = app;
         Store = app.AccountStore;
     }
 
@@ -77,11 +75,18 @@ public sealed class AccountService
         return account;
     }
 
+    /// <summary>
+    /// 离线账号的 UUID。算法是 Minecraft 官方约定：<c>UUID.nameUUIDFromBytes("OfflinePlayer:" + name)</c>，
+    /// 也就是 MD5 版本 3 的 UUID。这里**不能**换成 SHA256——换了生成的 UUID 和服务端不一致，
+    /// 玩家的离线存档 / 权限组会全部对不上。
+    /// </summary>
+#pragma warning disable CA5351 // MD5 是协议要求，不是用来做安全摘要
     public static string OfflineUuid(string name)
     {
         var md5 = System.Security.Cryptography.MD5.HashData(Encoding.UTF8.GetBytes("OfflinePlayer:" + name));
         return Convert.ToHexString(md5).ToLowerInvariant();
     }
+#pragma warning restore CA5351
 
     // ------------------------------------------------------------ 第三方登录（authlib-injector 风格）
 
@@ -201,7 +206,7 @@ public sealed class AccountService
         return null;
     }
 
-    public async Task<Account> CompleteMicrosoftAsync(string msAccessToken, string? refreshToken, CancellationToken ct = default)
+    public async Task<Account> CompleteMicrosoftAsync(string msAccessToken, string? refreshToken, CancellationToken ct = default, bool select = true)
     {
         // 1) Xbox Live 用户认证
         var xblBody = Json.Serialize(new
@@ -264,7 +269,9 @@ public sealed class AccountService
         await TryFillProfileAsync(account, ct);
         Store.Accounts.RemoveAll(a => a.Type == AccountType.Microsoft && a.Uuid == account.Uuid);
         Store.Accounts.Add(account);
-        Select(account);
+        // 刷新令牌时不能顺手改掉「当前账号」：否则后台刷新 B 会把界面切到 B，
+        // 用户点了启动 A，实际启动的却是 B。
+        if (select) Select(account);
         Log.Info("Account", $"微软登录成功：{account.Name}");
         return account;
     }
@@ -332,7 +339,20 @@ public sealed class AccountService
             using var doc = JsonDocument.Parse(body);
             var access = doc.RootElement.GetProperty("access_token").GetString()!;
             var refresh = doc.RootElement.TryGetProperty("refresh_token", out var rt) ? rt.GetString() : account.RefreshToken;
-            await CompleteMicrosoftAsync(access, refresh, ct);
+            var refreshed = await CompleteMicrosoftAsync(access, refresh, ct, select: false);
+
+            // 新令牌必须写回调用方手里的那个对象：调用方已经拿着这个引用去拼启动参数了，
+            // 只替换 Store 里的对象，它就会带着过期 token 启动，进游戏提示「会话失效」。
+            if (!ReferenceEquals(refreshed, account))
+            {
+                account.AccessToken = refreshed.AccessToken;
+                account.RefreshToken = refreshed.RefreshToken;
+                account.ExpiresAt = refreshed.ExpiresAt;
+                account.Xuid = refreshed.Xuid ?? account.Xuid;
+                // Store 里换成同一个对象，保证 Id 不变（历史记录 / 收藏都按 Id 关联）
+                Store.Accounts.RemoveAll(a => a.Type == AccountType.Microsoft && a.Uuid == refreshed.Uuid);
+                Store.Accounts.Add(account);
+            }
             return true;
         }
         catch (Exception ex)

@@ -176,7 +176,10 @@ public partial class MainWindow : Window
         }
         finally
         {
-            await RefreshCurrentPageAsync();
+            // finally 里抛异常会从 async void 直接冒到 SynchronizationContext，
+            // 也就是整个启动器闪退——刷新失败只是界面没更新，绝不能连累进程。
+            try { await RefreshCurrentPageAsync(); }
+            catch (Exception ex) { Log.Warn("Drop", "拖入后刷新页面失败：" + ex.Message); }
         }
     }
 
@@ -524,6 +527,9 @@ public partial class MainWindow : Window
         if (!force && key == _current && _host.Content is not null) return;
 
         var previous = _host.Content as Control;
+        // 页面离开时一定要通知到：好几个页面（下载 / 联机 / 服务器 / 任务）在里面跑
+        // 计时器和 RCON 心跳，不调用 OnNavigatedAway 就会一直跑下去，页面也回收不掉。
+        (previous as PageBase)?.OnNavigatedAway();
         _current = key;
         UpdateNavSelection();
 
@@ -551,6 +557,7 @@ public partial class MainWindow : Window
     {
         if (_host is null) return;
         var key = _current;
+        (_host.Content as PageBase)?.OnNavigatedAway();
         _host.Content = null;
         if (_prev is not null) { _prev.Content = null; _prev.Opacity = 0; }
         Navigate(key, force: true);
@@ -720,7 +727,50 @@ public partial class MainWindow : Window
             if (launchIndex >= 0 && launchIndex + 1 < args.Length)
                 _ = RunLaunchTestAsync(args[launchIndex + 1],
                     launchIndex + 2 < args.Length ? args[launchIndex + 2] : "vanilla");
+            StartLiveShotWatcher();
         }
+    }
+
+    /// <summary>
+    /// 开发用：QC_SHOT_WATCH=<目录> 时，往该目录放一个名为 req 的空文件，
+    /// 启动器就把当前所有可见窗口用 RenderTargetBitmap 渲染成 PNG 存进去。
+    /// 远程桌面断开（DWM 不再合成）时，截图工具拿到的永远是旧帧，只有进程内渲染才看得到真实界面。
+    /// </summary>
+    private void StartLiveShotWatcher()
+    {
+        var dir = Environment.GetEnvironmentVariable("QC_SHOT_WATCH");
+        if (string.IsNullOrWhiteSpace(dir)) return;
+        try { Directory.CreateDirectory(dir); } catch { return; }
+        var req = Path.Combine(dir, "req");
+        var n = 0;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+        timer.Tick += (_, _) =>
+        {
+            try
+            {
+                if (!File.Exists(req)) return;
+                File.Delete(req);
+                var windows = (Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime)?.Windows
+                              ?? new List<Window>();
+                foreach (var w in windows)
+                {
+                    if (!w.IsVisible) continue;
+                    try
+                    {
+                        var size = new PixelSize(Math.Max(1, (int)w.Bounds.Width), Math.Max(1, (int)w.Bounds.Height));
+                        using var bmp = new RenderTargetBitmap(size, new Vector(96, 96));
+                        bmp.Render(w);
+                        var title = new string((w.Title ?? "win").Where(ch => char.IsLetterOrDigit(ch)).ToArray());
+                        if (title.Length > 20) title = title[..20];
+                        bmp.Save(Path.Combine(dir, $"live-{n++:00}-{title}.png"));
+                    }
+                    catch (Exception ex) { Log.Warn("Shots", "实时截图失败：" + ex.Message); }
+                }
+            }
+            catch { }
+        };
+        timer.Start();
+        Log.Info("Shots", "实时截图已启用：" + dir);
     }
 
     /// <summary>开发用：真装一个版本并真拉起游戏进程。</summary>
@@ -1118,8 +1168,17 @@ public partial class MainWindow : Window
 
     private async void OnRemoveAccount(object? sender, RoutedEventArgs e)
     {
-        var acc = _app.Accounts.Current;
-        if (acc is not null) await RemoveAccountAsync(acc);
+        try
+        {
+            var acc = _app.Accounts.Current;
+            if (acc is not null) await RemoveAccountAsync(acc);
+        }
+        catch (Exception ex)
+        {
+            // async void 没有 catch 的话，异常会直接把进程带走
+            Log.Error("Account", "删除账号失败：" + ex);
+            Toast.Show(this, "删除失败：" + ex.Message, ToastKind.Error, 6000);
+        }
     }
 
     private async Task RemoveAccountAsync(Models.Account acc)

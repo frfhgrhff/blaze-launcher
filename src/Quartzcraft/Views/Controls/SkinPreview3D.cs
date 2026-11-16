@@ -135,7 +135,6 @@ public sealed class SkinPreview3D : Control
             // overlay 稍微外扩，避免和本体共面打架
             var grow = part.Overlay ? 0.25 : 0.0;
             var hw = part.W / 2 + grow;
-            var hh = part.H / 2 + grow;
             var hd = part.D / 2 + grow;
 
             var x0 = part.Cx - hw; var x1 = part.Cx + hw;
@@ -215,6 +214,9 @@ public sealed class SkinPreview3D : Control
 
         if (_cache is null || _cacheSize.Width != w || _cacheSize.Height != h)
         {
+            // 换尺寸必须先释放旧的：WriteableBitmap 占的是非托管内存，
+            // 拖窗口大小 / 改缩放比例时每次都换一张，不释放就是一路漏。
+            _cache?.Dispose();
             _cache = new WriteableBitmap(new PixelSize(w, h), new Vector(96, 96),
                 PixelFormat.Bgra8888, AlphaFormat.Premul);
             _cacheSize = new PixelSize(w, h);
@@ -340,5 +342,13 @@ public sealed class SkinPreview3D : Control
                 }
             }
         }
+    }
+
+    /// <summary>控件离开可视树时释放位图缓存：换页面之后没人再引用它，但非托管内存不会自己回收。</summary>
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _cache?.Dispose();
+        _cache = null;
     }
 }

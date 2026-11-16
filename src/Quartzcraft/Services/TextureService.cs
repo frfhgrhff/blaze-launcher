@@ -42,7 +42,7 @@ public sealed class TextureService
         public string? InstalledVersionId { get; set; }
     }
 
-    public List<PackInfo> ScanPacks(McInstance instance, string subDir, bool enabledOnly = false)
+    public List<PackInfo> ScanPacks(McInstance instance, string subDir)
     {
         var dirs = new List<string> { Path.Combine(instance.Dir, subDir) };
         var global = Path.Combine(instance.GameDir, subDir);
@@ -233,7 +233,9 @@ public sealed class TextureService
         try
         {
             var cacheDir = Paths.EnsureDir(Path.Combine(Paths.CacheDir, "packicons"));
-            var key = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(
+            // 缓存键只是把「包名 + 路径」压成一个短文件名，用 SHA256 而不是 MD5：
+            // 这里不涉及安全，但没必要为了省几个字节去用已被攻破的摘要算法。
+            var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                 System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(packPath) + "|" + packPath))).ToLowerInvariant();
             var cached = Path.Combine(cacheDir, key + ".png");
             if (File.Exists(cached)) return cached;

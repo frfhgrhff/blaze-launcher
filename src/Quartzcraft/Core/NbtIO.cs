@@ -45,13 +45,6 @@ public sealed class NbtCompound : NbtTag
     public NbtTag? this[string key] => Children.TryGetValue(key, out var v) ? v : null;
 
     public NbtCompound GetCompound(string key) => this[key] as NbtCompound ?? new NbtCompound { Name = key };
-    public NbtCompound EnsureCompound(string key)
-    {
-        if (this[key] is NbtCompound c) return c;
-        c = new NbtCompound { Name = key };
-        Children[key] = c;
-        return c;
-    }
 
     public NbtList EnsureList(string key, NbtType itemType = NbtType.Compound)
     {
@@ -198,23 +191,36 @@ public static class NbtIO
     {
         var bytes = File.ReadAllBytes(path);
         using var raw = new MemoryStream(bytes);
-        Stream input = raw;
+        using var ms = new MemoryStream();
         if (bytes.Length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B)
         {
-            input = new System.IO.Compression.GZipStream(raw, System.IO.Compression.CompressionMode.Decompress);
+            // 解压流必须 using：之前只是赋给一个 Stream 变量，GZipStream 永远不会释放
+            using var gz = new System.IO.Compression.GZipStream(raw, System.IO.Compression.CompressionMode.Decompress);
+            gz.CopyTo(ms);
         }
         else if (bytes.Length >= 2 && (bytes[0] & 0x0F) == 0x08 && (bytes[0] >> 4) is 0x07 or 0x01 or 0x58 or 0x68 or 0x78 or 0x6F or 0x1F)
         {
-            try { input = new System.IO.Compression.ZLibStream(raw, System.IO.Compression.CompressionMode.Decompress); }
-            catch { input = raw; }
+            try
+            {
+                using var z = new System.IO.Compression.ZLibStream(raw, System.IO.Compression.CompressionMode.Decompress);
+                z.CopyTo(ms);
+            }
+            catch
+            {
+                // 头部像 zlib 但其实是未压缩的 .dat：清掉半成品，按原始字节重来
+                ms.SetLength(0);
+                raw.Position = 0;
+                raw.CopyTo(ms);
+            }
+        }
+        else
+        {
+            raw.CopyTo(ms);
         }
 
-        using var ms = new MemoryStream();
-        input.CopyTo(ms);
-        var data = ms.ToArray();
-        using var stream = new MemoryStream(data);
+        using var stream = new MemoryStream(ms.ToArray());
         using var reader = new BinaryReader(stream);
-        var tag = ReadTag(reader, readName: true);
+        var tag = ReadTag(reader, readName: true, depth: 0);
         return tag as NbtCompound ?? new NbtCompound();
     }
 
@@ -243,30 +249,55 @@ public static class NbtIO
     {
         using var stream = new MemoryStream(data);
         using var reader = new BinaryReader(stream, Encoding.UTF8, true);
-        return ReadTag(reader, true) as NbtCompound ?? new NbtCompound();
+        return ReadTag(reader, true, 0) as NbtCompound ?? new NbtCompound();
     }
+
+    /// <summary>嵌套上限。超过就判定为损坏/恶意文件：递归爆栈是 StackOverflowException，catch 不住，进程直接死。</summary>
+    private const int MaxDepth = 512;
 
     /// <summary>内部哨兵：表示读到 TAG_End。</summary>
     private sealed class NbtEndTag : NbtTag { public override NbtType Type => NbtType.End; }
 
-    private static NbtTag ReadTag(BinaryReader reader, bool readName)
+    private static NbtTag ReadTag(BinaryReader reader, bool readName, int depth)
     {
         var raw = reader.ReadByte();
         if (raw == 0) return new NbtEndTag();
         var type = (NbtType)raw;
         var name = readName ? ReadString(reader) : "";
-        return ReadPayload(reader, type, name);
+        return ReadPayload(reader, type, name, depth);
     }
 
     private static string ReadString(BinaryReader reader)
     {
         var len = ReadU16(reader);
-        var bytes = reader.ReadBytes(len);
+        var bytes = EnsureCapacity(reader, len, 1);
+        reader.BaseStream.ReadExactly(bytes);
         return Encoding.UTF8.GetString(bytes);
     }
 
-    private static NbtTag ReadPayload(BinaryReader reader, NbtType type, string name)
+    /// <summary>
+    /// 按剩余字节数校验数组长度再分配。
+    /// 以前直接 new byte[n]，n 来自文件内容，一个损坏的 .dat 写着 0x7FFFFFFF 就能把内存吃光。
+    /// </summary>
+    private static int EnsureCount(BinaryReader reader, int count, int elementSize)
     {
+        if (count <= 0) return 0;
+        var remaining = reader.BaseStream.Length - reader.BaseStream.Position;
+        if ((long)count * elementSize > remaining)
+            throw new InvalidDataException($"NBT 数据长度异常：声明 {count} 个元素，但只剩 {remaining} 字节");
+        return count;
+    }
+
+    private static byte[] EnsureCapacity(BinaryReader reader, int length, int elementSize)
+    {
+        var count = EnsureCount(reader, length, elementSize);
+        return new byte[(long)count * elementSize];
+    }
+
+    private static NbtTag ReadPayload(BinaryReader reader, NbtType type, string name, int depth)
+    {
+        if (depth > MaxDepth)
+            throw new InvalidDataException("NBT 嵌套层数超限，判定为损坏文件");
         switch (type)
         {
             case NbtType.Byte: return new NbtByte { Name = name, Value = reader.ReadSByte() };
@@ -279,23 +310,22 @@ public static class NbtIO
             case NbtType.ByteArray:
             {
                 var n = ReadI32(reader);
-                if (n < 0) return new NbtByteArray { Name = name, Value = System.Array.Empty<byte>() };
-                var buf = new byte[n];
-                reader.BaseStream.ReadExactly(buf);
-                return new NbtByteArray { Name = name, Value = buf };
+                var bytes = EnsureCapacity(reader, n, 1);
+                // 分配完必须真的读出来：漏掉这一步流位置就不动了，
+                // 后面所有标签都会从方块数据中间开始解析（整个投影解析成空）。
+                reader.BaseStream.ReadExactly(bytes);
+                return new NbtByteArray { Name = name, Value = bytes };
             }
             case NbtType.IntArray:
             {
-                var n = ReadI32(reader);
-                if (n < 0) n = 0;
+                var n = EnsureCount(reader, ReadI32(reader), 4);
                 var arr = new int[n];
                 for (var i = 0; i < n; i++) arr[i] = ReadI32(reader);
                 return new NbtIntArray { Name = name, Value = arr };
             }
             case NbtType.LongArray:
             {
-                var n = ReadI32(reader);
-                if (n < 0) n = 0;
+                var n = EnsureCount(reader, ReadI32(reader), 8);
                 var arr = new long[n];
                 for (var i = 0; i < n; i++) arr[i] = ReadI64(reader);
                 return new NbtLongArray { Name = name, Value = arr };
@@ -303,12 +333,12 @@ public static class NbtIO
             case NbtType.List:
             {
                 var itemType = (NbtType)reader.ReadByte();
-                var n = ReadI32(reader);
-                if (n < 0) n = 0;
+                // 列表元素最小 1 字节（Compound 则至少 1 字节的 TAG_End），用 1 做下界即可拦住明显越界。
+                var n = EnsureCount(reader, ReadI32(reader), 1);
                 var list = new NbtList { Name = name, ItemType = itemType };
                 for (var i = 0; i < n; i++)
                 {
-                    var item = ReadPayload(reader, itemType, "");
+                    var item = ReadPayload(reader, itemType, "", depth + 1);
                     item.Name = "";
                     list.Items.Add(item);
                 }
@@ -319,7 +349,7 @@ public static class NbtIO
                 var compound = new NbtCompound { Name = name };
                 while (true)
                 {
-                    var tag = ReadTag(reader, true);
+                    var tag = ReadTag(reader, true, depth + 1);
                     if (tag is NbtEndTag) break;
                     compound.Children[tag.Name] = tag;
                 }

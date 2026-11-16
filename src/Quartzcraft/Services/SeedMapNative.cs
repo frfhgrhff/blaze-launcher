@@ -46,12 +46,6 @@ public static class SeedMapNative
     private static extern int NativeStructures(int mc, ulong seed, int dim,
         int bx, int bz, int bw, int bh, ulong blockedMask, int[] output, int maxOut);
 
-    [DllImport(Lib, EntryPoint = "bsm_structure_name")]
-    private static extern int NativeStructureName(int stype, byte[] buf, int cap);
-
-    [DllImport(Lib, EntryPoint = "bsm_structure_count")]
-    private static extern int NativeStructureCount();
-
     // ------------------------------------------------------------------ 可用性
 
     /// <summary>原生库是否加载成功。首次访问时探测。</summary>
@@ -148,7 +142,9 @@ public static class SeedMapNative
         if (!int.TryParse(parts[0], out var major)) return null;
         if (!int.TryParse(parts[1], out var minor)) return null;
         var patch = 0;
-        if (parts.Length > 2) int.TryParse(parts[2], out patch);
+        // 补丁号解析失败（"1.21-Fabric" 这种）按 0 处理，属于正常情况；
+        // 前两段必须能解析，否则这个版本号根本没法比较。
+        if (parts.Length > 2 && !int.TryParse(parts[2], out patch)) patch = 0;
         // 1.21.11 → 用两位数字比较会出错（11 > 4），所以按整数逐段比。这里把
         // 补丁号规范成「大版本内序号」，交给 Compare 逐段比较即可。
         return (major, minor, patch);
@@ -251,30 +247,11 @@ public static class SeedMapNative
     public const int StrongholdType = 26;
 
     private static Dictionary<int, string>? _biomeNames;
-    private static Dictionary<int, string>? _structureNames;
 
     public static string BiomeName(int id)
     {
         _biomeNames ??= BiomeNames();
         return _biomeNames.TryGetValue(id, out var name) ? name : $"群系 #{id}";
-    }
-
-    public static string StructureName(int type)
-    {
-        if (type == StrongholdType) return "要塞";
-        _structureNames ??= StructureNames();
-        if (_structureNames.TryGetValue(type, out var cached)) return cached;
-
-        var fallback = $"结构 #{type}";
-        if (!Available) return fallback;
-        try
-        {
-            var buf = new byte[64];
-            var len = NativeStructureName(type, buf, buf.Length);
-            if (len > 0) fallback = Encoding.ASCII.GetString(buf, 0, len);
-        }
-        catch { /* 忽略 */ }
-        return fallback;
     }
 
     /// <summary>结构标记颜色（RGB）。</summary>
@@ -329,38 +306,4 @@ public static class SeedMapNative
         [179] = "积雪山坡", [180] = "尖峭山峰", [181] = "冰封山峰", [182] = "裸岩山峰",
         [183] = "深暗之域", [184] = "红树林沼泽", [185] = "樱花树林", [186] = "苍白之园",
     };
-
-    private static Dictionary<int, string> StructureNames() => new()
-    {
-        [1] = "沙漠神殿", [2] = "丛林神庙", [3] = "女巫小屋", [4] = "雪屋",
-        [5] = "村庄", [6] = "海底废墟", [7] = "沉船", [8] = "海底神殿",
-        [9] = "林地府邸", [10] = "掠夺者前哨站", [11] = "废弃传送门",
-        [12] = "废弃传送门（下界）", [13] = "远古城市", [14] = "埋藏的宝藏",
-        [15] = "废弃矿井", [16] = "沙漠水井", [17] = "紫水晶洞", [18] = "下界要塞",
-        [19] = "堡垒遗迹", [20] = "末地城", [21] = "末地折跃门", [22] = "末地小岛",
-        [23] = "古迹废墟", [24] = "试炼密室",
-    };
-
-    // ------------------------------------------------------------------ 诊断
-
-    /// <summary>运行一次最小生成，供自检使用；返回 null 表示通过。</summary>
-    public static string? SelfCheck()
-    {
-        if (!Available) return "cubiomes 原生库未加载：" + (Error ?? "找不到 cubiomes.dll");
-        if (Versions.Count == 0) return "cubiomes 版本表为空";
-
-        var mc = ResolveVersion("1.20");
-        var grid = GenerateBiomes(mc, 12345, 0, 16, 0, 0, 32, 32, false);
-        if (grid is null || grid.Length != 1024) return "生物群系生成失败";
-        foreach (var id in grid)
-            if (id is < 0 or > 255) return "生物群系 ID 越界：" + id;
-
-        var spawn = Spawn(mc, 12345, false);
-        if (spawn is null) return "出生点计算失败";
-
-        var st = Structures(mc, 12345, 0, -1024, -1024, 2048, 2048, 0, 200);
-        if (st.Count == 0) return "结构查询返回空（可疑）";
-
-        return null;
-    }
 }

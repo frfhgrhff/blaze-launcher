@@ -10,6 +10,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Quartzcraft.Core;
 using Quartzcraft.Models;
 using Quartzcraft.Services;
@@ -388,7 +389,8 @@ public sealed class SettingsPage : PageBase
             App.Settings.BackgroundBlur = blur.Value;
             blurText.Text = $"{blur.Value:0}";
             Save();
-            Shell.ApplyBackdrop(true);
+            // 拖动中不能重建页面：重建会把正在拖的滑块本身销毁，拖一下就断
+            Shell.ApplyBackdrop(false);
         };
 
         var dimText = new TextBlock
@@ -416,7 +418,7 @@ public sealed class SettingsPage : PageBase
             App.Settings.BackgroundDim = dim.Value / 100.0;
             dimText.Text = $"{dim.Value:0}%";
             Save();
-            Shell.ApplyBackdrop(true);
+            Shell.ApplyBackdrop(false);
         };
 
         var opacityText = new TextBlock
@@ -444,8 +446,27 @@ public sealed class SettingsPage : PageBase
             App.Settings.PanelOpacity = opacity.Value / 100.0;
             opacityText.Text = $"{opacity.Value:0}%";
             Save();
-            Shell.ApplyBackdrop(true);
+            Shell.ApplyBackdrop(false);
         };
+
+        // 松手后统一重建一次页面：面板底色之类是建页时快照下来的，不重建就跟不上。
+        // 放在 PointerReleased 而不是 ValueChanged，是为了避免拖动过程中反复销毁滑块。
+        var backdropCommitted = false;
+        void CommitBackdrop()
+        {
+            if (backdropCommitted) return;
+            backdropCommitted = true;
+            Dispatcher.UIThread.Post(() =>
+            {
+                backdropCommitted = false;
+                Shell.ApplyBackdrop(true);
+            }, DispatcherPriority.Background);
+        }
+        foreach (var slider in new[] { blur, dim, opacity })
+        {
+            slider.PointerReleased += (_, _) => CommitBackdrop();
+            slider.PointerCaptureLost += (_, _) => CommitBackdrop();
+        }
 
         static StackPanel SliderRow(Slider slider, TextBlock value)
             => new() { Orientation = Orientation.Horizontal, Spacing = 10, Children = { slider, value } };

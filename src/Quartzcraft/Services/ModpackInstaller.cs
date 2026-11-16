@@ -156,10 +156,16 @@ public sealed class ModpackInstaller
                     var sha1 = file.TryGetProperty("hashes", out var hashes) ? Str(hashes, "sha1") : null;
                     long size = 0;
                     if (file.TryGetProperty("fileSize", out var fs) && fs.TryGetInt64(out var n)) size = n;
+                    // manifest 里的 path 是远端内容：写成 ../../AppData/... 就能把文件放到实例目录之外
+                    if (!TryResolveInside(instance.Dir, rel, out var dest))
+                    {
+                        Log.Warn("Modpack", $"跳过越界的整合包条目：{rel}");
+                        continue;
+                    }
                     task.Items.Add(new DownloadItem
                     {
                         Url = url!,
-                        Dest = Path.Combine(instance.Dir, rel.Replace('/', Path.DirectorySeparatorChar)),
+                        Dest = dest,
                         DisplayName = Path.GetFileName(rel),
                         Sha1 = sha1,
                         ExpectedSize = size > 0 ? size : null,
@@ -178,7 +184,7 @@ public sealed class ModpackInstaller
             // overrides 直接铺进实例目录
             await CopyOverridesAsync(temp, instance.Dir, log, ct);
 
-            await FinishAsync(instance, packName, packVersion, loaderType, ct);
+            await FinishAsync(instance, packName, packVersion, ct);
             return new Result { Ok = true, InstanceName = instanceName, Message = $"已安装 {packName}" };
         }
         finally { TryDelete(temp); }
@@ -250,7 +256,7 @@ public sealed class ModpackInstaller
                 if (string.IsNullOrWhiteSpace(key))
                 {
                     await CopyOverridesAsync(temp, instance.Dir, log, ct, overridesName);
-                    await FinishAsync(instance, packName, packVersion, loaderType, ct);
+                    await FinishAsync(instance, packName, packVersion, ct);
                     return new Result
                     {
                         Ok = true,
@@ -269,11 +275,14 @@ public sealed class ModpackInstaller
                     if (!file.TryGetProperty("fileID", out var fidEl) || !fidEl.TryGetInt32(out var fileId)) continue;
                     var info = await cf.FileAsync(projectId, fileId, key, ct);
                     if (info?.DownloadUrl is null) { missing++; continue; }
+                    // CurseForge 返回的文件名同样不可信，只取最后一段，避免带出路径分隔符
+                    var fileName = Path.GetFileName(info.FileName);
+                    if (string.IsNullOrWhiteSpace(fileName)) { missing++; continue; }
                     task.Items.Add(new DownloadItem
                     {
                         Url = info.DownloadUrl,
-                        Dest = Path.Combine(instance.Dir, "mods", info.FileName),
-                        DisplayName = info.FileName,
+                        Dest = Path.Combine(instance.Dir, "mods", fileName),
+                        DisplayName = fileName,
                         ExpectedSize = info.FileLength > 0 ? info.FileLength : null,
                         Category = "整合包",
                     });
@@ -287,7 +296,7 @@ public sealed class ModpackInstaller
             }
 
             await CopyOverridesAsync(temp, instance.Dir, log, ct, overridesName);
-            await FinishAsync(instance, packName, packVersion, loaderType, ct);
+            await FinishAsync(instance, packName, packVersion, ct);
             return new Result { Ok = true, InstanceName = instanceName, Message = $"已安装 {packName}" };
         }
         catch (Exception ex)
@@ -333,7 +342,7 @@ public sealed class ModpackInstaller
         return installedId;
     }
 
-    private async Task FinishAsync(McInstance instance, string packName, string packVersion, string loaderType, CancellationToken ct)
+    private async Task FinishAsync(McInstance instance, string packName, string packVersion, CancellationToken ct)
     {
         instance.Isolated = true;
         instance.DisplayName = packName;
@@ -394,6 +403,23 @@ public sealed class ModpackInstaller
         if (cleaned.Length == 0) cleaned = "整合包";
         if (cleaned.Length > 48) cleaned = cleaned[..48];
         return cleaned;
+    }
+
+    /// <summary>
+    /// 把整合包声明的相对路径安全地拼到实例目录下。
+    /// manifest / API 返回的 path 都是不可信输入，写成 <c>..\..\Windows\...</c>
+    /// 就能把文件铺到实例目录之外，必须整段校验前缀。
+    /// </summary>
+    private static bool TryResolveInside(string root, string relative, out string full)
+    {
+        full = "";
+        if (string.IsNullOrWhiteSpace(relative)) return false;
+        var rootFull = Path.GetFullPath(root);
+        var prefix = rootFull.EndsWith(Path.DirectorySeparatorChar) ? rootFull : rootFull + Path.DirectorySeparatorChar;
+        var candidate = Path.GetFullPath(Path.Combine(rootFull, relative.Replace('/', Path.DirectorySeparatorChar)));
+        if (!candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        full = candidate;
+        return true;
     }
 
     private static Result Fail(string message) => new() { Ok = false, Message = message };

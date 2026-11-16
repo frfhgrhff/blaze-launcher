@@ -1199,4 +1199,12 @@ public sealed class ProjectionView3D : Control
         _buf[i + 2] = (byte)(_buf[i + 2] * (1 - a) + r * a);
         _buf[i + 3] = 255;
     }
+
+    /// <summary>控件离开可视树时释放位图缓存，避免换页面后留着一大块非托管内存。</summary>
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _bmp?.Dispose();
+        _bmp = null;
+    }
 }

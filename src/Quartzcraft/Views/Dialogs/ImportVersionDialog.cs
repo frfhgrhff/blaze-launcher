@@ -233,7 +233,9 @@ public sealed class ImportVersionDialog : DialogBase
     {
         using var zip = System.IO.Compression.ZipFile.OpenRead(mrpack);
         var entry = zip.GetEntry("modrinth.index.json") ?? throw new InvalidDataException("包里没有 modrinth.index.json");
-        using var doc = System.Text.Json.JsonDocument.Parse(new System.IO.StreamReader(entry.Open()).ReadToEnd());
+        // StreamReader 要显式释放：不释放的话包内的 entry 流一直开着，包文件被锁住
+        using var reader = new System.IO.StreamReader(entry.Open());
+        using var doc = System.Text.Json.JsonDocument.Parse(reader.ReadToEnd());
         var root = doc.RootElement;
         var name = root.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
         var mc = "";

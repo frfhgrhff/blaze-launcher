@@ -270,6 +270,19 @@ public sealed class BotPage : PageBase
         _connState.Foreground = Ui.Res("TextMutedBrush");
     }
 
+    /// <summary>
+    /// 离开页面时断开 RCON。这是长连接，不断开的话每进一次页面就多一个常驻 socket，
+    /// 服务端那边也会一直挂着一个 RCON 会话。
+    /// </summary>
+    public override void OnNavigatedAway()
+    {
+        var client = _rcon;
+        _rcon = null;
+        // 走 AsTask()：直接用 _ = client.DisposeAsync() 会丢掉 ValueTask，
+        // 释放异常没人接，属于用法错误。
+        if (client is not null) _ = client.DisposeAsync().AsTask();
+    }
+
     private async Task SpawnAsync()
     {
         var name = _nameBox.Text?.Trim();
