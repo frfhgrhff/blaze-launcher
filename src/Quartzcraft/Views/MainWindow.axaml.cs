@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -21,6 +22,7 @@ using Quartzcraft.Views.Pages;
 
 namespace Quartzcraft.Views;
 
+[SuppressMessage("Design", "CA1001", Justification = "CancellationTokenSource 在每次重建/导航时取消并释放；页面本身由导航生命周期管理。")]
 public partial class MainWindow : Window
 {
     private readonly AppServices _app;
@@ -251,7 +253,11 @@ public partial class MainWindow : Window
             return;
         }
         _launching = true;
-        _launchCts = new CancellationTokenSource();
+        // 上一次启动的 CTS 要先释放：LaunchService 会挂链式 token（linked source），
+        // 旧的源不释放，那些注册就一直把 CTS 和它的回调对象留在内存里。
+        _launchCts?.Cancel();
+        _launchCts?.Dispose();
+        var launchCts = _launchCts = new CancellationTokenSource();
 
         var overlay = this.FindControl<Border>("LaunchOverlay");
         var status = this.FindControl<TextBlock>("OverlayStatus");
@@ -279,7 +285,7 @@ public partial class MainWindow : Window
         LaunchService.LaunchResult result;
         try
         {
-            result = await Task.Run(() => _app.Launch.LaunchAsync(instance, options, _launchCts.Token), _launchCts.Token);
+            result = await Task.Run(() => _app.Launch.LaunchAsync(instance, options, launchCts.Token), launchCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -907,6 +913,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>开发用：逐页渲染成 PNG，便于检查界面（不影响正常启动）。</summary>
+    [SuppressMessage("Reliability", "CA2000", Justification = "此处已用 using var 声明；分析器在 async + try/catch 下跟踪不到 using var 的作用域。")]
     public async Task CapturePagesAsync(string dir)
     {
         Directory.CreateDirectory(dir);

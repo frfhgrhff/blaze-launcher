@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 using Quartzcraft.Core;
 using Quartzcraft.Models;
 
@@ -20,6 +21,7 @@ public sealed class AccountChangedEventArgs : EventArgs
 /// 账号服务：离线账号（UUID = 名字的 MD5）、微软账号（设备码 OAuth，需要应用注册 ID）、
 /// 第三方登录（authlib-injector 风格接口，例如 LittleSkin / Blessing Skin）。
 /// </summary>
+[SuppressMessage("Design", "CA1001", Justification = "拥有 SemaphoreSlim 的门闩，但类型是进程级单例，随 App 一起存活。")]
 public sealed class AccountService
 {
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
@@ -149,6 +151,7 @@ public sealed class AccountService
 
     public sealed record DeviceCodeInfo(string UserCode, string VerificationUri, string DeviceCode, int ExpiresInSeconds, int IntervalSeconds);
 
+    [SuppressMessage("Reliability", "CA2000", Justification = "HttpContent 由 HttpClient 在请求结束时释放，此处只是把所有权传出去。")]
     public async Task<DeviceCodeInfo?> StartMicrosoftLoginAsync(string clientId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(clientId))
@@ -176,6 +179,7 @@ public sealed class AccountService
     }
 
     /// <summary>轮询设备码授权结果，成功后完成 Xbox Live / XSTS / Minecraft 认证。</summary>
+    [SuppressMessage("Reliability", "CA2000", Justification = "HttpContent 由 HttpClient 在请求结束时释放，此处只是把所有权传出去。")]
     public async Task<Account?> PollMicrosoftLoginAsync(string clientId, DeviceCodeInfo info, CancellationToken ct = default)
     {
         var deadline = DateTime.UtcNow.AddSeconds(info.ExpiresInSeconds);
@@ -206,6 +210,7 @@ public sealed class AccountService
         return null;
     }
 
+    [SuppressMessage("Reliability", "CA2000", Justification = "HttpContent 由 HttpClient 在请求结束时释放，此处只是把所有权传出去。")]
     public async Task<Account> CompleteMicrosoftAsync(string msAccessToken, string? refreshToken, CancellationToken ct = default, bool select = true)
     {
         // 1) Xbox Live 用户认证
@@ -317,6 +322,7 @@ public sealed class AccountService
     }
 
     /// <summary>确保账号可启动：微软账号 token 过期时尝试刷新。</summary>
+    [SuppressMessage("Reliability", "CA2000", Justification = "HttpContent 由 HttpClient 在请求结束时释放，此处只是把所有权传出去。")]
     public async Task<bool> EnsureValidAsync(Account account, CancellationToken ct = default)
     {
         if (account.Type != AccountType.Microsoft || !account.IsExpired) return true;

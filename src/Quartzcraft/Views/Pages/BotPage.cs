@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -15,6 +16,7 @@ namespace Quartzcraft.Views.Pages;
 /// 假人 BOT：通过 RCON 连接本地服务端，用 Carpet 的 /player 指令生成与控制假人。
 /// 支持自然语言（"让 Alex 跟着我"）转成指令，后续可接入 LLM 做更复杂的编排。
 /// </summary>
+[SuppressMessage("Design", "CA1001", Justification = "RCON 长连接在 OnNavigatedAway 里 DisposeAsync，页面生命周期由导航控制。")]
 public sealed class BotPage : PageBase
 {
     private readonly ComboBox _serverBox = new() { Width = 220 };
@@ -264,7 +266,9 @@ public sealed class BotPage : PageBase
 
     private async Task DisconnectAsync()
     {
-        if (_rcon is not null) await _rcon.DisconnectAsync();
+        // 走 DisposeAsync 而不是只 Disconnect：RconClient 的同步量 _gate 只有 Dispose 才释放，
+        // 只断开连接的话每连一次就漏一个 SemaphoreSlim。
+        if (_rcon is not null) await _rcon.DisposeAsync();
         _rcon = null;
         _connState.Text = "未连接";
         _connState.Foreground = Ui.Res("TextMutedBrush");

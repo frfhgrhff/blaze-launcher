@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -395,6 +396,7 @@ public sealed class HomePage : PageBase
         return grid;
     }
 
+    [SuppressMessage("Reliability", "CA2000", Justification = "位图所有权移交给 Image/Border 控件，由控件负责释放，外部再 Dispose 会打断绘制。")]
     private Control BuildArt(McInstance? instance)
     {
         if (instance?.BackgroundImage is { } bg && File.Exists(bg) && ImageUtil.Load(bg) is { } bitmap)

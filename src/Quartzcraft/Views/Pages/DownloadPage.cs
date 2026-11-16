@@ -5,6 +5,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -23,6 +24,7 @@ namespace Quartzcraft.Views.Pages;
 /// 地图和投影只有 CurseForge 有，走社区镜像（不需要用户填 Key）。
 /// 列表是"滚到底自动接着加载"，一次 30 条，理论上能一直翻到接口给不出数据为止。
 /// </summary>
+[SuppressMessage("Design", "CA1001", Justification = "CancellationTokenSource 在每次重建/导航时取消并释放；页面本身由导航生命周期管理。")]
 public sealed class DownloadPage : PageBase
 {
     private const int PageSize = 30;
@@ -255,6 +257,7 @@ public sealed class DownloadPage : PageBase
     private async Task ReloadAsync()
     {
         _cts?.Cancel();
+        _cts?.Dispose();          // 旧源不释放，挂在它上面的续期注册会一直留着
         _cts = new CancellationTokenSource();
 
         _offset = 0;

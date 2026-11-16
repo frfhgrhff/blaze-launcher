@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -19,6 +20,7 @@ namespace Quartzcraft.Views.Dialogs;
 /// 新建实例：选游戏版本 + 加载器 + 安装位置，直接调用版本安装器补齐全部文件。
 /// 对应功能包 G00 / G04 的「实例库 → 新建」入口。
 /// </summary>
+[SuppressMessage("Design", "CA1001", Justification = "CancellationTokenSource 在每次重建/导航时取消并释放；页面本身由导航生命周期管理。")]
 public sealed class CreateInstanceDialog : DialogBase
 {
     public sealed class Result
@@ -355,6 +357,8 @@ public sealed class CreateInstanceDialog : DialogBase
         }
 
         _busy = true;
+        _cts?.Cancel();
+        _cts?.Dispose();          // 上一次安装（失败后重试）的源要一起释放
         _cts = new CancellationTokenSource();
         _log.Text = "";
         _progressPanel.IsVisible = true;

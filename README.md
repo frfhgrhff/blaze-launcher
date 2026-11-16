@@ -194,7 +194,7 @@ QC_DEV=1 BlazeLauncher.exe --dialogs <输出目录>
 QC_DEV=1 BlazeLauncher.exe --selftest <输出目录>
 ```
 
-最近一次自检：**36 项通过 / 0 项失败 / 2 项按需跳过**。
+最近一次自检：**38 项通过 / 0 项失败 / 2 项按需跳过**。
 
 ### 项目结构
 

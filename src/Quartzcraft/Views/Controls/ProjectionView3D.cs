@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -18,6 +19,7 @@ namespace Quartzcraft.Views.Controls;
 /// 用「把方块拆成 1/16 单位的小盒子 → 只留可见面 → 正交投影 → 画家算法 → 逐像素采样方块纹理」就够了，
 /// 启动器体积一个字节都不用涨。
 /// </summary>
+[SuppressMessage("Design", "CA1001", Justification = "缓存位图在 OnDetachedFromVisualTree 里释放，控件生命周期由 Avalonia 视觉树管理。")]
 public sealed class ProjectionView3D : Control
 {
     /// <summary>方块几何用 1/16 为单位（和原版模型一致）。</summary>

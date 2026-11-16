@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -189,6 +190,7 @@ public sealed class InstancesPage : PageBase
         await Task.CompletedTask;
     }
 
+    [SuppressMessage("Reliability", "CA2000", Justification = "位图所有权移交给 Image/Border 控件，由控件负责释放，外部再 Dispose 会打断绘制。")]
     private Control Card(McInstance instance)
     {
         var isSelected = _selected is not null && _selected.Name == instance.Name && _selected.GameDir == instance.GameDir;

@@ -4,12 +4,14 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 using Quartzcraft.Core;
 using Quartzcraft.Models;
 
 namespace Quartzcraft.Services;
 
 /// <summary>实例库：扫描、创建、重命名、复制、删除、导入导出。</summary>
+[SuppressMessage("Design", "CA1001", Justification = "拥有扫描用的 SemaphoreSlim，但类型是进程级单例，随 App 一起存活。")]
 public sealed class InstanceManager
 {
     private readonly AppServices _app;

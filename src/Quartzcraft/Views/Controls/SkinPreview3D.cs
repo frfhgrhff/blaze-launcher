@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -18,6 +19,7 @@ namespace Quartzcraft.Views.Controls;
 /// 所以这里直接做「顶点变换 → 画家算法排序 → 四边形光栅化 → 采样皮肤」，
 /// 结果比贴一张假 3D 图可控得多，而且能跟着鼠标实时转。
 /// </summary>
+[SuppressMessage("Design", "CA1001", Justification = "缓存位图在 OnDetachedFromVisualTree 里释放，控件生命周期由 Avalonia 视觉树管理。")]
 public sealed class SkinPreview3D : Control
 {
     private SkinImage? _skin;

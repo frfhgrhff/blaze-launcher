@@ -10,6 +10,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Diagnostics.CodeAnalysis;
 using Quartzcraft.Core;
 using Quartzcraft.Models;
 
@@ -45,6 +46,7 @@ public sealed class DownloadItem : ObservableObject
 
 public enum DownloadState { Waiting, Running, Paused, Completed, Failed, Cancelled }
 
+[SuppressMessage("Design", "CA1001", Justification = "任务的 CTS 与暂停闸门都是纯托管对象，随任务对象一起被回收，没有非托管句柄。")]
 public sealed class DownloadTask : ObservableObject
 {
     private long _received;
@@ -151,6 +153,7 @@ public sealed class DownloadService
 
     public static HttpClient Http => SharedHttp;
 
+    [SuppressMessage("Reliability", "CA2000", Justification = "SocketsHttpHandler 的所有权交给 HttpClient，由它的 Dispose 释放。")]
     private static HttpClient CreateHttpClient()
     {
         var handler = new SocketsHttpHandler
