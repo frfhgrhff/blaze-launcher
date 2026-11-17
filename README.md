@@ -49,17 +49,23 @@ dotnet build Quartzcraft.sln -c Release
 ### 界面
 
 - 品牌化 **Blaze Launcher**，旋风人风格图标与启动画面
-- 78px 图标侧栏：悬停显示模块名，选中态为圆形指示器，切换时播放「圆 → 竖胶囊 → 圆」动画
+- 62px 图标侧栏：悬停显示模块名，选中态为圆形指示器，切换时播放「圆 → 竖胶囊 → 圆」动画
 - 页面交叉淡入 + 轻微滑动；对话框统一圆角无边框与淡入动画
 - 深色 / 浅色主题、强调色色板与自定义十六进制取色
 - 自定义壁纸 + 半透明面板 + 毛玻璃 / 暗化 / 模糊调节（保持 Windows 中文输入法可用）
 - 界面缩放、侧栏文字显隐、动效开关
+- **右栏 Minecraft 新闻**：取官方 `launchercontent.mojang.com/v2/news.json`，显示 5 条头条（标题 / 摘要 / 分类 · 日期），
+  点击跳官网原文；本地缓存 6 小时，断网时回放上一次内容，不阻塞主界面
+- **交互动效**：按钮按下轻微缩放、弹窗内容上浮淡入、Toast 退出下沉、实例列表错开淡入、切标签正文淡入；
+  都受「界面动效」开关控制，关掉即全静态
 
 ### 实例与版本
 
 - **实例库**：Axolotl 风格左侧实例列表 + 右侧详情页，每个实例独立世界、模组与设置
+- **实例分组**：右键「设置分组…」给实例归类（整合包 / 测试 / 长期存档等），列表按组名分节显示；组名写进实例元数据，换机器也带得走（借鉴 Prism 的 Group、HMCL 的实例分组）
+- **游玩统计**：实例卡显示「累计 3 小时 12 分 · 2 天前玩过」，概览显示累计时长 / 启动次数 / 最近启动；列表默认按最近玩过排序（借鉴 Prism、XMCL 的 Total playtime）。统计单独存 `Blaze Data/instance-stats.json`，共享实例原目录只读也不丢
 - **新建 / 安装版本**：原版 / Fabric / Quilt / Forge / NeoForge / OptiFine，安装入口在侧栏
-- **共享模式**：直接引用原版本位置，不复制文件、不额外占用空间
+- **共享模式**：直接引用原版本位置，不复制文件、不额外占用空间；实例卡带「共享」徽标，概览标明原位置，菜单里「移除引用」只摘引用不动文件
 - **隔离模式默认开启**：模组 / 存档 / 配置互相独立；可随时关闭，与游戏根目录共用资源
 - **实例设置**：显示名、描述、内存上限（0.5–6.0 GB，1 位小数）、跟随全局内存、Java 选择、隔离开关、启动参数、默认服务器
 - **版本升级**：安装目标版本并迁移世界 / 资源包 / 光影 / 配置，生成迁移报告
@@ -70,7 +76,7 @@ dotnet build Quartzcraft.sln -c Release
 
 概览 / 世界 / 资源包 / 光影 / 模组 / 日志 / 截图 / 服务器 / 联机
 
-- **世界**：读取真实世界名、版本、模式、难度、种子；世界设置直接读写 `level.dat`（自动备份）
+- **世界**：读取真实世界名、版本、模式、难度、种子；世界设置直接读写 `level.dat`（自动备份）；右键可把世界压成 zip 备份、从备份还原（还原前自动留底一份）
 - **资源包 / 光影**：从包内提取 `pack.png` 图标；启用 / 禁用 / 删除
 - **模组**：启用 / 禁用、安装、删除、前置模组自动补齐
 - **日志**：日志与崩溃报告查看器
@@ -94,6 +100,17 @@ dotnet build Quartzcraft.sln -c Release
 - 一键跳转 Chunkbase / MCSeedMap 查看精确地图
 
 > 预览是按种子哈希生成的示意渲染，不代表真实群系边界；精确结果以在线地图为准。
+
+### 区块编辑（MCA Selector 的用法）
+
+- 底图是种子生成的群系（cubiomes），叠上来的是存档里**真实存在**的区块，颜色取自区块 NBT 里
+  的地表方块；已探索（`InhabitedTime > 0`）的区块描一圈暖色边
+- 直接读写 Anvil `.mca` 区域文件：位置表、时间戳表、gzip / zlib / 未压缩三种区块全支持
+- 按区块框选后可以「删除选中区块」或「仅保留选中」：删掉的区块下次进游戏会按种子重新生成，
+  这是洗掉跑图误加载区块、修复坏区块的标准做法
+- 写入前把受影响的区域文件整份备份在内存里，一步之内可以「撤销上一步」；写失败会自动回滚
+- 区块解析结果按区域文件缓存（缓存名带文件长度与修改时间），第二次打开同一个世界基本秒开
+- **注意**：改存档前请先退出游戏，游戏运行时不要操作同一份存档
 
 ### 假人 BOT
 
@@ -169,6 +186,8 @@ dotnet publish src/Quartzcraft/Quartzcraft.csproj -c Release -r win-x64 --self-c
 | --- | --- |
 | `BlazeLauncher.exe` | 启动器本体（自包含 .NET 运行时） |
 | `libSkiaSharp.dll` / `av_libglesv2.dll` / `libHarfBuzzSharp.dll` | 渲染原生库，必须与 exe 放在一起 |
+| `cubiomes.dll` | 种子地图用的世界生成库，必须与 exe 放在一起 |
+| `Assets/demo/house.schem` | 投影页的示例结构（自检也会读它） |
 | `使用说明.txt` / `LICENSE` | 用户说明与许可证 |
 
 首次运行会在 exe 同级创建 `Blaze Data/` 与 `.minecraft/`。
@@ -176,6 +195,37 @@ dotnet publish src/Quartzcraft/Quartzcraft.csproj -c Release -r win-x64 --self-c
 > 也可以把 `IncludeNativeLibrariesForSelfExtract` 设为 `true` 打成真正单文件（约 47 MB），
 > 但程序启动时要把原生库解压到 `%TEMP%\.net`。在部分受控文件夹访问 / 安全软件环境下
 > 会被拒绝写入而无法启动，因此默认发布「单 exe + 3 个原生库」的稳定版。
+
+### 安装包（Inno Setup 6）
+
+```bash
+# 先按上面的命令 publish 到 dist/Blaze Launcher，再编译安装包
+"$LOCALAPPDATA/Programs/Inno Setup 6/ISCC.exe" packaging/BlazeLauncher.iss
+```
+
+产物：`dist/Blaze-Launcher-<版本>-setup.exe`（lzma2 极限压缩，约 32 MB）。
+
+- 装到 **`%LOCALAPPDATA%\Blaze Launcher`**，`PrivilegesRequired=lowest`，全程不弹 UAC。
+- 桌面快捷方式可选（安装向导里的勾选项），开始菜单固定生成「启动器 / 使用说明 / 卸载」三项。
+- 卸载由 `unins000.exe` 负责，**不删** `Blaze Data/` 与 `.minecraft/`。
+- 安装脚本里的 `AppId` 与版本号都要跟 `Directory.Build.props` 同步，否则会出现两套卸载项。
+- 语言文件 `packaging/ChineseSimplified.isl` 由官方 `Default.isl` 复制后逐条替换，保留原始 key，
+  避免出现「未知消息名」编译错误。
+
+### 发行清单
+
+| 文件 | 用途 |
+| --- | --- |
+| `dist/Blaze Launcher/` | 便携目录（直接双击 `BlazeLauncher.exe`） |
+| `dist/Blaze-Launcher-<版本>-win-x64.zip` | 便携版压缩包，给别人传这个 |
+| `dist/Blaze-Launcher-<版本>-setup.exe` | 安装包，装一次之后双击快捷方式不再提示发布者 |
+| `dist/校验值-<版本>.txt` | 上面几个文件的 SHA256（**包含 `BlazeLauncher.exe` 本体**，方便校验直接双击的那个文件） |
+| `dist/archive/` | 旧版本安装包与 zip 归档，只留最新一版在 `dist/` 根下，避免拿错 |
+
+> 两个包都没有代码签名：**首次下载双击时 Windows 仍可能拦一次**（白底「无法验证发布者」或
+> 蓝底 SmartScreen）。这属于未签名程序的系统行为，只有 OV/EV 代码签名证书能彻底消除。
+> 安装包的价值在于「拦一次、装完之后一直安静」：安装出来的文件不带网络标记，
+> 之后从桌面 / 开始菜单打开都不会再问。
 
 ---
 
@@ -194,7 +244,7 @@ QC_DEV=1 BlazeLauncher.exe --dialogs <输出目录>
 QC_DEV=1 BlazeLauncher.exe --selftest <输出目录>
 ```
 
-最近一次自检：**38 项通过 / 0 项失败 / 2 项按需跳过**。
+最近一次自检：**44 项通过 / 0 项失败 / 2 项按需跳过**，总耗时 133 秒（本机实测；含真实下载与 .mrpack 安装）。发行包内的 exe 也跑过同一套。网络类用例在断网或超时时会记为跳过，不算失败；等不到汇总不等于失败，通常要 2–3 分钟。
 
 ### 项目结构
 
@@ -203,8 +253,9 @@ src/Quartzcraft/
 ├─ Core/        基础设施：路径、日志、NBT、文件操作、文件选择器
 ├─ Models/      数据模型：实例、设置、账号、版本 JSON、收藏
 ├─ Services/    业务逻辑：安装、启动、下载、更新、服务器、联机、皮肤、RCON、助手…
+│  └─ World/    区块读写：Anvil 区域文件、区块 NBT 摘要、区块缓存与编辑
 ├─ Views/
-│  ├─ Pages/    一级页面（首页 / 实例库 / 资源下载 / 种子地图 / 假人 BOT / 投影 / 皮肤 / 任务 / 设置）
+│  ├─ Pages/    一级页面（首页 / 实例库 / 资源下载 / 种子地图 / 区块编辑 / 假人 BOT / 投影 / 皮肤 / 任务 / 设置）
 │  ├─ Dialogs/  对话框（含皮肤像素编辑器）
 │  ├─ Controls/ 自绘控件（3D 皮肤预览、3D 投影视图）
 │  └─ Chrome/   窗口特效

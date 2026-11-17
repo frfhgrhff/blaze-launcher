@@ -15,6 +15,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Quartzcraft.Core;
+using Quartzcraft.Models;
 using Quartzcraft.Services;
 using Quartzcraft.Views.Chrome;
 using Quartzcraft.Views.Dialogs;
@@ -63,6 +64,7 @@ public partial class MainWindow : Window
         }
 
         RenderAccounts();
+        _ = RenderNewsAsync();
         ApplyBackdrop();
         ApplyLayoutScale();
         WireCaptionButtons();
@@ -405,6 +407,7 @@ public partial class MainWindow : Window
         new(NavKey.InstallVersion, "安装版本", Ico.Install, Action: true),
         new(NavKey.Download, "资源下载", Ico.Download),
         new(NavKey.SeedMap, "种子地图", Ico.SeedMap),
+        new(NavKey.ChunkEditor, "区块编辑", Ico.Layers),
         new(NavKey.Projection, "投影预览", Ico.Projector),
         new(NavKey.Tasks, "下载任务", Ico.TaskList),
         new(NavKey.Skin, "皮肤", Ico.Shirt),
@@ -428,15 +431,15 @@ public partial class MainWindow : Window
 
     private Button CreateNavButton(NavItem item)
     {
-        var icon = Ui.Icon(item.Icon, 19, "TextSecondaryBrush");
+        var icon = Ui.Icon(item.Icon, 18, "TextSecondaryBrush");
         var button = new Button
         {
             Content = icon,
             Tag = item.Key,
             Classes = { "rail" },
-            Width = 38,
-            Height = 38,
-            CornerRadius = new CornerRadius(19),
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(17),
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -469,6 +472,9 @@ public partial class MainWindow : Window
         MoveIndicator();
     }
 
+    /// <summary>选中圆圈直径，与 XAML 里的 NavIndicator 尺寸保持一致。</summary>
+    private const double IndicatorSize = 34.0;
+
     /// <summary>选中指示器：O → 竖胶囊 → O 的位移动画。</summary>
     private void MoveIndicator(bool animate = true)
     {
@@ -481,14 +487,27 @@ public partial class MainWindow : Window
         }
         _navIndicator.Opacity = 1;
 
-        const double stride = 41.0;   // 38 高 + 3 间距
-        var target = index * stride;
+        // 用按钮的真实位置算，而不是「34 高 + 4 间距」这种写死的步长：
+        // 只要以后有人调整 rail 尺寸、间距或给某一项加个角标，写死的步长就会让圆圈
+        // 越往下偏得越多（用户看到的「圆圈歪了」就是这么来的）。
+        var target = 0.0;
+        var buttons = _navPanel.Children.OfType<Button>().ToList();
+        if (index < buttons.Count)
+        {
+            var host = this.FindControl<Grid>("NavHost");
+            if (host is not null && buttons[index].TranslatePoint(new Avalonia.Point(0, 0), host) is { } p)
+                target = p.Y + (buttons[index].Bounds.Height - IndicatorSize) / 2;
+            else
+                target = buttons[index].Bounds.Y + (buttons[index].Bounds.Height - IndicatorSize) / 2;
+        }
         var start = _navIndicator.Margin.Top;
 
         _navAnim?.Stop();
         if (!animate || !Anim.Enabled || Math.Abs(start - target) < 0.5)
         {
             _navIndicator.Margin = new Thickness(0, target, 0, 0);
+            _navIndicator.Height = IndicatorSize;
+            _navIndicator.CornerRadius = new CornerRadius(IndicatorSize / 2);
             if (_navIndicator.RenderTransform is ScaleTransform st) { st.ScaleX = 1; st.ScaleY = 1; }
             return;
         }
@@ -501,19 +520,26 @@ public partial class MainWindow : Window
             elapsed += 16;
             var t = Math.Clamp(elapsed / duration, 0, 1);
             var ease = t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
-            _navIndicator.Margin = new Thickness(0, start + (target - start) * ease, 0, 0);
+            // 中途把高度拉开一点（像手指顺着轨道滑过去），宽度不变。
+            // 以前用 ScaleTransform 同时压 X、拉 Y，圆角会被非等比缩放成椭圆——那才是「歪」的根源。
+            var stretch = Math.Sin(Math.PI * t) * 9;
+            var height = IndicatorSize + stretch;
+            _navIndicator.Height = height;
+            _navIndicator.CornerRadius = new CornerRadius(height / 2);
+            _navIndicator.Margin = new Thickness(0,
+                start + (target - start) * ease + (IndicatorSize - height) / 2, 0, 0);
             if (_navIndicator.RenderTransform is ScaleTransform scale)
             {
-                // 中途拉长成竖胶囊，最后回到正圆
-                var stretch = Math.Sin(Math.PI * t) * 0.42;
-                scale.ScaleY = 1 + stretch;
-                scale.ScaleX = 1 - stretch * 0.22;
+                scale.ScaleX = 1;
+                scale.ScaleY = 1;
             }
             if (t >= 1)
             {
                 timer.Stop();
                 _navAnim = null;
                 _navIndicator.Margin = new Thickness(0, target, 0, 0);
+                _navIndicator.Height = IndicatorSize;
+                _navIndicator.CornerRadius = new CornerRadius(IndicatorSize / 2);
                 if (_navIndicator.RenderTransform is ScaleTransform s2) { s2.ScaleX = 1; s2.ScaleY = 1; }
             }
         };
@@ -544,6 +570,7 @@ public partial class MainWindow : Window
             NavKey.Instances => new InstancesPage(_app, this),
             NavKey.Download => new DownloadPage(_app, this),
             NavKey.SeedMap => new SeedMapPage(_app, this),
+            NavKey.ChunkEditor => new ChunkEditorPage(_app, this),
             NavKey.Projection => new ProjectionPage(_app, this),
             NavKey.Tasks => new TasksPage(_app, this),
             NavKey.Skin => new SkinPage(_app, this),
@@ -733,6 +760,10 @@ public partial class MainWindow : Window
             if (launchIndex >= 0 && launchIndex + 1 < args.Length)
                 _ = RunLaunchTestAsync(args[launchIndex + 1],
                     launchIndex + 2 < args.Length ? args[launchIndex + 2] : "vanilla");
+            var importIndex = Array.IndexOf(args, "--importtest");
+            if (importIndex >= 0 && importIndex + 2 < args.Length)
+                _ = RunImportTestAsync(args[importIndex + 1], args[importIndex + 2],
+                    importIndex + 3 < args.Length ? args[importIndex + 3] : null);
             StartLiveShotWatcher();
         }
     }
@@ -780,8 +811,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>开发用：真装一个版本并真拉起游戏进程。</summary>
-    public async Task RunLaunchTestAsync(string dir, string loaderType = "vanilla")
-    {
+    public async Task RunLaunchTestAsync(string dir, string loaderType = "vanilla")    {
         try
         {
             await new SelfTest(_app, dir).RunLaunchTestAsync("1.21.1", loaderType);
@@ -800,6 +830,85 @@ public partial class MainWindow : Window
         {
             Close();
         }
+    }
+
+    /// <summary>
+    /// 开发用：真跑一遍「导入版本」，把导入前后的目录状况写成报告。
+    /// 用来验证「共享（引用原位置）」到底有没有偷偷复制文件。
+    /// </summary>
+    public async Task RunImportTestAsync(string versionDir, string mode, string? targetGameDir)
+    {
+        var report = new System.Text.StringBuilder();
+        try
+        {
+            void Line(string s) { report.AppendLine(s); Log.Info("ImportTest", s); }
+            Line($"源：{versionDir}");
+            Line($"模式：{mode}");
+
+            var before = SnapshotDir(versionDir);
+            Line($"导入前：{before.Count} 个文件，{before.Bytes} 字节");
+
+            McInstance? inst = mode == "ref"
+                ? await _app.Instances.RegisterExternalAsync(versionDir)
+                : await _app.Instances.ImportCopyAsync(versionDir, targetGameDir!, s => Line("  " + s));
+
+            await Task.Delay(800);
+            var after = SnapshotDir(versionDir);
+            Line($"导入后：{after.Count} 个文件，{after.Bytes} 字节");
+            Line($"实例：{(inst is null ? "null" : inst.Name)} / IsExternal={inst?.IsExternal} / Dir={inst?.Dir} / GameDir={inst?.GameDir}");
+            Line("GameDirs：" + string.Join(" | ", _app.Settings.GameDirs));
+            Line("ExternalVersions：" + string.Join(" | ", _app.Settings.ExternalVersions));
+
+            // 找出所有「同名版本目录」，标出哪些在源目录内、哪些是别处的副本
+            var name = Path.GetFileName(versionDir.TrimEnd(Path.DirectorySeparatorChar));
+            var candidates = new List<string>();
+            foreach (var d in _app.Settings.GameDirs.Concat(new[] { Paths.DataDir }))
+            {
+                try
+                {
+                    if (!Directory.Exists(d)) continue;
+                    foreach (var sub in Directory.EnumerateDirectories(Path.Combine(d, "versions"), name, SearchOption.TopDirectoryOnly))
+                        candidates.Add(sub);
+                }
+                catch { }
+            }
+            foreach (var sub in candidates)
+            {
+                var same = Path.GetFullPath(sub).Equals(Path.GetFullPath(versionDir), StringComparison.OrdinalIgnoreCase);
+                Line($"发现版本目录：{sub}（{(same ? "就是源目录" : "★ 别处的副本")}）");
+            }
+            if (candidates.Count == 0) Line("没有在游戏目录 / 数据目录里发现同名版本目录");
+            Line($"源目录内容是否被改动：{(!before.Equals(after) ? "是 ★" : "否")}");
+        }
+        catch (Exception ex)
+        {
+            report.AppendLine("导入测试中断：" + ex);
+            Log.Error("ImportTest", "导入测试中断", ex);
+        }
+        finally
+        {
+            try
+            {
+                var dir = Path.Combine(Paths.LogsDir);
+                Directory.CreateDirectory(dir);
+                var file = Path.Combine(dir, "importtest-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+                File.WriteAllText(file, report.ToString());
+                Log.Info("ImportTest", "报告：" + file);
+            }
+            catch { }
+            Close();
+        }
+    }
+
+    /// <summary>(文件数, 总字节) 快照，用来确认源目录没被写入。</summary>
+    private static (int Count, long Bytes) SnapshotDir(string dir)
+    {
+        try
+        {
+            var files = Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).ToList();
+            return (files.Count, files.Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } }));
+        }
+        catch { return (0, 0); }
     }
 
     /// <summary>开发用：真跑一遍陶瓦联机（下载 / 启动 / 接口 / 退出）。</summary>
@@ -934,6 +1043,8 @@ public partial class MainWindow : Window
             {
                 NavKey.Home => 5200,
                 NavKey.Download => 8000,
+                // 区块编辑器要先把区域文件解压 + 解析一遍，第一次打开明显比别的页慢
+                NavKey.ChunkEditor => 12000,
                 _ => 2600,
             });
             try
@@ -1023,6 +1134,89 @@ public partial class MainWindow : Window
 
     private void OnOpenLogs(object? sender, RoutedEventArgs e) => global::Quartzcraft.App.OpenUrl(Paths.LogsDir);
 
+    // ------------------------------------------------------ 右栏：Minecraft 新闻
+
+    private bool _newsBusy;
+
+    private void OnRefreshNews(object? sender, RoutedEventArgs e) => _ = RenderNewsAsync(force: true);
+
+    /// <summary>右栏新闻：取到就列出 5 条摘要，取不到就只留一句提示，不把整块区域做成错误页。</summary>
+    private async Task RenderNewsAsync(bool force = false)
+    {
+        var host = this.FindControl<StackPanel>("NewsHost");
+        if (host is null || _newsBusy) return;
+        _newsBusy = true;
+        try
+        {
+            host.Children.Clear();
+            host.Children.Add(Ui.Text("正在获取新闻…", 11, "TextMutedBrush"));
+
+            IReadOnlyList<NewsItem> items;
+            try { items = await MinecraftNews.LoadAsync(force); }
+            catch { items = Array.Empty<NewsItem>(); }
+
+            host.Children.Clear();
+            if (items.Count == 0)
+            {
+                host.Children.Add(Ui.Text("暂时没取到新闻，稍后再刷新试试。", 11, "TextMutedBrush"));
+                return;
+            }
+
+            foreach (var item in items.Take(5))
+                host.Children.Add(NewsRow(item));
+        }
+        finally { _newsBusy = false; }
+    }
+
+    private Control NewsRow(NewsItem item)
+    {
+        var stack = new StackPanel { Spacing = 3 };
+        stack.Children.Add(new TextBlock
+        {
+            Text = item.Title,
+            FontSize = 11.5,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 3,
+        });
+
+        var summary = MinecraftNews.Summarize(item.Text, 64);
+        if (summary.Length > 0)
+            stack.Children.Add(new TextBlock
+            {
+                Text = summary,
+                FontSize = 10.5,
+                Foreground = Ui.Res("TextMutedBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
+            });
+
+        var meta = string.Join(" · ", new[]
+            {
+                item.Category,
+                item.Date > DateTime.MinValue ? item.Date.ToString("M月d日") : "",
+            }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        if (meta.Length > 0)
+            stack.Children.Add(new TextBlock { Text = meta, FontSize = 10, Foreground = Ui.Res("TextMutedBrush") });
+
+        var row = new Border
+        {
+            Child = stack,
+            Padding = new Thickness(3, 4),
+            CornerRadius = new CornerRadius(6),
+            Background = Brushes.Transparent,
+        };
+        row.PointerEntered += (_, _) => row.Background = Ui.Res("HoverBrush");
+        row.PointerExited += (_, _) => row.Background = Brushes.Transparent;
+        if (!string.IsNullOrWhiteSpace(item.Link))
+        {
+            row.Cursor = new Cursor(StandardCursorType.Hand);
+            ToolTip.SetTip(row, "在浏览器里看原文");
+            row.PointerPressed += (_, _) => global::Quartzcraft.App.OpenUrl(item.Link!);
+        }
+        return row;
+    }
+
     // ------------------------------------------------------ 右栏：账号
 
     /// <summary>皮肤 / 账号变化后让右栏重画。</summary>
@@ -1042,11 +1236,15 @@ public partial class MainWindow : Window
         if (nameText is null || avatarHost is null)
             Log.Warn("UI", $"右栏账号控件没找到（name={nameText is not null}, avatar={avatarHost is not null}），界面可能不刷新");
 
-        if (avatarHost is not null) avatarHost.Child = MakeAvatar(46);
-        if (nameText is not null) nameText.Text = current?.Name ?? "暂无账号";
-        if (metaText is not null) metaText.Text = current is null ? "点下方添加" : current.TypeName;
+        if (avatarHost is not null) avatarHost.Child = MakeAvatar(38);
+        if (nameText is not null) nameText.Text = current?.Name ?? "未登录";
+        if (metaText is not null) metaText.Text = current is null ? "未添加" : current.TypeName;
         if (removeBtn is not null) removeBtn.IsVisible = current is not null;
         if (skinText is not null) skinText.Text = _app.Skins.Active?.Name ?? "史蒂夫";
+        var skinRow = this.FindControl<Grid>("SkinRow");
+        if (skinRow is not null) skinRow.IsVisible = current is not null;
+        var skinDivider = this.FindControl<Border>("SkinDivider");
+        if (skinDivider is not null) skinDivider.IsVisible = current is not null;
 
         if (list is null) return;
         list.Children.Clear();

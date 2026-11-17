@@ -17,5 +17,7 @@ namespace Quartzcraft.Views
         Link = 9,
         Bot = 10,
         Settings = 11,
+        /// <summary>区块编辑器（MCA Selector 那套用法，长在种子地图上）。</summary>
+        ChunkEditor = 12,
     }
 }

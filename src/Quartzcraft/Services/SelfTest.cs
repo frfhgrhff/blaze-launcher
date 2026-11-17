@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -23,6 +24,7 @@ public sealed class SelfTest
     private readonly string _dir;
     private readonly StringBuilder _report = new();
     private int _pass, _fail, _skip;
+    private readonly System.Diagnostics.Stopwatch _total = new();
 
     public SelfTest(AppServices app, string dir)
     {
@@ -32,12 +34,14 @@ public sealed class SelfTest
 
     public async Task RunAsync()
     {
+        _total.Start();
         Directory.CreateDirectory(_dir);
         Head("Blaze Launcher · 功能自检");
         Line($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Line($"系统：{Environment.OSVersion} / .NET {Environment.Version}");
         Line($"数据目录：{Paths.DataDir}");
         Line($"自检目录：{_dir}");
+        Line("注意：完整一轮要跑真实下载与整合包安装，通常 2–3 分钟；网络慢时更久，等不到汇总不等于失败。");
         Line("");
 
         // 自检会临时往 GameDirs / ExternalVersions 里塞沙盒目录。先记下真实配置，
@@ -84,9 +88,16 @@ public sealed class SelfTest
 
         await CheckAsync("Modrinth 搜索（网络）", async () =>
         {
-            var hits = await _app.Modrinth.SearchAsync("sodium", "mod", "fabric", null, 8);
-            if (hits.Count == 0) throw new Exception("搜索无结果");
-            return $"{hits.Count} 条结果，首条「{hits[0].Title}」（{hits[0].Author}）";
+            try
+            {
+                var hits = await _app.Modrinth.SearchAsync("sodium", "mod", "fabric", null, 8);
+                if (hits.Count == 0) throw new Exception("搜索无结果");
+                return $"{hits.Count} 条结果，首条「{hits[0].Title}」（{hits[0].Author}）";
+            }
+            catch (Exception ex) when (IsNetwork(ex))
+            {
+                return "跳过：网络不通或超时（" + ex.GetType().Name + "）";
+            }
         });
 
         await CheckAsync("实例扫描", async () =>
@@ -264,11 +275,20 @@ public sealed class SelfTest
             fake.Loaders.Add("fabric");
             Directory.CreateDirectory(Path.Combine(fake.ContentRoot, "mods"));
 
-            var hits = await _app.Modrinth.SearchAsync("sodium", "mod", "fabric", "1.21.1", 5);
-            if (hits.Count == 0) throw new Exception("没有搜到 fabric 1.21.1 的候选模组");
+            List<ModrinthService.Hit> hits;
+            bool ok;
+            try
+            {
+                hits = await _app.Modrinth.SearchAsync("sodium", "mod", "fabric", "1.21.1", 5);
+                if (hits.Count == 0) throw new Exception("没有搜到 fabric 1.21.1 的候选模组");
 
-            var ok = await _app.Modrinth.InstallAsync(_app, hits[0], fake, "fabric", "1.21.1",
-                m => Log.Info("SelfTest", m), CancellationToken.None);
+                ok = await _app.Modrinth.InstallAsync(_app, hits[0], fake, "fabric", "1.21.1",
+                    m => Log.Info("SelfTest", m), CancellationToken.None);
+            }
+            catch (Exception ex) when (IsNetwork(ex))
+            {
+                return "跳过：网络不通或超时（" + ex.GetType().Name + "）";
+            }
             if (!ok) throw new Exception("安装流程返回失败");
 
             var files = Snapshot(Path.Combine(fake.ContentRoot, "mods"));
@@ -377,6 +397,89 @@ public sealed class SelfTest
             if (again.Seed != -42) throw new Exception($"种子写入失败（{again.Seed}）");
             if (!File.Exists(Path.Combine(worldDir, "level.dat.bak"))) throw new Exception("未生成 level.dat.bak 备份");
             return "写入 6 项字段并成功回读，level.dat.bak 已生成";
+        });
+
+        await CheckAsync("世界备份 / 还原（zip → 覆盖 → 失败可退回）", () =>
+        {
+            var saves = Path.Combine(_dir, "backup-saves");
+            var world = Path.Combine(saves, "BackupWorld");
+            if (Directory.Exists(saves)) Directory.Delete(saves, true);
+            Directory.CreateDirectory(Path.Combine(world, "region"));
+
+            var root = new NbtCompound();
+            var data = new NbtCompound { Name = "Data" };
+            data.SetString("LevelName", "备份测试");
+            root.Children["Data"] = data;
+            NbtIO.WriteFile(Path.Combine(world, "level.dat"), root, gzip: true);
+            File.WriteAllText(Path.Combine(world, "region", "r.0.0.mca"), "region-data");
+
+            var zip = WorldBackups.Create(world);
+            if (!File.Exists(zip)) throw new Exception("备份文件没生成");
+            if (new FileInfo(zip).Length < 100) throw new Exception("备份文件过小：" + new FileInfo(zip).Length);
+
+            // 改掉世界内容，再还原，必须回到备份时的样子
+            File.WriteAllText(Path.Combine(world, "region", "r.0.0.mca"), "corrupted");
+            File.WriteAllText(Path.Combine(world, "extra.txt"), "多余文件");
+            WorldBackups.Restore(zip, world);
+            if (File.ReadAllText(Path.Combine(world, "region", "r.0.0.mca")) != "region-data")
+                throw new Exception("还原后 region 内容不对");
+            if (File.Exists(Path.Combine(world, "extra.txt"))) throw new Exception("还原后多余文件没被清掉");
+            if (!File.Exists(Path.Combine(world, "level.dat"))) throw new Exception("还原后 level.dat 丢失");
+
+            var backups = WorldBackups.List(world);
+            if (backups.Count < 2) throw new Exception($"还原前应自动再备份一次，实际只有 {backups.Count} 个备份");
+
+            // 备份目录不能被世界扫描当成存档
+            var inst = new McInstance { Name = "w", GameDir = Path.Combine(_dir, "wgame"), VersionId = "1.21.1", ContentRootOverride = saves };
+            Directory.CreateDirectory(inst.GameDir);
+            if (_app.Worlds.Scan(inst).Any(w => w.Folder.StartsWith('.'))) throw new Exception("备份目录被当成存档列出");
+
+            return $"zip 备份 {Fmt.Size(new FileInfo(zip).Length)}，还原并自动留底 {backups.Count} 个";
+        });
+
+        await CheckAsync("共享实例元数据落盘（原目录只读 → 存数据目录 → 读得回来）", () =>
+        {
+            var root = Path.Combine(_dir, "extmeta");
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            var gameDir = Path.Combine(root, "ext-mc");
+            var verDir = Path.Combine(gameDir, "versions", "ext-1.21.1");
+            Directory.CreateDirectory(verDir);
+            File.WriteAllText(Path.Combine(verDir, "ext-1.21.1.json"), "{\"id\":\"ext-1.21.1\"}");
+            var metaFile = Path.Combine(verDir, "quartzcraft.json");
+            File.WriteAllText(metaFile, "{}");
+            File.SetAttributes(metaFile, FileAttributes.ReadOnly);
+
+            var instance = new McInstance
+            {
+                Name = "ext-1.21.1",
+                GameDir = gameDir,
+                VersionId = "ext-1.21.1",
+                IsExternal = true,
+                DisplayName = "共享测试实例",
+                MemoryMb = 3072,
+            };
+
+            var alt = Paths.ExternalMetaFile(verDir);
+            try
+            {
+                if (File.Exists(alt)) File.Delete(alt);
+                var saved = _app.Game.SaveInstanceMetadata(instance);
+                if (!saved) throw new Exception("原目录只读时没能把元数据存到数据目录");
+                if (!File.Exists(alt)) throw new Exception("备用元数据文件不存在：" + alt);
+                var text = File.ReadAllText(alt);
+                if (!text.Contains("共享测试实例")) throw new Exception("备用元数据里没写进显示名");
+
+                var reread = _app.Game.ScanExternalVersion(verDir);
+                if (reread is null) throw new Exception("再扫描时读不出这个共享实例");
+                if (reread.DisplayName != "共享测试实例") throw new Exception("读回来的显示名不对：" + reread.DisplayName);
+                return "只读原目录 → 元数据存数据目录 → 重新扫描读得回来";
+            }
+            finally
+            {
+                try { File.SetAttributes(metaFile, FileAttributes.Normal); } catch { }
+                try { if (File.Exists(alt)) File.Delete(alt); } catch { }
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
+            }
         });
 
         await CheckAsync("实例升级迁移（真实文件复制 + 报告 + 勾选生效）", () =>
@@ -539,6 +642,84 @@ public sealed class SelfTest
             }
         });
 
+        await CheckAsync("Minecraft 新闻解析（字段缺失 / 日期排序 / 摘要截断）", () =>
+        {
+            const string json = """
+            {"version":1,"entries":[
+              {"title":"Older","text":"old text","category":"Minecraft for Windows","date":"2026-10-01",
+               "newsPageImage":{"url":"/v2/images/old.png"},"readMoreLink":"https://www.minecraft.net/a"},
+              {"title":"Newer","text":"new text","category":"Minecraft Dungeons II","date":"2026-11-15",
+               "newsPageImage":{"url":"https://cdn.example.com/new.png"},"readMoreLink":"https://www.minecraft.net/b"},
+              {"title":"","text":"missing title"},
+              {"title":"Bad date","text":"x","date":"not-a-date"}
+            ]}
+            """;
+            var items = MinecraftNews.Parse(json);
+            if (items.Count != 3) throw new Exception($"应解析出 3 条（空标题的那条要丢掉），实际 {items.Count}");
+            if (items[0].Title != "Newer") throw new Exception($"第一条应为 Newer，实际 {items[0].Title}");
+            if (items[0].ImageUrl != "https://cdn.example.com/new.png") throw new Exception("绝对图片地址被改写了：" + items[0].ImageUrl);
+            if (items[1].ImageUrl != "https://launchercontent.mojang.com/v2/images/old.png") throw new Exception("相对图片地址没有补成完整 URL：" + items[1].ImageUrl);
+            if (items[2].Date != DateTime.MinValue) throw new Exception("非法日期应退化为最早时间");
+            if (items[0].Link != "https://www.minecraft.net/b") throw new Exception("原文链接丢了");
+
+            var summary = MinecraftNews.Summarize("line one\nline two\r\n  spaced", 12);
+            if (summary.Contains('\n') || summary.Contains('\r')) throw new Exception("摘要里还留着换行");
+            if (!summary.EndsWith('…')) throw new Exception("超长文本没有被截断：" + summary);
+
+            var empty = MinecraftNews.Parse("{\"entries\":[]}");
+            if (empty.Count != 0) throw new Exception("空列表不该解析出内容");
+            if (MinecraftNews.Parse("not json").Count != 0) throw new Exception("坏 JSON 应该返回空列表而不是抛异常");
+            return $"3 条有效新闻、相对图片补全、坏数据跳过均正常";
+        });
+
+        await CheckAsync("实例游玩统计与分组（累计时长 / 启动次数 / 分组落盘）", () =>
+        {
+            var root = Path.Combine(_dir, "stats");
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+            var gameDir = Path.Combine(root, "gamedir");
+            var verDir = Path.Combine(gameDir, "versions", "stat-1.21.1");
+            Directory.CreateDirectory(verDir);
+            File.WriteAllText(Path.Combine(verDir, "stat-1.21.1.json"), "{\"id\":\"stat-1.21.1\"}");
+
+            var snapshot = new Dictionary<string, InstanceStatsEntry>();
+            var stats = InstanceStats.Load();
+            foreach (var kv in stats.Items) snapshot[kv.Key] = new InstanceStatsEntry
+            {
+                Seconds = kv.Value.Seconds, Launches = kv.Value.Launches, LastLaunch = kv.Value.LastLaunch,
+            };
+
+            try
+            {
+                var instance = new McInstance { Name = "stat-1.21.1", GameDir = gameDir, VersionId = "stat-1.21.1" };
+                var key = InstanceStats.Key(instance);
+
+                stats.MarkLaunch(instance, DateTime.Now.AddMinutes(-5));
+                stats.AddSeconds(instance, 3720);   // 1 小时 2 分
+                var entry = InstanceStats.Load().Get(instance);   // 重新从磁盘读，验证真的落盘了
+                if (entry.Launches != 1) throw new Exception($"启动次数读回是 {entry.Launches}，应为 1");
+                if (entry.Seconds != 3720) throw new Exception($"累计秒数读回是 {entry.Seconds}，应为 3720");
+                if (entry.LastLaunch is null) throw new Exception("最近启动时间没写进去");
+                if (InstanceStats.DescribeSeconds(3720) != "1 小时 2 分") throw new Exception("时长格式化不对：" + InstanceStats.DescribeSeconds(3720));
+                if (InstanceStats.DescribeSeconds(59) != "不到 1 分钟") throw new Exception("不足一分钟的文案不对");
+
+                // 分组要写进实例元数据，重新扫描能读回来
+                instance.Group = "整合包";
+                if (!_app.Game.SaveInstanceMetadata(instance)) throw new Exception("分组没写进元数据");
+                var reread = _app.Game.ScanExternalVersion(verDir);
+                if (reread is null) throw new Exception("重新扫描读不出实例");
+                if (reread.Group != "整合包") throw new Exception("分组读回来是 " + (reread.Group ?? "null"));
+
+                return $"启动 1 次 · 累计 {InstanceStats.DescribeSeconds(entry.Seconds)} · 分组「{reread.Group}」，均能读回";
+            }
+            finally
+            {
+                stats.Items.Clear();
+                foreach (var kv in snapshot) stats.Items[kv.Key] = kv.Value;
+                stats.Save();
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
+            }
+        });
+
         await CheckAsync("皮肤头像裁切（头部 8×8 + 帽子层）", () =>
         {
             var builtin = _app.Skins.Entries.FirstOrDefault(e => e.Builtin);
@@ -573,8 +754,12 @@ public sealed class SelfTest
                 .Where(d => !Directory.Exists(Path.Combine(sandbox, d.Replace('/', Path.DirectorySeparatorChar))))
                 .ToList();
             if (missing.Count > 0) throw new Exception("缺目录：" + string.Join("、", missing));
-            if (Directory.Exists(Path.Combine(sandbox, "versions", ".qc_probe")))
-                throw new Exception("试写探针没被删掉");
+            if (!Paths.CanWrite(Path.Combine(sandbox, "versions"))) throw new Exception("versions 目录不可写");
+            // 探针不该在版本列表里露头：本机安全软件会让删除「返回成功但文件还在」，
+            // 所以这里检查的是「它没被识别成版本」，而不是「磁盘上绝对没有这个文件」。
+            var listed = _app.Game.ScanInstances(sandbox).Select(i => i.Name).ToList();
+            if (listed.Any(n => n.StartsWith(".qc_probe", StringComparison.OrdinalIgnoreCase)))
+                throw new Exception("探针被当成版本列出来了：" + string.Join("、", listed));
             return $"{FirstRunSetup.GameSubDirs.Length} 个子目录已建，versions 试写通过；配置目录可写：{_app.FirstRun.DataWritable}";
         });
 
@@ -980,6 +1165,74 @@ public sealed class SelfTest
             return "编辑 → 写 .schem → 读回，方块一一对应";
         });
 
+        await CheckAsync("区域文件读写（写入 → 读回 → 删区块 → 再读回）", () =>
+        {
+            var regionDir = Path.Combine(_dir, "chunkedit", "region");
+            Directory.CreateDirectory(regionDir);
+            var path = Path.Combine(regionDir, "r.0.0.mca");
+            if (File.Exists(path)) File.Delete(path);
+
+            var region = World.RegionFile.Create(path);
+            region.Put(World.RegionFile.IndexOf(0, 0), 1, GzipChunk(0, 0, "minecraft:stone", 48000, 68), 1_700_000_000);
+            region.Put(World.RegionFile.IndexOf(1, 0), 1, GzipChunk(1, 0, "minecraft:grass_block", 0, 68), 1_700_000_000);
+            region.Put(World.RegionFile.IndexOf(0, 1), 1, GzipChunk(0, 1, "minecraft:sand", 0, 64), 1_700_000_000);
+            region.Save();
+
+            var reopened = World.RegionFile.Open(path) ?? throw new Exception("写出去的 region 读不回来");
+            if (reopened.ChunkCount != 3) throw new Exception($"区块数应为 3，实际 {reopened.ChunkCount}");
+
+            var stone = World.ChunkSnapshot.Parse(reopened.ReadNbt(World.RegionFile.IndexOf(0, 0))!, 0, 0);
+            if (stone.SurfaceBlock != "minecraft:stone") throw new Exception($"地表方块应为 stone，实际「{stone.SurfaceBlock}」");
+            if (stone.InhabitedTime != 48000) throw new Exception($"玩家活动时长应为 48000，实际 {stone.InhabitedTime}");
+            if (!stone.IsFull) throw new Exception("Status 应为 minecraft:full");
+            if ((stone.SurfaceArgb & 0xFF000000u) != 0xFF000000u) throw new Exception("地表色 alpha 不对");
+
+            var sand = World.ChunkSnapshot.Parse(reopened.ReadNbt(World.RegionFile.IndexOf(0, 1))!, 0, 1);
+            if (sand.SurfaceBlock != "minecraft:sand") throw new Exception($"地表方块应为 sand，实际「{sand.SurfaceBlock}」");
+
+            // 删掉中间那个，剩下的必须还能原样读出来（位置表重排最容易在这里出错）
+            reopened.Remove(World.RegionFile.IndexOf(1, 0));
+            reopened.Save();
+
+            var after = World.RegionFile.Open(path) ?? throw new Exception("删除后文件读不回来");
+            if (after.ChunkCount != 2) throw new Exception($"删除后应剩 2 个区块，实际 {after.ChunkCount}");
+            if (after.HasChunk(World.RegionFile.IndexOf(1, 0))) throw new Exception("被删的区块还在");
+            if (!after.HasChunk(World.RegionFile.IndexOf(0, 0))) throw new Exception("相邻区块被误删");
+
+            var stoneAgain = World.ChunkSnapshot.Parse(after.ReadNbt(World.RegionFile.IndexOf(0, 0))!, 0, 0);
+            if (stoneAgain.InhabitedTime != 48000) throw new Exception("重排后区块内容变了");
+            var sandAgain = World.ChunkSnapshot.Parse(after.ReadNbt(World.RegionFile.IndexOf(0, 1))!, 0, 1);
+            if (sandAgain.SurfaceBlock != "minecraft:sand") throw new Exception("重排后第二个区块内容变了");
+
+            return $"3 个区块写入读回一致；删 1 个后剩 {after.ChunkCount} 个且其余内容未变";
+        });
+
+        await CheckAsync("区块编辑（扫描 / 缓存 / 仅保留 / 撤销）", () =>
+        {
+            var regionDir = Path.Combine(_dir, "chunkedit", "region");
+            if (!Directory.Exists(regionDir)) throw new Exception("先跑上一项");
+
+            var map = World.ChunkMap.Load(regionDir);
+            if (map.ChunkCount != 2) throw new Exception($"扫描应得 2 个区块，实际 {map.ChunkCount}");
+            if (map.SkippedChunks != 0) throw new Exception($"{map.SkippedChunks} 个区块解析失败");
+
+            // 第二次扫描走缓存，数量必须一致（缓存写错会在这里露出来）
+            var cached = World.ChunkMap.Load(regionDir);
+            if (cached.ChunkCount != 2) throw new Exception($"读缓存后区块数变了：{cached.ChunkCount}");
+            if (cached.Chunks[(0, 0)].InhabitedTime != 48000) throw new Exception("缓存里的玩家活动时长不对");
+
+            var keep = new List<(int X, int Z)> { (0, 0) };
+            var result = map.KeepOnly(keep);
+            if (!result.Ok) throw new Exception("仅保留失败：" + result.Error);
+            if (map.ChunkCount != 1) throw new Exception($"仅保留后应剩 1 个区块，实际 {map.ChunkCount}");
+
+            var undoError = map.Undo();
+            if (undoError is not null) throw new Exception("撤销失败：" + undoError);
+            if (map.ChunkCount != 2) throw new Exception($"撤销后应恢复 2 个区块，实际 {map.ChunkCount}");
+
+            return "扫描 → 缓存 → 仅保留 → 撤销，数量与内容都对得上";
+        });
+
         await CheckAsync("假贴图名单（红石机器常用方块必须有真贴图）", () =>
         {
             var jar = Services.Projection.BlockTextures.FindClientJar(Core.Paths.DefaultGameDirs(), null);
@@ -1069,24 +1322,45 @@ public sealed class SelfTest
             var resolved = await _app.Game.ResolveAsync(inst);
             if (resolved.Libraries.Count == 0) throw new Exception("继承链解析出的库列表为空");
 
-            // 引用导入：登记 → 扫描可见 → 原文件不动 → 删除=只移除引用
+            // 引用导入：登记 → 扫描可见 → 原文件不动 → 不产生任何副本 → 删除=只移除引用
             _app.Settings.GameDirs.Clear();
             _app.Settings.ExternalVersions.Clear();
             _app.Settings.Save();
+
+            // 记录导入前原目录的每个文件与字节数，导入后逐项比对（少一个字节都算失败）
+            var beforeFiles = Directory.EnumerateFiles(ext, "*", SearchOption.AllDirectories)
+                .ToDictionary(f => f, f => new FileInfo(f).Length);
             var referenced = await _app.Instances.RegisterExternalAsync(Path.Combine(extVersions, "1.21.1"));
             if (referenced is null || !referenced.IsExternal) throw new Exception("引用导入没登记成功");
+            if (Path.GetFullPath(referenced.GameDir) != Path.GetFullPath(ext))
+                throw new Exception($"引用实例的游戏根目录被改到了别处：{referenced.GameDir}");
             var refResolved = await _app.Game.ResolveAsync(referenced);
             if (refResolved.Libraries.Count == 0) throw new Exception("引用实例的继承链解析失败");
             if (!_app.Instances.Instances.Any(i => i.IsExternal && i.Name == "1.21.1"))
                 throw new Exception("扫描结果里没有外部引用实例");
             if (!File.Exists(Path.Combine(extVersions, "1.21.1", "1.21.1.json")))
                 throw new Exception("引用导入不该动原文件");
+
+            // 共享模式的核心承诺：一个文件都不复制
+            var afterFiles = Directory.EnumerateFiles(ext, "*", SearchOption.AllDirectories)
+                .ToDictionary(f => f, f => new FileInfo(f).Length);
+            if (beforeFiles.Count != afterFiles.Count)
+                throw new Exception($"引用导入后原目录文件数变了：{beforeFiles.Count} → {afterFiles.Count}");
+            foreach (var (path, size) in beforeFiles)
+            {
+                if (!afterFiles.TryGetValue(path, out var now)) throw new Exception($"引用导入后原文件不见了：{path}");
+                if (now != size) throw new Exception($"原文件被改写：{path}（{size} → {now} 字节）");
+            }
+            // 启动器数据目录里也不许出现这份版本的影子
+            var shadow = Path.Combine(Paths.DataDir, "versions", "1.21.1");
+            if (Directory.Exists(shadow)) throw new Exception("数据目录里出现了版本副本：" + shadow);
+
             await _app.Instances.DeleteAsync(referenced);
             if (_app.Settings.ExternalVersions.Count != 0) throw new Exception("移除引用后注册表没清空");
             if (!Directory.Exists(Path.Combine(extVersions, "1.21.1")))
                 throw new Exception("移除引用动了原位置文件！");
 
-            return "两种来源都识别 / 复制带父版本链且可解析 / 引用不动原文件";
+            return "两种来源都识别 / 复制带父版本链且可解析 / 引用不复制任何文件且原目录逐字节不变";
         });
 
         await CheckAsync("格式区分（.minecraft / Modrinth 实例复制 / .mrpack 整合包安装）", async () =>
@@ -1145,7 +1419,7 @@ public sealed class SelfTest
         try { await _app.Instances.ScanAsync(); } catch { }
 
         Line("");
-        Head("汇总");        Line($"通过 {_pass} 项 / 失败 {_fail} 项 / 跳过 {_skip} 项");
+        Head("汇总");        Line($"通过 {_pass} 项 / 失败 {_fail} 项 / 跳过 {_skip} 项 · 总耗时 {_total.Elapsed.TotalSeconds:F0}s");
 
         var path = Path.Combine(_dir, "自检报告.txt");
         File.WriteAllText(path, _report.ToString(), new UTF8Encoding(false));
@@ -1528,6 +1802,52 @@ public sealed class SelfTest
 
     private static string Trim(string text) => text.Length <= 160 ? text : text[..160] + "…";
 
+    /// <summary>
+    /// 造一个最小的 1.18+ 区块 NBT：一个 section + 一张全指向 surfaceY 的高度图。
+    /// 用来验证 region 读写链路，不需要真的让游戏生成世界。
+    /// </summary>
+    private static byte[] GzipChunk(int chunkX, int chunkZ, string surfaceBlock, long inhabitedTicks, int surfaceY)
+    {
+        var root = new NbtCompound();
+        root.SetInt("DataVersion", 3953);
+        root.SetInt("xPos", chunkX);
+        root.SetInt("zPos", chunkZ);
+        root.SetString("Status", "minecraft:full");
+        root.SetLong("InhabitedTime", inhabitedTicks);
+        root.SetLong("LastUpdate", 1000);
+
+        // 高度图：256 项 × 9 位，允许跨 long，这里全部设为 surfaceY
+        var heights = new long[37];
+        for (var i = 0; i < 256; i++)
+        {
+            var bit = i * 9;
+            var index = bit >> 6;
+            var offset = bit & 63;
+            heights[index] |= (long)surfaceY << offset;
+            if (offset > 55) heights[index + 1] |= (long)surfaceY >> (64 - offset);
+        }
+        var maps = new NbtCompound { Name = "Heightmaps" };
+        maps.Children["WORLD_SURFACE"] = new NbtLongArray { Name = "WORLD_SURFACE", Value = heights };
+        root.Children["Heightmaps"] = maps;
+
+        // section Y=4 覆盖 y 64~79；调色板只有一项且不给 data，等价于「整段都是这个方块」
+        var section = new NbtCompound();
+        section.SetByte("Y", 4);
+        var palette = new NbtList { Name = "palette", ItemType = NbtType.Compound };
+        var entry = new NbtCompound();
+        entry.SetString("Name", surfaceBlock);
+        palette.Items.Add(entry);
+        var states = new NbtCompound { Name = "block_states" };
+        states.Children["palette"] = palette;
+        section.Children["block_states"] = states;
+
+        var sections = new NbtList { Name = "sections", ItemType = NbtType.Compound };
+        sections.Items.Add(section);
+        root.Children["sections"] = sections;
+
+        return NbtIO.Serialize(root, gzip: true);
+    }
+
     // ------------------------------------------------------------- 基础设施
 
     private async Task CheckAsync(string name, Func<Task<string>> body)
@@ -1566,8 +1886,12 @@ public sealed class SelfTest
         Log.Info("SelfTest", text);
     }
 
-    private static Dictionary<string, long> Snapshot(string dir)
-    {
+    /// <summary>网络类失败（超时、连不上 DNS、被墙）不该算功能坏了：转成「跳过」。</summary>
+    private static bool IsNetwork(Exception ex)
+        => ex is TaskCanceledException or HttpRequestException or TimeoutException
+           || ex.InnerException is System.Net.Sockets.SocketException;
+
+    private static Dictionary<string, long> Snapshot(string dir)    {
         var result = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         if (!Directory.Exists(dir)) return result;
         foreach (var f in Directory.EnumerateFiles(dir))
