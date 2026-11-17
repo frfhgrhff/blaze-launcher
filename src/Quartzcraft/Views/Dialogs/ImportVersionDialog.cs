@@ -117,36 +117,36 @@ public sealed class ImportVersionDialog : DialogBase
 
         // ---- 第二步 UI（先隐藏）----
         _modePanel.Children.Add(_modeSummary);
-        _copyTitle = SectionTitle("复制到本启动器目录");
-        _modePanel.Children.Add(_copyTitle);
-        _copyCard = BuildModeCard(
-            Ico.Library,
-            "复制一份到启动器",
-            "把版本文件夹（以及它继承的父版本）复制到下面选定的游戏目录；缺失的库文件与资源会在启动时自动下载补齐。",
-            isPrimary: true);
-        _copyCard.Click += async (_, _) => await RunImportAsync(copy: true);
-        _modePanel.Children.Add(_copyCard);
-        _modePanel.Children.Add(Field("复制到哪个游戏目录", _targetDirBox, "版本会放进该目录的 versions 文件夹下。"));
-        foreach (var dir in _app.Settings.GameDirs) _targetDirBox.Items.Add(dir);
-        if (_targetDirBox.ItemCount > 0) _targetDirBox.SelectedIndex = 0;
-
-        _refTitle = SectionTitle("引用原位置");
+        _refTitle = SectionTitle("共享（推荐）");
         _modePanel.Children.Add(_refTitle);
         _refCard = BuildModeCard(
             Ico.Link,
-            "引用原位置（不复制文件）",
-            "版本留在原地，启动器直接从原目录启动它；启动、存档、模组、设置等一切修改都发生在原位置，方便继续用其他启动器管理同一份游戏。",
-            isPrimary: false);
+            "共享这份版本，不复制文件",
+            "启动器直接使用原位置的这一份版本，不额外占用空间；存档、模组、配置也都留在原位置，其他启动器可以继续用同一份。",
+            isPrimary: true);
         _refCard.Click += async (_, _) => await RunImportAsync(copy: false);
         _modePanel.Children.Add(_refCard);
         _refHint = new TextBlock
         {
-            Text = "提示：引用模式下删除实例只会移除引用，不会动原位置的任何文件。",
+            Text = "删除共享实例只会移除引用，原位置的文件一个都不会动。",
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
         };
         _modePanel.Children.Add(_refHint);
+
+        _copyTitle = SectionTitle("或者复制一份");
+        _modePanel.Children.Add(_copyTitle);
+        _copyCard = BuildModeCard(
+            Ico.Library,
+            "复制为独立副本",
+            "把版本文件夹（含它继承的父版本）复制到下面选定的游戏目录，会多占一份空间，但和原位置互不影响。",
+            isPrimary: false);
+        _copyCard.Click += async (_, _) => await RunImportAsync(copy: true);
+        _modePanel.Children.Add(_copyCard);
+        _modePanel.Children.Add(Field("复制到哪个游戏目录", _targetDirBox, "版本会放进该目录的 versions 文件夹下。"));
+        foreach (var dir in _app.Settings.GameDirs) _targetDirBox.Items.Add(dir);
+        if (_targetDirBox.ItemCount > 0) _targetDirBox.SelectedIndex = 0;
 
         // 整合包专用安装卡片（只有选了 .mrpack 才显示）
         _packCard = BuildModeCard(
@@ -341,7 +341,7 @@ public sealed class ImportVersionDialog : DialogBase
             }
             else
             {
-                _status.Text = "这个文件夹里没有找到任何版本（需要 versions/<名字>/<名字>.json 结构，或选 .mrpack 整合包文件）。";
+                _status.Text = "没有找到任何版本（需要 versions/<名字>/<名字>.json 结构，或选 .mrpack 文件）。";
                 _importButton!.IsEnabled = false;
                 return;
             }

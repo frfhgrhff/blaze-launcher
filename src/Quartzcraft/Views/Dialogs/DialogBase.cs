@@ -101,7 +101,28 @@ public abstract class DialogBase : Window
                     Duration = TimeSpan.FromMilliseconds(150),
                 },
             };
-            Avalonia.Threading.Dispatcher.UIThread.Post(() => Opacity = 1, Avalonia.Threading.DispatcherPriority.Render);
+            // 内容再轻微上浮 + 放大一点点：只有整窗淡入的话，弹窗像「凭空出现」，
+            // 加这一下能明确告诉眼睛「它从下面长出来了」，也不至于晃眼。
+            var surface = Content as Control;
+            if (surface is not null)
+            {
+                surface.Transitions = new Avalonia.Animation.Transitions
+                {
+                    new Avalonia.Animation.TransformOperationsTransition
+                    {
+                        Property = RenderTransformProperty,
+                        Duration = TimeSpan.FromMilliseconds(200),
+                        Easing = new Avalonia.Animation.Easings.CubicEaseOut(),
+                    },
+                };
+                surface.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateY(10px) scale(0.985)");
+            }
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                Opacity = 1;
+                if (surface is not null)
+                    surface.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateY(0px) scale(1)");
+            }, Avalonia.Threading.DispatcherPriority.Render);
         };
 
         KeyDown += (_, e) =>

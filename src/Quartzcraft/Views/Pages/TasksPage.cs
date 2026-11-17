@@ -18,7 +18,7 @@ public sealed class TasksPage : PageBase
     private readonly ProgressBar _bar = new() { Height = 6, Minimum = 0, Maximum = 100 };
     private readonly TextBlock _empty = new()
     {
-        Text = "还没有下载任务。在「资源下载」里装点什么，或者去「实例库」安装一个版本。",
+        Text = "没有进行中的下载任务",
         FontSize = 12.5,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
@@ -33,13 +33,7 @@ public sealed class TasksPage : PageBase
     {
         var top = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var header = new StackPanel { Spacing = 2 };
-        header.Children.Add(new TextBlock { Text = "下载任务", FontSize = 20, FontWeight = FontWeight.Bold });
-        header.Children.Add(new TextBlock
-        {
-            Text = "游戏文件、模组、整合包、服务端都汇总在这里。",
-            FontSize = 12,
-            Foreground = Ui.Res("TextMutedBrush"),
-        });
+        header.Children.Add(new TextBlock { Text = "下载任务", FontSize = 21, FontWeight = FontWeight.SemiBold });
         top.Children.Add(header);
 
         var actions = new StackPanel

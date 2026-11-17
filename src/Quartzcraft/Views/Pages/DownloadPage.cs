@@ -70,14 +70,7 @@ public sealed class DownloadPage : PageBase
     {
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var titles = new StackPanel { Spacing = 2 };
-        titles.Children.Add(new TextBlock { Text = "资源下载", FontSize = 20, FontWeight = FontWeight.Bold });
-        titles.Children.Add(new TextBlock
-        {
-            Text = "模组、整合包、资源包、光影走 Modrinth；地图与投影走 CurseForge 镜像，都不需要自己配 Key。",
-            FontSize = 12,
-            Foreground = Ui.Res("TextMutedBrush"),
-            TextWrapping = TextWrapping.Wrap,
-        });
+        titles.Children.Add(new TextBlock { Text = "资源下载", FontSize = 21, FontWeight = FontWeight.SemiBold });
         header.Children.Add(titles);
 
         _cartButton = new Button
@@ -283,8 +276,7 @@ public sealed class DownloadPage : PageBase
         _list.Children.Clear();
         if (items.Count == 0)
         {
-            _list.Children.Add(Ui.EmptyState(Ico.StarLine, "收藏夹是空的",
-                "在资源列表里点星标就能收藏，换电脑时收藏夹会跟着数据目录走。"));
+            _list.Children.Add(Ui.EmptyState(Ico.StarLine, "收藏夹是空的", null));
             _status.Text = "共 0 个收藏";
             return;
         }

@@ -25,8 +25,8 @@ public sealed class ImportGameDialog : DialogBase
     private readonly AppServices _app;
     private readonly TextBox _path = new() { Watermark = "选择 .minecraft 或整合包目录", MinHeight = 34 };
     private readonly TextBlock _detect = new() { FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap };
-    private readonly RadioButton _copy = new() { Content = "复制到本启动器目录", IsChecked = true, FontSize = 12.5 };
-    private readonly RadioButton _link = new() { Content = "引用原位置（改动都保存在原目录）", FontSize = 12.5 };
+    private readonly RadioButton _copy = new() { Content = "复制一份到本启动器（多占一份空间）", IsChecked = false, FontSize = 12.5 };
+    private readonly RadioButton _link = new() { Content = "共享（引用原位置，不复制文件）", IsChecked = true, FontSize = 12.5 };
     private readonly ProgressBar _bar = new() { IsIndeterminate = true, IsVisible = false, Height = 5 };
 
     public bool Succeeded { get; private set; }

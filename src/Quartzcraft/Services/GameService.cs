@@ -81,13 +81,28 @@ public sealed class GameService
         instance.VersionId = ResolveGameVersion(gameDir, instance.VersionId, instance.InheritsFrom) ?? instance.VersionId;
 
         var metaPath = instance.InstanceFile;
+        var fallbackMetaPath = Paths.ExternalMetaFile(dir);
+        if (!File.Exists(metaPath))
+        {
+            // 共享实例在原目录不可写时，元数据存在数据目录；优先读那里，原目录保持干净
+            if (File.Exists(fallbackMetaPath)) metaPath = fallbackMetaPath;
+        }
         if (File.Exists(metaPath))
         {
             var meta = Json.Load<InstanceMetadata>(metaPath);
+            // 原目录里那份可能是别人写的空壳 / 只读的旧文件：读出来没有效内容就换备用那份
+            if ((meta is null || string.IsNullOrWhiteSpace(meta.DisplayName)) &&
+                !string.Equals(metaPath, fallbackMetaPath, StringComparison.OrdinalIgnoreCase) &&
+                File.Exists(fallbackMetaPath))
+            {
+                var alt = Json.Load<InstanceMetadata>(fallbackMetaPath);
+                if (alt is not null && !string.IsNullOrWhiteSpace(alt.DisplayName)) meta = alt;
+            }
             if (meta is not null)
             {
                 instance.DisplayName = meta.DisplayName;
                 instance.Description = meta.Description;
+                instance.Group = string.IsNullOrWhiteSpace(meta.Group) ? null : meta.Group.Trim();
                 instance.IconPath = string.IsNullOrEmpty(meta.Icon) ? null : Path.Combine(dir, meta.Icon);
                 instance.BackgroundImage = string.IsNullOrEmpty(meta.Background) ? null : Path.Combine(dir, meta.Background);
                 instance.JavaPath = meta.JavaPath;
@@ -458,11 +473,14 @@ public sealed class GameService
     public bool SaveInstanceMetadata(McInstance instance)
     {
         var dir = instance.Dir;
-        Directory.CreateDirectory(dir);
+        // 共享实例的原目录可能是只读的（别的启动器建的），建目录失败不该让整个保存挂掉
+        try { Directory.CreateDirectory(dir); }
+        catch (Exception ex) { Log.Info("Instances", $"建实例目录失败（{ex.GetType().Name}），继续尝试写元数据"); }
         var meta = new InstanceMetadata
         {
             DisplayName = instance.DisplayName,
             Description = instance.Description,
+            Group = instance.Group,
             Icon = instance.IconPath is not null && Paths.IsSubPath(dir, instance.IconPath) ? Path.GetRelativePath(dir, instance.IconPath) : null,
             Background = instance.BackgroundImage is not null && Paths.IsSubPath(dir, instance.BackgroundImage) ? Path.GetRelativePath(dir, instance.BackgroundImage) : null,
             JavaPath = instance.JavaPath,
@@ -474,7 +492,14 @@ public sealed class GameService
             GameArgs = instance.GameArgsOverride,
             LastLaunched = instance.LastModified,
         };
-        return Json.Save(instance.InstanceFile, meta);
+        var saved = Json.Save(instance.InstanceFile, meta);
+        if (saved) return true;
+        // 共享实例：原目录可能被别的启动器占着 / 设成只读，quartzcraft.json 写不进去。
+        // 这时把元数据存到数据目录，界面上的设置照样能保存，原目录也保持干净。
+        if (!instance.IsExternal) return false;
+        Log.Warn("Instances", $"原目录不可写，实例元数据改存数据目录：{dir}");
+        try { Directory.CreateDirectory(Paths.ExternalMetaDir); } catch { }
+        return Json.Save(Paths.ExternalMetaFile(dir), meta);
     }
 
     public static void SetModEnabled(McInstance instance, string fileName, bool enabled)

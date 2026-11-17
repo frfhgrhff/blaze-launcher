@@ -9,32 +9,32 @@ namespace Quartzcraft;
 /// <summary>配色与设计令牌。深色为默认，浅色作为变体；强调色可由设置覆盖。</summary>
 public static class Palettes
 {
-    public static readonly Color Emerald = Color.Parse("#3CC98C");
+    public static readonly Color Emerald = Color.Parse("#4C9A7C");
 
-    public static readonly Color Ink = Color.Parse("#0B0F0D");
-    public static readonly Color InkPanel = Color.Parse("#111613");
-    public static readonly Color InkPanel2 = Color.Parse("#161C19");
-    public static readonly Color InkElevated = Color.Parse("#1C2420");
-    public static readonly Color InkBorder = Color.Parse("#24302B");
-    public static readonly Color InkBorderSoft = Color.Parse("#1B2622");
-    public static readonly Color TextPrimary = Color.Parse("#EDF5F1");
-    public static readonly Color TextSecondary = Color.Parse("#9BAEA5");
-    public static readonly Color TextMuted = Color.Parse("#65756E");
+    public static readonly Color Ink = Color.Parse("#0E1013");
+    public static readonly Color InkPanel = Color.Parse("#13161A");
+    public static readonly Color InkPanel2 = Color.Parse("#171B1F");
+    public static readonly Color InkElevated = Color.Parse("#1D2227");
+    public static readonly Color InkBorder = Color.Parse("#2A3037");
+    public static readonly Color InkBorderSoft = Color.Parse("#1F242A");
+    public static readonly Color TextPrimary = Color.Parse("#E8ECEF");
+    public static readonly Color TextSecondary = Color.Parse("#97A1AA");
+    public static readonly Color TextMuted = Color.Parse("#66707A");
 
-    public static readonly Color Paper = Color.Parse("#F4F7F5");
+    public static readonly Color Paper = Color.Parse("#F2F4F6");
     public static readonly Color PaperPanel = Color.Parse("#FFFFFF");
-    public static readonly Color PaperPanel2 = Color.Parse("#F7FAF8");
+    public static readonly Color PaperPanel2 = Color.Parse("#FAFBFC");
     public static readonly Color PaperElevated = Color.Parse("#FFFFFF");
-    public static readonly Color PaperBorder = Color.Parse("#E2EAE6");
-    public static readonly Color PaperBorderSoft = Color.Parse("#EEF4F1");
-    public static readonly Color PaperTextPrimary = Color.Parse("#12201A");
-    public static readonly Color PaperTextSecondary = Color.Parse("#5A6E65");
-    public static readonly Color PaperTextMuted = Color.Parse("#8C9E96");
+    public static readonly Color PaperBorder = Color.Parse("#DEE3E8");
+    public static readonly Color PaperBorderSoft = Color.Parse("#EBEFF2");
+    public static readonly Color PaperTextPrimary = Color.Parse("#14181C");
+    public static readonly Color PaperTextSecondary = Color.Parse("#57616B");
+    public static readonly Color PaperTextMuted = Color.Parse("#8A939C");
 
-    public static readonly Color Danger = Color.Parse("#FF6B6B");
-    public static readonly Color Warning = Color.Parse("#F2B34B");
-    public static readonly Color Success = Color.Parse("#3CC98C");
-    public static readonly Color Info = Color.Parse("#4A9DFF");
+    public static readonly Color Danger = Color.Parse("#E5544B");
+    public static readonly Color Warning = Color.Parse("#D99A2B");
+    public static readonly Color Success = Color.Parse("#3E9E6E");
+    public static readonly Color Info = Color.Parse("#4C8DF6");
 
     // ---- 便捷静态属性（供代码里直接使用）
     public static IBrush PanelBrush => Get("PanelBrush", InkPanel);
@@ -72,9 +72,9 @@ public static class ThemeInit
         var r = app.Resources;
 
         // 圆角等与主题无关的令牌
-        r["RadiusSm"] = new CornerRadius(8);
-        r["RadiusMd"] = new CornerRadius(14);
-        r["RadiusLg"] = new CornerRadius(20);
+        r["RadiusSm"] = new CornerRadius(5);
+        r["RadiusMd"] = new CornerRadius(9);
+        r["RadiusLg"] = new CornerRadius(12);
         r["RadiusPill"] = new CornerRadius(999);
 
         // 关键：Avalonia 的默认（无变体）资源键查找优先级高于 ThemeDictionaries，
@@ -156,8 +156,8 @@ public static class ThemeInit
         var r = app.Resources;
         r["AccentColor"] = color;
         r["AccentBrush"] = new ImmutableSolidColorBrush(color);
-        r["AccentBrushSoft"] = new ImmutableSolidColorBrush(color, 0.18);
-        r["AccentBrushSofter"] = new ImmutableSolidColorBrush(color, 0.09);
+        r["AccentBrushSoft"] = new ImmutableSolidColorBrush(color, 0.13);
+        r["AccentBrushSofter"] = new ImmutableSolidColorBrush(color, 0.07);
         r["AccentBrushStrong"] = new ImmutableSolidColorBrush(Services.ThemeService.Darken(color, 0.18));
 
         // 相对亮度：> 0.55 的强调色配深色文字，否则配白字

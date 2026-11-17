@@ -1,0 +1,63 @@
+; Blaze Launcher 安装包脚本（Inno Setup 6）
+; 编译：ISCC.exe packaging\BlazeLauncher.iss
+; 输出：dist\Blaze-Launcher-<版本>-setup.exe
+;
+; 设计要点：
+;  · 装到「当前用户」目录（%LOCALAPPDATA%\Blaze Launcher），不需要管理员权限，不弹 UAC。
+;  · 安装后的文件不带「来自网络」的阻止标记，之后双击快捷方式不会再问「未知发布者」。
+;  · 卸载不碰「Blaze Data」和 .minecraft，玩家的存档不会丢。
+
+#define MyAppName "Blaze Launcher"
+#define MyAppVersion "2.0.7"
+#define MyAppPublisher "Blaze Launcher"
+#define MyAppExeName "BlazeLauncher.exe"
+
+[Setup]
+AppId={{8D1C3F7A-4B2E-4C8A-9F31-7D5E2A6B0C41}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+DefaultDirName={localappdata}\{#MyAppName}
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+OutputDir=..\dist
+OutputBaseFilename=Blaze-Launcher-{#MyAppVersion}-setup
+SetupIconFile=..\src\Quartzcraft\Assets\blaze.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName={#MyAppName} {#MyAppVersion}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+VersionInfoVersion=2.0.7.0
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} 安装程序
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
+CloseApplications=no
+AllowNoIcons=yes
+
+[Languages]
+Name: "chs"; MessagesFile: "ChineseSimplified.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："; Flags: checkedonce
+
+[Files]
+Source: "..\dist\Blaze Launcher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "解除锁定.cmd,*.pdb,*.log"
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
+Name: "{group}\使用说明"; Filename: "{app}\使用说明.txt"
+Name: "{group}\卸载 {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; 只清掉安装时可能残留的空目录，桌面/开始菜单快捷方式由 Inno 自动清理
+Type: filesandordirs; Name: "{app}\Assets"

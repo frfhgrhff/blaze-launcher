@@ -297,6 +297,7 @@ public sealed class InstanceManager
         var full = Path.GetFullPath(versionDir);
         _app.Settings.ExternalVersions.RemoveAll(p => Path.GetFullPath(p ?? "") == full);
         _app.Settings.Save();
+        try { File.Delete(Paths.ExternalMetaFile(full)); } catch { }
         await ScanAsync(ct);
     }
 

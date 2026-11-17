@@ -47,7 +47,9 @@ public sealed class WorldService
         var result = new List<WorldInfo>();
         foreach (var baseDir in dirs)
         {
-            foreach (var worldDir in Directory.EnumerateDirectories(baseDir))
+            // 以「.」开头的目录是启动器自己放的（.qc-backups 世界备份等），不能当成存档列出来
+            foreach (var worldDir in Directory.EnumerateDirectories(baseDir)
+                         .Where(d => !Path.GetFileName(d).StartsWith('.')))
             {
                 try
                 {
@@ -202,6 +204,68 @@ public sealed class WorldService
         Directory.CreateDirectory(dest);
         foreach (var f in Directory.EnumerateFiles(src)) File.Copy(f, Path.Combine(dest, Path.GetFileName(f)), true);
         foreach (var d in Directory.EnumerateDirectories(src)) CopyDir(d, Path.Combine(dest, Path.GetFileName(d)));
+    }
+}
+
+/// <summary>
+/// 世界备份：把整个存档目录压成 zip 放到 saves/.qc-backups 下。
+/// 还原前会先把当前存档再备份一次，压坏了也能退回去。
+/// </summary>
+public static class WorldBackups
+{
+    public static string Folder(string worldDir) =>
+        Path.Combine(Path.GetDirectoryName(worldDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))!, ".qc-backups");
+
+    public static string Create(string worldDir, string? suffix = null)
+    {
+        var name = Path.GetFileName(worldDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var dir = Folder(worldDir);
+        Directory.CreateDirectory(dir);
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        var file = Path.Combine(dir, $"{name}-{stamp}{(string.IsNullOrEmpty(suffix) ? "" : "-" + suffix)}.zip");
+        System.IO.Compression.ZipFile.CreateFromDirectory(worldDir, file,
+            System.IO.Compression.CompressionLevel.Optimal, false);
+        return file;
+    }
+
+    public static List<FileInfo> List(string worldDir)
+    {
+        try
+        {
+            var dir = Folder(worldDir);
+            if (!Directory.Exists(dir)) return new List<FileInfo>();
+            return Directory.EnumerateFiles(dir, "*.zip")
+                .Select(f => new FileInfo(f))
+                .OrderByDescending(f => f.LastWriteTime)
+                .ToList();
+        }
+        catch { return new List<FileInfo>(); }
+    }
+
+    /// <summary>还原：先把当前存档备份成「-还原前」，“移开 → 解压 → 删临时”，失败自动退回。</summary>
+    public static void Restore(string zipPath, string worldDir)
+    {
+        if (!File.Exists(zipPath)) throw new FileNotFoundException("备份文件不存在", zipPath);
+        if (!Directory.Exists(worldDir)) throw new DirectoryNotFoundException("存档目录不存在：" + worldDir);
+
+        Create(worldDir, "还原前");
+        var temp = worldDir + ".restoring-" + Guid.NewGuid().ToString("N")[..6];
+        try
+        {
+            Directory.Move(worldDir, temp);
+            System.IO.Compression.ZipFile.ExtractToDirectory(zipPath, worldDir);
+            try { Directory.Delete(temp, true); } catch { }
+        }
+        catch
+        {
+            try
+            {
+                if (Directory.Exists(worldDir)) Directory.Delete(worldDir, true);
+                if (Directory.Exists(temp)) Directory.Move(temp, worldDir);
+            }
+            catch { }
+            throw;
+        }
     }
 }
 

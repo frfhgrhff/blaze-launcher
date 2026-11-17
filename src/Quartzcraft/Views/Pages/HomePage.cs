@@ -49,13 +49,7 @@ public sealed class HomePage : PageBase
 
         var panel = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(28, 8, 28, 12) };
         var left = new StackPanel { Spacing = 2 };
-        left.Children.Add(new TextBlock { Text = Greeting(), FontSize = 22, FontWeight = FontWeight.Bold });
-        left.Children.Add(new TextBlock
-        {
-            Text = "选择实例后即可一键启动，所有数据都保存在本机。",
-            FontSize = 12.5,
-            Foreground = Ui.Res("TextSecondaryBrush"),
-        });
+        left.Children.Add(new TextBlock { Text = Greeting(), FontSize = 21, FontWeight = FontWeight.SemiBold });
         panel.Children.Add(left);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
@@ -131,12 +125,12 @@ public sealed class HomePage : PageBase
         var recent = App.Recent.Recent.ToList();
         if (pinned.Count > 0)
         {
-            _root.Children.Add(SectionHeader("固定到首页", "长按卡片下方的心形即可固定"));
+            _root.Children.Add(SectionHeader("固定到首页"));
             _root.Children.Add(BuildRecentRow(pinned));
         }
         if (recent.Count > 0)
         {
-            _root.Children.Add(SectionHeader("最近游玩", "实例 / 世界 / 服务器都会自动记录"));
+            _root.Children.Add(SectionHeader("最近游玩"));
             _root.Children.Add(BuildRecentRow(recent.Take(6).ToList()));
         }
 
@@ -147,17 +141,6 @@ public sealed class HomePage : PageBase
         _root.Children.Add(await BuildScreenshotCenterAsync(instances));
 
         _root.Children.Add(BuildCalendar());
-
-        if (instances.Count == 0)
-        {
-            _root.Children.Add(Ui.Card(Ui.EmptyState(Ico.Cube, "还没有任何实例",
-                "去「实例库」创建一个原版或 Fabric / Forge / NeoForge 实例，或者把实例文件夹添加到启动器。",
-                "前往实例库", _ => Shell.Navigate(NavKey.Instances))));
-        }
-        else
-        {
-            _root.Children.Add(BuildTips());
-        }
     }
 
     /// <summary>Java 是后台探测的，探测完成后单独刷新统计卡，避免「Java 运行时 0」一直挂着。</summary>
@@ -169,48 +152,6 @@ public sealed class HomePage : PageBase
             _statsHost.Children.Clear();
             _statsHost.Children.Add(BuildStats(App.Instances.Instances));
         });
-    }
-
-    /// <summary>底部提示：把新手最容易踩的三个坑直接写出来，顺便补齐页面下方的视觉留白。</summary>
-    private Control BuildTips()
-    {
-        var card = Ui.Card(new StackPanel { Spacing = 12 });
-        var body = (StackPanel)card.Child!;
-        body.Children.Add(new TextBlock { Text = "上手提示", FontSize = 13, FontWeight = FontWeight.SemiBold });
-
-        var tips = new (string Icon, string Title, string Text)[]
-        {
-            (Ico.Java, "Java 版本要对得上", "1.20.5 之后需要 Java 21，1.17~1.20.4 需要 Java 17。设置里可以指定具体路径，不必改系统环境变量。"),
-            (Ico.Memory, "内存别一把梭", "给 4~8 GB 通常就够；分配过大反而会让 GC 停顿变长。实例设置里可以单独覆盖。"),
-            (Ico.Trend, "升级前先迁移", "实例库右上角「升级」会自动装新版本并把世界、配置、模组复制过去，旧实例原样保留。"),
-        };
-        foreach (var (icon, title, text) in tips)
-        {
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
-            var badge = new Border
-            {
-                Width = 30,
-                Height = 30,
-                CornerRadius = new CornerRadius(9),
-                Background = Ui.Res("Panel2Brush"),
-                VerticalAlignment = VerticalAlignment.Top,
-                Child = Ui.Icon(icon, 15, "TextSecondaryBrush"),
-            };
-            row.Children.Add(badge);
-            var stack = new StackPanel { Spacing = 2, Margin = new Thickness(12, 0, 0, 0) };
-            stack.Children.Add(new TextBlock { Text = title, FontSize = 12.5, FontWeight = FontWeight.SemiBold });
-            stack.Children.Add(new TextBlock
-            {
-                Text = text,
-                FontSize = 11.5,
-                Foreground = Ui.Res("TextMutedBrush"),
-                TextWrapping = TextWrapping.Wrap,
-            });
-            Grid.SetColumn(stack, 1);
-            row.Children.Add(stack);
-            body.Children.Add(row);
-        }
-        return card;
     }
 
     /// <summary>目录体检没通过时把原因摊开说，别让用户只看到「安装失败」四个字。</summary>
@@ -255,13 +196,16 @@ public sealed class HomePage : PageBase
         return Ui.Card(body);
     }
 
-    private Control SectionHeader(string title, string hint)
+    private Control SectionHeader(string title, string? hint = null)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 8, 2, 0) };
-        grid.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeight.SemiBold });
-        var h = new TextBlock { Text = hint, FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(h, 1);
-        grid.Children.Add(h);
+        grid.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeight.SemiBold });
+        if (!string.IsNullOrWhiteSpace(hint))
+        {
+            var h = new TextBlock { Text = hint, FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(h, 1);
+            grid.Children.Add(h);
+        }
         return grid;
     }
 
@@ -274,9 +218,9 @@ public sealed class HomePage : PageBase
         var card = new Border
         {
             Classes = { "card" },
-            Padding = new Thickness(20),
-            CornerRadius = new CornerRadius(20),
-            MinHeight = 232,
+            Padding = new Thickness(18),
+            CornerRadius = new CornerRadius(11),
+            MinHeight = 200,
             ClipToBounds = true,
         };
         // 列定义必须大写 Auto：写成 "auto" 不被解析，第二列会按 0 宽处理。
@@ -286,13 +230,26 @@ public sealed class HomePage : PageBase
         var left = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         if (instance is null)
         {
-            left.Children.Add(new TextBlock { Text = "准备出发", FontSize = 30, FontWeight = FontWeight.Bold });
-            left.Children.Add(new TextBlock
+            left.Children.Add(new TextBlock { Text = "没有可启动的实例", FontSize = 22, FontWeight = FontWeight.SemiBold });
+            var make = new Button
             {
-                Text = "还没有可启动的实例。创建一个吧。",
-                FontSize = 13,
-                Foreground = Ui.Res("TextSecondaryBrush"),
-            });
+                Classes = { "primary" },
+                Padding = new Thickness(18, 10),
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 7,
+                    Children =
+                    {
+                        Ui.Icon(Ico.Plus, 14, "TextPrimaryBrush"),
+                        new TextBlock { Text = "新建实例", FontSize = 13, VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.White },
+                    },
+                },
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 8, 0, 0),
+            };
+            make.Click += (_, _) => Shell.Navigate(NavKey.Instances);
+            left.Children.Add(make);
         }
         else
         {
@@ -373,9 +330,9 @@ public sealed class HomePage : PageBase
 
         var art = new Border
         {
-            Width = 180,
-            Height = 190,
-            CornerRadius = new CornerRadius(18),
+            Width = 160,
+            Height = 170,
+            CornerRadius = new CornerRadius(10),
             Background = Ui.Res("Panel2Brush"),
             BorderBrush = Ui.Res("BorderBrushSoft"),
             BorderThickness = new Thickness(1),
@@ -405,43 +362,41 @@ public sealed class HomePage : PageBase
             return new Image { Source = iconBmp, Stretch = Stretch.Uniform, Margin = new Thickness(18) };
 
         // 默认：像素水晶渲染
-        var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Spacing = 10 };
+        var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
         var badge = new Border
         {
-            Width = 96,
-            Height = 96,
-            CornerRadius = new CornerRadius(28),
-            Background = Ui.Res("AccentBrushSofter"),
-            Child = Ui.Icon(Ico.Cube, 46, "AccentBrush"),
+            Width = 84,
+            Height = 84,
+            CornerRadius = new CornerRadius(20),
+            Background = Ui.Res("Panel2Brush"),
+            Child = Ui.Icon(Ico.Cube, 40, "TextSecondaryBrush"),
         };
         panel.Children.Add(badge);
-        panel.Children.Add(new TextBlock { Text = instance is null ? "Blaze Launcher" : (instance.JarText()), HorizontalAlignment = HorizontalAlignment.Center, Classes = { "faint" } });
         return panel;
     }
 
     private Control BuildQuickActions()
     {
-        var panel = new StackPanel { Spacing = 12, VerticalAlignment = VerticalAlignment.Stretch };
-        panel.Children.Add(QuickAction(Ico.Install, "安装版本", "原版 / Fabric / Forge / 快照", () => Shell.OnAddGame(null, new Avalonia.Interactivity.RoutedEventArgs())));
-        panel.Children.Add(QuickAction(Ico.Server, "本地服务器", "一键创建并管理服务端", () => Shell.Navigate(NavKey.Server)));
-        panel.Children.Add(QuickAction(Ico.Users, "陶瓦联机", "和好友一起玩，无需公网 IP", () => Shell.Navigate(NavKey.Link)));
+        var panel = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Stretch };
+        panel.Children.Add(QuickAction(Ico.Install, "安装版本", () => Shell.OnAddGame(null, new Avalonia.Interactivity.RoutedEventArgs())));
+        panel.Children.Add(QuickAction(Ico.Server, "本地服务器", () => Shell.Navigate(NavKey.Server)));
+        panel.Children.Add(QuickAction(Ico.Users, "陶瓦联机", () => Shell.Navigate(NavKey.Link)));
         return panel;
     }
 
-    private Control QuickAction(string icon, string title, string subtitle, Action onClick)
+    private Control QuickAction(string icon, string title, Action onClick)
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 11 };
         panel.Children.Add(new Border
         {
-            Width = 40,
-            Height = 40,
-            CornerRadius = new CornerRadius(12),
-            Background = Ui.Res("AccentBrushSofter"),
-            Child = Ui.Icon(icon, 19, "AccentBrush"),
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(8),
+            Background = Ui.Res("Panel2Brush"),
+            Child = Ui.Icon(icon, 17, "TextSecondaryBrush"),
         });
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.SemiBold });
-        text.Children.Add(new TextBlock { Text = subtitle, FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") });
+        text.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.Medium });
         panel.Children.Add(text);
 
         var border = new Border { Classes = { "card", "hovercard" }, Child = panel, Padding = new Thickness(14) };
@@ -476,9 +431,9 @@ public sealed class HomePage : PageBase
         {
             Width = 34,
             Height = 34,
-            CornerRadius = new CornerRadius(10),
-            Background = Ui.Res("AccentBrushSofter"),
-            Child = Ui.Icon(icon, 17, "AccentBrush"),
+            CornerRadius = new CornerRadius(8),
+            Background = Ui.Res("Panel2Brush"),
+            Child = Ui.Icon(icon, 16, "TextSecondaryBrush"),
         });
         stack.Children.Add(top);
 
@@ -547,6 +502,8 @@ public sealed class HomePage : PageBase
         }
         catch (Exception ex) { Log.Warn("Shots", "扫描截图失败：" + ex.Message); }
 
+        if (shots.Count == 0) return new Panel { IsVisible = false };
+
         var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 8, 2, 0) };
         head.Children.Add(new TextBlock { Text = "截图中心", FontSize = 15, FontWeight = FontWeight.SemiBold });
         var viewAll = Ui.Button("查看全部", btn => _ = Views.Dialogs.ScreenshotBrowserDialog.ShowAsync(Shell, App, null), icon: Ui.Icon(Ico.Image, 14));
@@ -558,20 +515,15 @@ public sealed class HomePage : PageBase
         body.Children.Add(head);
         body.Children.Add(new TextBlock
         {
-            Text = shots.Count == 0
-                ? "在游戏里按 F2 拍摄的截图会出现在这里，按实例与存档归档。"
-                : $"共 {shots.Count} 张截图，来自 {shots.Select(s => s.InstanceName).Distinct().Count()} 个实例。",
+            Text = $"共 {shots.Count} 张截图",
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
         });
 
-        if (shots.Count > 0)
-        {
-            var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
-            foreach (var shot in shots.Take(10))
-                wrap.Children.Add(BuildShotThumb(shot, shots));
-            body.Children.Add(wrap);
-        }
+        var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var shot in shots.Take(10))
+            wrap.Children.Add(BuildShotThumb(shot, shots));
+        body.Children.Add(wrap);
         return card;
     }
 
@@ -648,12 +600,6 @@ public sealed class HomePage : PageBase
         var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var titleStack = new StackPanel { Spacing = 3 };
         titleStack.Children.Add(new TextBlock { Text = "游戏日历", FontSize = 13, FontWeight = FontWeight.SemiBold });
-        titleStack.Children.Add(new TextBlock
-        {
-            Text = "标记每天有没有打开游戏，颜色越亮玩得越久。",
-            FontSize = 11.5,
-            Foreground = Ui.Res("TextMutedBrush"),
-        });
         head.Children.Add(titleStack);
 
         var stats = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, VerticalAlignment = VerticalAlignment.Center };
@@ -673,8 +619,20 @@ public sealed class HomePage : PageBase
         head.Children.Add(stats);
         body.Children.Add(head);
 
+        if (log.TotalDays == 0)
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = "还没有游玩记录",
+                FontSize = 12,
+                Foreground = Ui.Res("TextMutedBrush"),
+                Margin = new Thickness(0, 2, 0, 2),
+            });
+            return Ui.Card(body);
+        }
+
         // 网格：列 = 周，行 = 周一…周日
-        const int weeks = 36;
+        const int weeks = 26;
         const double cell = 14;
         const double gap = 3;
         var today = DateTime.Today;

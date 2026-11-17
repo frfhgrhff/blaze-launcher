@@ -31,6 +31,7 @@ public sealed class AppServices
     public CartStore Cart { get; }
     public FavoriteStore Favorites { get; }
     public PlayLog Plays { get; }
+    public InstanceStats Stats { get; }
 
     /// <summary>启动时的目录体检结果（配置目录能不能写、哪些游戏目录可用）。</summary>
     public FirstRunSetup.Result FirstRun { get; }
@@ -72,6 +73,7 @@ public sealed class AppServices
         Cart = CartStore.Load();
         Favorites = FavoriteStore.Load();
         Plays = PlayLog.Load();
+        Stats = InstanceStats.Load();
         Download = new DownloadService(Settings.DownloadSource, Settings.DownloadThreads, Settings.EnableSpeedLimit ? Settings.SpeedLimitMb : 0);
         Downloads = new DownloadCenter();
         Game = new GameService(Download);

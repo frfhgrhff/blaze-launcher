@@ -47,7 +47,7 @@ public static class CartDialog
             {
                 list.Children.Add(new TextBlock
                 {
-                    Text = "购物车是空的。在资源列表里点「加入购物车」，可以攒一批一起下。",
+                    Text = "购物车是空的",
                     FontSize = 12.5,
                     Foreground = Ui.Res("TextMutedBrush"),
                     TextWrapping = TextWrapping.Wrap,

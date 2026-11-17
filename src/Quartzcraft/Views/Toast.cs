@@ -91,7 +91,8 @@ public static class Toast
             toast.RenderTransform = new TranslateTransform(0, 0);
             await Task.Delay(durationMs);
             toast.Opacity = 0;
-            await Task.Delay(220);
+            toast.RenderTransform = new TranslateTransform(0, 8);
+            await Task.Delay(240);
         }
         finally
         {

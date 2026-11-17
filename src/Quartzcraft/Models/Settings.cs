@@ -12,7 +12,7 @@ public sealed class Settings
 {
     // 界面
     public string Theme { get; set; } = "dark";              // dark / light / system
-    public string AccentColor { get; set; } = "#3CC98C";
+    public string AccentColor { get; set; } = "#4C9A7C";
     public bool Animations { get; set; } = true;
     public double UiScale { get; set; } = 1.0;
     public string Language { get; set; } = "zh-CN";

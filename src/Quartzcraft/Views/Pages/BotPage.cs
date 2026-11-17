@@ -52,16 +52,16 @@ public sealed class BotPage : PageBase
         var root = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
 
         var header = new StackPanel { Spacing = 2, Margin = new Thickness(22, 8, 22, 12) };
-        header.Children.Add(new TextBlock { Text = "假人 BOT", FontSize = 20, FontWeight = FontWeight.Bold });
-        header.Children.Add(Ui.Wrap("用 RCON 远程控制服务端里的假人。需要服务端安装 Carpet（或 Fabric Carpet）并开启 RCON。", 12, "TextMutedBrush"));
+        header.Children.Add(new TextBlock { Text = "假人 BOT", FontSize = 21, FontWeight = FontWeight.SemiBold });
+        header.Children.Add(Ui.Wrap("需要服务端装有 Carpet 并开启 RCON。", 11.5, "TextSecondaryBrush"));
         var llm = AssistantService.IsConfigured(App.Settings);
         header.Children.Add(new TextBlock
         {
             Text = llm
-                ? $"自然语言解析：Blaze 助手 · {AssistantService.GetProvider(App.Settings.AssistantProvider).Name}"
-                : "自然语言解析：本地规则（在 Blaze 助手设置里接入大模型后，可理解更复杂的指令）",
+                ? $"指令解析：{AssistantService.GetProvider(App.Settings.AssistantProvider).Name}"
+                : "指令解析：本地规则",
             FontSize = 11,
-            Foreground = llm ? Ui.Res("AccentBrush") : Ui.Res("TextMutedBrush"),
+            Foreground = Ui.Res("TextMutedBrush"),
         });
         root.Children.Add(header);
 
@@ -94,7 +94,7 @@ public sealed class BotPage : PageBase
         btnRow.Children.Add(Ui.Button("断开", _b => { _ = DisconnectAsync(); }, icon: Ui.Icon(Ico.Close, 14)));
         btnRow.Children.Add(_connState);
         connCard.Children.Add(btnRow);
-        connCard.Children.Add(Ui.Wrap("在 server.properties 设置 enable-rcon=true 与 rcon.password，改完重启服务端。", 11, "TextMutedBrush"));
+        connCard.Children.Add(Ui.Wrap("需在 server.properties 里设 enable-rcon=true 与 rcon.password，改完重启服务端。", 11, "TextMutedBrush"));
         left.Children.Add(Ui.Card(connCard, "14"));
 
         var spawnCard = new StackPanel { Spacing = 9 };
@@ -111,7 +111,7 @@ public sealed class BotPage : PageBase
         spawnCard.Children.Add(_botChips);
         left.Children.Add(Ui.Card(spawnCard, "14"));
 
-        left.Children.Add(Ui.Wrap("提示：假人由 Carpet 模组提供；原版服务端没有 /player 指令。联机时请确认假人名字不与他人重复。", 11.5));
+        left.Children.Add(Ui.Wrap("假人由 Carpet 提供；联机时假人名不要重名。", 11.5));
         body.Children.Add(left);
 
         // 右栏：控制台

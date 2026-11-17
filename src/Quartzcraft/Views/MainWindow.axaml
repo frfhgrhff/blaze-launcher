@@ -23,7 +23,7 @@
     <!-- 等比缩放：最大化后整体放大，元素比例一丝不变 -->
     <Viewbox Name="ScaleHost" Stretch="Uniform" StretchDirection="Both">
       <Grid Name="LayoutRoot" Width="1240" Height="780"
-            RowDefinitions="44,*" ColumnDefinitions="78,*,252" Background="Transparent">
+            RowDefinitions="40,*" ColumnDefinitions="62,*,232" Background="Transparent">
 
         <!-- ============ 顶栏 ============ -->
         <Border Grid.Row="0" Grid.ColumnSpan="3" Background="Transparent"
@@ -56,39 +56,35 @@
           </Grid>
         </Border>
 
-        <!-- ============ 左栏：图标导航（悬停显示模块名，选中态是圆形） ============ -->
+        <!-- ============ 左栏：图标导航 ============ -->
         <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource PanelBrush}"
-                BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="0,0,1,0" Padding="10,6,10,10">
+                BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="0,0,1,0" Padding="8,6,8,8">
           <DockPanel>
             <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,10">
-              <Button Name="BrandBtn" Width="50" Height="50" Padding="0" CornerRadius="17"
-                      Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource BorderBrushSoft}"
-                      BorderThickness="1" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                      Click="OnBrandClick" ToolTip.Tip="Blaze Launcher · 回到首页">
-                <Image Source="avares://BlazeLauncher/Assets/blaze.png" Width="42" Height="42" Stretch="Uniform"
+              <Button Name="BrandBtn" Width="42" Height="42" Padding="0" CornerRadius="10"
+                      Background="Transparent" BorderBrush="Transparent"
+                      BorderThickness="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                      Click="OnBrandClick" ToolTip.Tip="回到首页">
+                <Image Source="avares://BlazeLauncher/Assets/blaze.png" Width="36" Height="36" Stretch="Uniform"
                        RenderOptions.BitmapInterpolationMode="HighQuality"/>
               </Button>
-              <TextBlock Text="BLAZE" FontSize="8.5" FontWeight="Bold" LetterSpacing="1.2"
-                         Foreground="{DynamicResource TextMutedBrush}" HorizontalAlignment="Center"/>
             </StackPanel>
 
-            <StackPanel DockPanel.Dock="Bottom" Spacing="3" Margin="0,8,0,0">
-              <Button Classes="rail" Click="OnOpenAssistant" ToolTip.Tip="Blaze AI 助手">
-                <qc:IconShape IconPath="{x:Static qc:Ico.Robot}" IconSize="18" IconBrush="{DynamicResource AccentBrush}"/>
+            <StackPanel DockPanel.Dock="Bottom" Spacing="2" Margin="0,8,0,0">
+              <Button Classes="rail" Click="OnOpenAssistant" ToolTip.Tip="Blaze 助手">
+                <qc:IconShape IconPath="{x:Static qc:Ico.Robot}" IconSize="17" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>
               <Button Classes="rail" Click="OnThemeToggle" ToolTip.Tip="切换深色 / 浅色主题">
-                <qc:IconShape IconPath="M12 2a10 10 0 1 0 0 20V2Z" IconSize="17" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+                <qc:IconShape IconPath="M12 2a10 10 0 1 0 0 20V2Z" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>
               <Button Classes="rail" Click="OnOpenLogs" ToolTip.Tip="打开启动器日志">
-                <qc:IconShape IconPath="{x:Static qc:Ico.Console}" IconSize="17" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+                <qc:IconShape IconPath="{x:Static qc:Ico.Console}" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>
-              <TextBlock Name="SideVersion" Text="v2.0" Classes="faint" FontSize="9.5"
-                         HorizontalAlignment="Center" Margin="0,4,0,0"/>
             </StackPanel>
 
             <!-- 选中指示器是浮在图标后面的圆形；切换时先拉成竖胶囊再回到圆形 -->
             <Grid Name="NavHost" ClipToBounds="False">
-              <Border Name="NavIndicator" Width="40" Height="40" CornerRadius="20"
+              <Border Name="NavIndicator" Width="34" Height="34" CornerRadius="17"
                       Background="{DynamicResource AccentBrushSoft}" BorderBrush="{DynamicResource AccentBrush}"
                       BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Top"
                       IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
@@ -130,77 +126,90 @@
           </Border>
 
           <!-- 拖入安装提示层 -->
-          <Border Name="DropHint" IsVisible="False" Background="#CC06100C" CornerRadius="12" Margin="14"
-                  BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2" IsHitTestVisible="False">
-            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-              <Border Width="66" Height="66" CornerRadius="20" Background="{DynamicResource AccentBrushSoft}" HorizontalAlignment="Center">
-                <qc:IconShape IconPath="{x:Static qc:Ico.Drag}" IconSize="30" IconBrush="{DynamicResource AccentBrush}"
-                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
-              </Border>
-              <TextBlock Name="DropTitle" Text="松手即可安装" FontSize="19" FontWeight="Bold" HorizontalAlignment="Center"/>
-              <TextBlock Name="DropSubtitle" Text="整合包 / 模组 / 光影 / 资源包 / 地图 / 投影 / 世界存档"
-                         FontSize="12.5" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+          <Border Name="DropHint" IsVisible="False" Background="#CC0E1013" CornerRadius="8" Margin="14"
+                  BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1" IsHitTestVisible="False">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+              <qc:IconShape IconPath="{x:Static qc:Ico.Drag}" IconSize="28" IconBrush="{DynamicResource AccentBrush}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              <TextBlock Name="DropTitle" Text="松手即可安装" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+              <TextBlock Name="DropSubtitle" Text="整合包 / 模组 / 资源包 / 光影 / 地图 / 投影 / 世界存档"
+                         FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
             </StackPanel>
           </Border>
         </Grid>
 
         <!-- ============ 右栏：账号 ============ -->
         <Border Name="AccountRail" Grid.Row="1" Grid.Column="2" Background="{DynamicResource PanelBrush}"
-                BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1,0,0,0" Padding="13,10">
+                BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="1,0,0,0" Padding="12,10">
           <DockPanel>
-            <TextBlock DockPanel.Dock="Top" Text="账号" FontSize="12" Classes="faint"
-                       Foreground="{DynamicResource TextMutedBrush}" Margin="4,0,0,10"/>
-
-            <Button DockPanel.Dock="Bottom" Name="AddAccountBtn" Classes="primary" Margin="0,10,0,0"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="10,9"
-                    Click="OnAddAccount">
-              <StackPanel Orientation="Horizontal" Spacing="7">
-                <qc:IconShape IconPath="{x:Static qc:Ico.Add}" IconSize="13" IconBrush="White"/>
-                <TextBlock Text="添加账号" FontSize="12.5" FontWeight="SemiBold"
-                           Foreground="White" VerticalAlignment="Center"/>
-              </StackPanel>
-            </Button>
+            <TextBlock DockPanel.Dock="Top" Text="账号" FontSize="11.5" Margin="2,0,0,10"
+                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
 
             <StackPanel DockPanel.Dock="Top" Spacing="9">
-              <Border Classes="card2" Padding="12" Background="{DynamicResource Panel2Brush}">
-                <StackPanel Spacing="10">
-                  <!-- 账号名在最上面，头像与身份说明在下面一行 -->
+              <Border Classes="card2" Padding="10" Background="{DynamicResource PanelBrush}"
+                      BorderBrush="{DynamicResource BorderBrushSoft}">
+                <StackPanel Spacing="9">
                   <Grid ColumnDefinitions="*,Auto">
-                    <TextBlock Name="AccountName" Text="暂无账号" FontSize="13.5" FontWeight="SemiBold"
+                    <TextBlock Name="AccountName" Text="未登录" FontSize="13" FontWeight="SemiBold"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                    <Button Grid.Column="1" Name="AccountRemove" Classes="icon" Width="26" Height="26"
+                    <Button Grid.Column="1" Name="AccountRemove" Classes="icon" Width="24" Height="24"
                             VerticalAlignment="Center" ToolTip.Tip="删除账号" Click="OnRemoveAccount" IsVisible="False">
                       <qc:IconShape IconPath="{x:Static qc:Ico.Trash}" IconSize="12" IconBrush="{DynamicResource TextMutedBrush}"/>
                     </Button>
                   </Grid>
 
-                  <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Border Name="AvatarHost" Width="50" Height="50" CornerRadius="25" ClipToBounds="True"
-                            Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushBase}"
+                  <StackPanel Orientation="Horizontal" Spacing="9">
+                    <Border Name="AvatarHost" Width="40" Height="40" CornerRadius="6" ClipToBounds="True"
+                            Background="{DynamicResource Panel2Brush}" BorderBrush="{DynamicResource BorderBrushBase}"
                             BorderThickness="1"/>
-                    <TextBlock Name="AccountMeta" Text="点下方添加" FontSize="11" VerticalAlignment="Center"
-                               TextWrapping="Wrap" MaxWidth="140"
+                    <TextBlock Name="AccountMeta" Text="未添加" FontSize="11" VerticalAlignment="Center"
+                               TextWrapping="Wrap" MaxWidth="130"
                                Foreground="{DynamicResource TextMutedBrush}"/>
                   </StackPanel>
 
-                  <Border Height="1" Background="{DynamicResource BorderBrushSoft}"/>
+                  <Border Name="SkinDivider" Height="1" Background="{DynamicResource BorderBrushSoft}"/>
 
-                  <Grid ColumnDefinitions="auto,*,auto">
-                    <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource Brush.Empty}"
-                            VerticalAlignment="Center">
-                      <qc:IconShape IconPath="{x:Static qc:Ico.Shirt}" IconSize="14" IconBrush="{DynamicResource TextSecondaryBrush}"
-                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    </Border>
-                    <TextBlock Grid.Column="1" Name="SkinName" Text="史蒂夫" FontSize="12" Margin="8,0,0,0"
+                  <Grid Name="SkinRow" ColumnDefinitions="auto,*,auto">
+                    <qc:IconShape IconPath="{x:Static qc:Ico.Shirt}" IconSize="13" IconBrush="{DynamicResource TextMutedBrush}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Name="SkinName" Text="史蒂夫" FontSize="12" Margin="7,0,0,0"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                    <Button Grid.Column="2" Classes="sm" Content="换肤" Padding="9,4" Click="OnSwitchSkin"/>
+                    <Button Grid.Column="2" Classes="ghost sm" Content="换肤" Padding="7,3" Click="OnSwitchSkin"/>
                   </Grid>
                 </StackPanel>
               </Border>
+
+              <Button Name="AddAccountBtn" Click="OnAddAccount" Margin="0,2,0,0" Padding="10,8"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                  <qc:IconShape IconPath="{x:Static qc:Ico.Add}" IconSize="13" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+                  <TextBlock Text="添加账号" FontSize="12.5" VerticalAlignment="Center"/>
+                </StackPanel>
+              </Button>
             </StackPanel>
 
-            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,10,0,0">
-              <StackPanel Name="AccountList" Spacing="6"/>
+            <!-- Minecraft 新闻：官方启动器用的同一份内容源，摘要 + 点开原文 -->
+            <Border DockPanel.Dock="Bottom" Name="NewsCard" Classes="card2" Margin="0,10,0,0" Padding="10">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="Minecraft 新闻" FontSize="12" FontWeight="SemiBold"
+                             VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                  <Button Grid.Column="1" Name="NewsRefresh" Classes="icon" Width="22" Height="22"
+                          VerticalAlignment="Center" ToolTip.Tip="刷新新闻" Click="OnRefreshNews">
+                    <qc:IconShape IconPath="{x:Static qc:Ico.Refresh}" IconSize="11"
+                                  IconBrush="{DynamicResource TextMutedBrush}"/>
+                  </Button>
+                </Grid>
+                <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Name="NewsHost" Spacing="9"/>
+                </ScrollViewer>
+              </StackPanel>
+            </Border>
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,9,0,0">
+              <StackPanel Name="AccountList" Spacing="4"/>
             </ScrollViewer>
           </DockPanel>
         </Border>

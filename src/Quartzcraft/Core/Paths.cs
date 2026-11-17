@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Quartzcraft.Core;
 
@@ -11,7 +13,7 @@ public static class Paths
     public const string Brand = "Blaze Launcher";
     public const string BrandShort = "Blaze";
     /// <summary>启动器版本。游戏侧 -Dminecraft.launcher.version 也取这个值。</summary>
-    public const string Version = "2.0.2";
+    public const string Version = "2.0.6";
     /// <summary>数据目录名。从 QuartzcraftData 迁移过来的用户会继续用同一份配置。</summary>
     public const string DataFolderName = "Blaze Data";
     private const string LegacyDataFolderName = "QuartzcraftData";
@@ -39,9 +41,22 @@ public static class Paths
     public static string FavoritesFile => Path.Combine(DataDir, "favorites.json");
     public static string SkinsDir => EnsureDir(Path.Combine(DataDir, "skins"));
     public static string PlaysFile => Path.Combine(DataDir, "playtime.json");
+    /// <summary>每个实例的累计游玩时长 / 启动次数（shared 实例的原目录可能只读，所以单独落数据目录）。</summary>
+    public static string InstanceStatsFile => Path.Combine(DataDir, "instance-stats.json");
     public static string AssistantChatFile => Path.Combine(DataDir, "assistant-chat.json");
     public static string ScreenshotsCache => EnsureDir(Path.Combine(CacheDir, "shots"));
     public static string AssetsCache => EnsureDir(Path.Combine(CacheDir, "assets"));
+
+    /// <summary>共享（引用原位置）实例的私有元数据目录：原目录只读时写不进 quartzcraft.json，改存这里。</summary>
+    public static string ExternalMetaDir => EnsureDir(Path.Combine(DataDir, "external-meta"));
+
+    /// <summary>共享实例的备用元数据文件（按原目录全路径哈希，避免实例名重名互相覆盖）。</summary>
+    public static string ExternalMetaFile(string instanceDir)
+    {
+        var full = Path.GetFullPath(instanceDir).Replace('\\', '/').ToLowerInvariant();
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(full)));
+        return Path.Combine(ExternalMetaDir, hash[..16] + ".json");
+    }
 
     private static string ResolveDataDir()
     {
@@ -162,8 +177,13 @@ public static class Paths
         {
             Directory.CreateDirectory(dir);
             var probe = Path.Combine(dir, ".qc_probe_" + Guid.NewGuid().ToString("N")[..8]);
-            File.WriteAllText(probe, "1");
-            File.Delete(probe);
+            // DeleteOnClose：文件句柄一关，系统就把文件删掉。
+            // 比「写完再 File.Delete」稳：进程被强杀 / 安全软件占着句柄时都不会留下残骸
+            // （以前每启动一次就会在程序目录里积一个 1 字节的 .qc_probe_xxxx）。
+            using var fs = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096,
+                FileOptions.DeleteOnClose);
+            fs.WriteByte(1);
+            fs.Flush();
             return true;
         }
         catch { return false; }

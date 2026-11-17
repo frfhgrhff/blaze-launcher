@@ -124,14 +124,7 @@ public sealed class InstanceSettingsDialog : DialogBase
     {
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = "这个实例拍摄的游戏截图", FontSize = 12.5 });
-        text.Children.Add(new TextBlock
-        {
-            Text = "按存档归档，可放大查看、删除或打开文件夹。",
-            FontSize = 11,
-            Foreground = Ui.Res("TextMutedBrush"),
-            TextWrapping = TextWrapping.Wrap,
-        });
+        text.Children.Add(new TextBlock { Text = "截图", FontSize = 12.5 });
         row.Children.Add(text);
         var view = Ui.Button("查看截图", btn => _ = ScreenshotBrowserDialog.ShowAsync(this, _app, _instance), icon: Ui.Icon(Ico.Camera, 14));
         Grid.SetColumn(view, 1);

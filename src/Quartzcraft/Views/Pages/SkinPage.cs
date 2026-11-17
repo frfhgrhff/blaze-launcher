@@ -29,14 +29,7 @@ public sealed class SkinPage : PageBase
     public SkinPage(AppServices app, MainWindow shell) : base(app, shell)
     {
         var header = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 0, 14) };
-        header.Children.Add(new TextBlock { Text = "皮肤", FontSize = 20, FontWeight = FontWeight.Bold });
-        header.Children.Add(new TextBlock
-        {
-            Text = "拖动可以旋转。所选皮肤会体现在左上角账号头像上，也会写进启动参数供支持皮肤的模组读取。",
-            FontSize = 12,
-            Foreground = Ui.Res("TextMutedBrush"),
-            TextWrapping = TextWrapping.Wrap,
-        });
+        header.Children.Add(new TextBlock { Text = "皮肤", FontSize = 21, FontWeight = FontWeight.SemiBold });
 
         // 预览区
         var previewCard = new Border

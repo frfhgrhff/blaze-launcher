@@ -25,6 +25,7 @@ public sealed class InstancesPage : PageBase
     private readonly TextBox _search = new() { Watermark = "搜索实例…", MinHeight = 34 };
     private McInstance? _selected;
     private int _tabIndex;
+    private bool _animateList;
     private readonly StackPanel _detailContent = new() { Spacing = 14 };
     private readonly ScrollViewer _detailScroll;
     private Control? _emptyView;
@@ -79,8 +80,7 @@ public sealed class InstancesPage : PageBase
         var panel = new StackPanel { Spacing = 10, Margin = new Thickness(24, 8, 12, 10) };
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
         var title = new StackPanel { Spacing = 2 };
-        title.Children.Add(new TextBlock { Text = "实例库", FontSize = 22, FontWeight = FontWeight.Bold });
-        title.Children.Add(new TextBlock { Text = "每个实例都有独立的世界、模组与设置", FontSize = 12, Foreground = Ui.Res("TextSecondaryBrush") });
+        title.Children.Add(new TextBlock { Text = "实例库", FontSize = 21, FontWeight = FontWeight.SemiBold });
         row.Children.Add(title);
 
         var create = new Button
@@ -148,6 +148,7 @@ public sealed class InstancesPage : PageBase
         if (_selected is not null)
             _selected = App.Instances.Find(_selected.GameDir, _selected.Name) ?? App.Instances.Instances.FirstOrDefault();
         _selected ??= App.Instances.Instances.FirstOrDefault();
+        _animateList = true;
         await RenderListAsync();
         await RenderDetailAsync();
     }
@@ -156,6 +157,7 @@ public sealed class InstancesPage : PageBase
     {
         _selected = App.Instances.Find(instance.GameDir, instance.Name) ?? instance;
         _tabIndex = 0;
+        _animateList = true;
         await RenderListAsync();
         await RenderDetailAsync();
     }
@@ -174,20 +176,93 @@ public sealed class InstancesPage : PageBase
         var instances = App.Instances.Instances
             .Where(i => string.IsNullOrEmpty(keyword)
                         || i.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase)
-                        || (i.DisplayName ?? "").Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                        || (i.DisplayName ?? "").Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                        || (i.Group ?? "").Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            // 最近玩过的排前面（Prism / XMCL 的默认顺序），没玩过的按名字排
+            .OrderByDescending(i => App.Stats.Get(i).LastLaunch ?? DateTime.MinValue)
+            .ThenBy(i => i.DisplayName ?? i.Name, StringComparer.CurrentCulture)
             .ToList();
 
         if (instances.Count == 0)
         {
             _listPanel.Children.Add(Ui.Card(Ui.EmptyState(Ico.Library, "没有实例",
-                "创建一个原版实例开始，下载器会自动补齐所有游戏文件。",
-                "新建实例", b => { _ = CreateInstanceAsync(); }), "14"));
+                null, "新建实例", b => { _ = CreateInstanceAsync(); }), "14"));
             return;
         }
 
-        foreach (var instance in instances)
-            _listPanel.Children.Add(Card(instance));
+        // 分组（Prism 的 Group）：有人建了分组才分节显示，否则保持原来的平铺
+        var grouped = keyword.Length == 0 && instances.Any(i => !string.IsNullOrWhiteSpace(i.Group));
+        if (!grouped)
+        {
+            foreach (var instance in instances)
+                _listPanel.Children.Add(Card(instance));
+            FinishListAnimation();
+            await Task.CompletedTask;
+            return;
+        }
+
+        foreach (var group in instances.GroupBy(i => string.IsNullOrWhiteSpace(i.Group) ? "" : i.Group!.Trim())
+                                        .OrderBy(g => g.Key.Length == 0 ? 1 : 0)
+                                        .ThenBy(g => g.Key, StringComparer.CurrentCulture))
+        {
+            if (_listPanel.Children.Count > 0)
+            {
+                var header = new TextBlock
+                {
+                    Text = group.Key.Length == 0 ? "未分组" : group.Key,
+                    FontSize = 11.5,
+                    FontWeight = FontWeight.SemiBold,
+                    Foreground = Ui.Res("TextMutedBrush"),
+                    Margin = new Thickness(6, 10, 0, 2),
+                };
+                _listPanel.Children.Add(header);
+            }
+            foreach (var instance in group)
+                _listPanel.Children.Add(Card(instance));
+        }
+
+        // 只在「重新扫描 / 从首页跳进来」时做一次错开淡入；
+        // 点选实例也会重画列表，那时候再错开闪一遍会很像卡顿。
+        FinishListAnimation();
         await Task.CompletedTask;
+    }
+
+    private void FinishListAnimation()
+    {
+        if (!_animateList) return;
+        _animateList = false;
+        Anim.Stagger(_listPanel, offsetY: 8, durationMs: 220, staggerMs: 24);
+    }
+
+    /// <summary>实例卡副标题：最近玩过的显示累计时长，从没启动过的退回「最近活动」。</summary>
+    private string InstanceSubtitle(McInstance instance)
+    {
+        var stats = App.Stats.Get(instance);
+        var parts = new List<string>();
+        if (stats.Seconds > 0) parts.Add("累计 " + InstanceStats.DescribeSeconds(stats.Seconds));
+        else if (stats.Launches > 0) parts.Add($"启动 {stats.Launches} 次");
+        if (stats.LastLaunch is { } last) parts.Add(Fmt.TimeAgo(last) + "玩过");
+        else if (stats.Seconds <= 0 && instance.LastModified is { } lm) parts.Add("最近活动 " + Fmt.TimeAgo(lm));
+        if (parts.Count == 0) parts.Add("还没启动过");
+        return string.Join("  ·  ", parts);
+    }
+
+    private async Task SetGroupAsync(McInstance instance)
+    {
+        var name = await TextInputDialog.ShowAsync(Shell, "设置分组", "分组名（例如「整合包」「测试」）", instance.Group ?? "");
+        if (name is null) return;
+        instance.Group = name;
+        App.Game.SaveInstanceMetadata(instance);
+        await RenderListAsync();
+        Toast.Show(this, $"已归入「{name}」", ToastKind.Success, 2200);
+    }
+
+    private async Task ClearGroupAsync(McInstance instance)
+    {
+        instance.Group = null;
+        App.Game.SaveInstanceMetadata(instance);
+        await RenderListAsync();
+        Toast.Show(this, "已移出分组", ToastKind.Success, 2200);
     }
 
     [SuppressMessage("Reliability", "CA2000", Justification = "位图所有权移交给 Image/Border 控件，由控件负责释放，外部再 Dispose 会打断绘制。")]
@@ -213,16 +288,20 @@ public sealed class InstancesPage : PageBase
         grid.Children.Add(iconBox);
 
         var text = new StackPanel { Spacing = 4, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var title = instance.DisplayName ?? instance.Name;
         text.Children.Add(new TextBlock
         {
-            Text = instance.DisplayName ?? instance.Name,
+            Text = title,
             FontSize = 13.5,
             FontWeight = FontWeight.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
         var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        if (instance.IsExternal) meta.Children.Add(MiniTag("共享", "AccentBrush", "AccentBrushSoft"));
         meta.Children.Add(MiniTag(instance.LoaderText, "AccentBrush", "AccentBrushSofter"));
-        meta.Children.Add(MiniTag(Ui.Ellipsis(instance.Name, 16), "TextSecondaryBrush", "PanelBrush"));
+        // 标题就是版本号时不再重复一遍（「1.21.1 / 1.21.1」看着像加载出错）
+        if (!string.Equals(title, instance.Name, StringComparison.OrdinalIgnoreCase))
+            meta.Children.Add(MiniTag(Ui.Ellipsis(instance.Name, 16), "TextSecondaryBrush", "PanelBrush"));
         text.Children.Add(meta);
         Grid.SetColumn(text, 1);
         grid.Children.Add(text);
@@ -247,7 +326,7 @@ public sealed class InstancesPage : PageBase
 
         var card = new Border
         {
-            Classes = { "card" },
+            Classes = { "card", "hovercard" },
             Padding = new Thickness(10),
             CornerRadius = new CornerRadius(14),
             Background = isSelected ? Ui.Res("AccentBrushSofter") : Ui.Res("PanelBrush"),
@@ -255,6 +334,8 @@ public sealed class InstancesPage : PageBase
             Child = grid,
         };
         card.Cursor = new Cursor(StandardCursorType.Hand);
+        if (instance.IsExternal)
+            ToolTip.SetTip(card, "共享实例（不复制文件）· 原位置：" + instance.Dir);
         card.PointerPressed += async (_, e) =>
         {
             if (e.GetCurrentPoint(card).Properties.IsLeftButtonPressed)
@@ -284,7 +365,7 @@ public sealed class InstancesPage : PageBase
         _detailContent.Children.Clear();
         if (_selected is null)
         {
-            _emptyView ??= new ScrollViewer { Content = Ui.EmptyState(Ico.Cube, "选择一个实例", "左侧列表中选择实例查看详情。") };
+            _emptyView ??= new ScrollViewer { Content = Ui.EmptyState(Ico.Cube, "未选择实例") };
             _detailPanel.Child = _emptyView;
             return;
         }
@@ -310,6 +391,8 @@ public sealed class InstancesPage : PageBase
                 _ => OverviewTab(instance),
             };
             _detailContent.Children.Add(body);
+            // 切标签时只让正文淡入，标题和标签栏保持不动，眼睛不用重新找位置
+            Anim.Enter(body, offsetY: 6, durationMs: 170);
         }
         catch (Exception ex)
         {
@@ -342,7 +425,7 @@ public sealed class InstancesPage : PageBase
 
         root.Children.Add(new TextBlock
         {
-            Text = $"{instance.Name}  ·  {(instance.LastModified is { } lm ? "最近活动 " + Fmt.TimeAgo(lm) : "未记录")}",
+            Text = InstanceSubtitle(instance),
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -413,17 +496,19 @@ public sealed class InstancesPage : PageBase
 
     private Control BuildTabBar()
     {
-        var wrap = new WrapPanel { Margin = new Thickness(18, 0, 18, 0) };
+        // 单行横向滚动：以前用 WrapPanel，窄一点就折成两行，最后一项孤零零挂在下面。
+        // 现在固定一行，窗口再窄也只滚动、不换行（滚轮也直接映射成横向滚动）。
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(18, 0, 18, 0) };
         for (var i = 0; i < Tabs.Length; i++)
         {
             var index = i;
             var selected = index == _tabIndex;
-            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            content.Children.Add(Ui.Icon(Tabs[i].Icon, 14, selected ? "AccentBrush" : "TextMutedBrush"));
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            content.Children.Add(Ui.Icon(Tabs[i].Icon, 12, selected ? "AccentBrush" : "TextMutedBrush"));
             content.Children.Add(new TextBlock
             {
                 Text = Tabs[i].Title,
-                FontSize = 12.5,
+                FontSize = 11.5,
                 Foreground = selected ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush"),
                 FontWeight = selected ? FontWeight.SemiBold : FontWeight.Normal,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -432,8 +517,7 @@ public sealed class InstancesPage : PageBase
             {
                 Content = content,
                 Classes = { "ghost" },
-                Padding = new Thickness(10, 7),
-                Margin = new Thickness(0, 0, 2, 0),
+                Padding = new Thickness(7, 5),
                 Background = selected ? Ui.Res("AccentBrushSofter") : Brushes.Transparent,
             };
             button.Click += async (_, _) =>
@@ -441,9 +525,22 @@ public sealed class InstancesPage : PageBase
                 _tabIndex = index;
                 await RenderDetailAsync();
             };
-            wrap.Children.Add(button);
+            row.Children.Add(button);
         }
-        return wrap;
+
+        var scroll = new ScrollViewer
+        {
+            Content = row,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        scroll.PointerWheelChanged += (_, e) =>
+        {
+            if (e.Delta.Y == 0) return;
+            scroll.Offset = new Vector(Math.Max(0, scroll.Offset.X - e.Delta.Y * 48), 0);
+            e.Handled = true;
+        };
+        return scroll;
     }
 
     private void ShowInstanceMenu(Button anchor, McInstance instance)
@@ -456,19 +553,25 @@ public sealed class InstancesPage : PageBase
             menu.Items.Add(item);
         }
 
-        Add("重命名", () => RenameAsync(instance));
-        Add("复制实例", () => DuplicateAsync(instance));
+        if (!instance.IsExternal) Add("重命名", () => RenameAsync(instance));
+        if (instance.IsExternal)
+            Add("复制为独立副本（放进本启动器目录）", () => CopySharedToLocalAsync(instance));
+        else
+            Add("复制实例", () => DuplicateAsync(instance));
         Add("导出为压缩包", () => ExportAsync(instance));
         Add("升级到新版本…", () => UpgradeAsync(instance));
+        Add("设置分组…", () => SetGroupAsync(instance));
+        if (!string.IsNullOrWhiteSpace(instance.Group))
+            Add("移出分组", () => ClearGroupAsync(instance));
         Add("实例设置", () => EditInstanceAsync(instance));
         menu.Items.Add(new Separator());
-        Add("打开实例目录", () =>
+        Add(instance.IsExternal ? "打开原位置目录" : "打开实例目录", () =>
         {
             global::Quartzcraft.App.OpenUrl(instance.Dir);
             return Task.CompletedTask;
         });
         menu.Items.Add(new Separator());
-        Add("删除实例", () => DeleteAsync(instance));
+        Add(instance.IsExternal ? "移除引用（保留原文件）" : "删除实例", () => DeleteAsync(instance));
         menu.ShowAt(anchor);
     }
 
@@ -476,30 +579,63 @@ public sealed class InstancesPage : PageBase
 
     private Control OverviewTab(McInstance instance)
     {
-        var stack = new StackPanel { Spacing = 14, Margin = new Thickness(22, 0, 22, 22) };
-
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
+        var stats = App.Stats.Get(instance);
         var java = App.Java.Cached;
 
-        var left = new StackPanel { Spacing = 10 };
-        left.Children.Add(InfoRow("游戏版本", instance.InheritsFrom ?? instance.VersionId));
-        left.Children.Add(InfoRow("加载器", instance.LoaderText));
-        left.Children.Add(InfoRow("实例目录", instance.Dir));
-        left.Children.Add(InfoRow("占用空间", Fmt.Size(instance.SizeBytes)));
-        left.Children.Add(InfoRow("需要 Java", instance.JavaVersion ?? "未声明"));
+        // 先给三条最想看的数字，再给一份「只有确实有值」的清单。
+        // 原来的两栏 11 行清单里小半都是「— / 未声明 / 还没启动过」，
+        // 等于把「查无此项」也当信息摆出来，页面自然显得啰嗦。
+        if (stats.Seconds > 0 || stats.Launches > 0)
+        {
+            var tiles = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*") };
+            var tileDefs = new[]
+            {
+                ("累计游玩", stats.Seconds > 0 ? InstanceStats.DescribeSeconds(stats.Seconds) : "还没有记录", Ico.Trend),
+                ("启动次数", stats.Launches > 0 ? $"{stats.Launches} 次" : "还没启动过", Ico.Play),
+                ("最近启动", stats.LastLaunch is { } last ? Fmt.TimeAgo(last) : "—", Ico.Clock),
+            };
+            for (var i = 0; i < tileDefs.Length; i++)
+            {
+                var tile = StatTile(tileDefs[i].Item1, tileDefs[i].Item2, tileDefs[i].Item3);
+                Grid.SetColumn(tile, i);
+                if (i > 0) tile.Margin = new Thickness(10, 0, 0, 0);
+                tiles.Children.Add(tile);
+            }
+            stack.Children.Add(tiles);
+        }
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
+        var left = new StackPanel { Spacing = 9 };
+        left.Children.Add(InfoRow("游戏版本", instance.VersionId));
+        left.Children.Add(InfoRow("内存上限", Gb(instance.MemoryMb ?? App.Settings.MaxMemoryMb)));
+        if (!string.IsNullOrWhiteSpace(instance.JavaVersion)) left.Children.Add(InfoRow("需要 Java", instance.JavaVersion!));
         left.Children.Add(InfoRow("可用 Java", java.Count == 0 ? "未检测到" : string.Join(" / ", java.Select(j => j.Major).Distinct().OrderBy(v => v).Select(v => "Java " + v))));
+        left.Children.Add(InfoRow("占用空间", Fmt.Size(instance.SizeBytes)));
         grid.Children.Add(left);
 
-        var right = new StackPanel { Spacing = 10 };
-        right.Children.Add(InfoRow("内存上限", Gb(instance.MemoryMb ?? App.Settings.MaxMemoryMb)));
-        right.Children.Add(InfoRow("隔离模式", instance.Isolated ? "已开启" : "关闭（与游戏根目录共用资源）"));
-        right.Children.Add(InfoRow("默认服务器", string.IsNullOrEmpty(instance.ServerAddress) ? "未设置" : instance.ServerAddress!));
-        right.Children.Add(InfoRow("描述", string.IsNullOrEmpty(instance.Description) ? "—" : instance.Description!));
-        right.Children.Add(InfoRow("游戏根目录", instance.GameDir));
+        var right = new StackPanel { Spacing = 9 };
+        right.Children.Add(instance.IsExternal
+            ? InfoRow("共享模式", "引用原位置 · 不复制文件")
+            : InfoRow("版本隔离", instance.Isolated ? "已开启" : "与游戏根目录共用"));
+        if (!string.IsNullOrWhiteSpace(instance.Group)) right.Children.Add(InfoRow("分组", instance.Group!));
+        if (!string.IsNullOrEmpty(instance.ServerAddress)) right.Children.Add(InfoRow("默认服务器", instance.ServerAddress!));
+        right.Children.Add(InfoRow("实例目录", instance.Dir, trim: true));
         Grid.SetColumn(right, 1);
         right.Margin = new Thickness(18, 0, 0, 0);
         grid.Children.Add(right);
         stack.Children.Add(Ui.Card(grid, "16"));
+
+        if (!string.IsNullOrWhiteSpace(instance.Description))
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = instance.Description!,
+                FontSize = 12,
+                Foreground = Ui.Res("TextSecondaryBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
 
         var quick = new WrapPanel();
         quick.Children.Add(QuickTile(Ico.Mod, "模组管理", "启用 / 禁用 / 安装", () => { _tabIndex = 4; _ = RenderDetailAsync(); }));
@@ -511,9 +647,9 @@ public sealed class InstancesPage : PageBase
         quick.Children.Add(QuickTile(Ico.Install, "补全游戏文件", "校验库与客户端 jar", () => _ = CompleteFilesAsync(instance)));
         stack.Children.Add(quick);
 
-        // 常用目录 + 启动参数摘要（顺便让概览页不留大片空白）
-        var shortcuts = new StackPanel { Spacing = 10 };
-        shortcuts.Children.Add(new TextBlock { Text = "常用目录", FontSize = 13, FontWeight = FontWeight.SemiBold });
+        // 常用目录：只留真正会被打开的几个，参数摘要挪回实例设置里看
+        var shortcuts = new StackPanel { Spacing = 8 };
+        shortcuts.Children.Add(new TextBlock { Text = "常用目录", FontSize = 12.5, Foreground = Ui.Res("TextMutedBrush") });
         var dirRow = new WrapPanel();
         foreach (var (sub, label) in new[] { ("mods", "模组"), ("saves", "存档"), ("resourcepacks", "资源包"), ("shaderpacks", "光影"), ("config", "配置"), ("logs", "日志") })
         {
@@ -521,21 +657,31 @@ public sealed class InstancesPage : PageBase
             dirRow.Children.Add(Ui.Button(label, _ => global::Quartzcraft.App.OpenUrl(folder), icon: Ui.Icon(Ico.Folder, 13)));
         }
         shortcuts.Children.Add(dirRow);
-
-        var args = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
-        var jvm = instance.JvmArgsOverride.Count > 0 ? string.Join(' ', instance.JvmArgsOverride) : App.Settings.JvmArgs;
-        args.Children.Add(new TextBlock { Text = "启动参数摘要", FontSize = 12, Foreground = Ui.Res("TextMutedBrush") });
-        args.Children.Add(new TextBlock
-        {
-            Text = $"内存 {Gb(instance.MemoryMb ?? App.Settings.MaxMemoryMb)} · {Ui.Ellipsis(jvm, 120)}",
-            FontSize = 11,
-            Foreground = Ui.Res("TextSecondaryBrush"),
-            TextWrapping = TextWrapping.Wrap,
-        });
-        shortcuts.Children.Add(args);
         stack.Children.Add(Ui.Card(shortcuts, "16"));
 
         return stack;
+    }
+
+    /// <summary>概览顶部的数字块：小标签 + 一行大值 + 一个淡图标。</summary>
+    private Control StatTile(string label, string value, string icon)
+    {
+        var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock { Text = label, FontSize = 11, Foreground = Ui.Res("TextMutedBrush") });
+        text.Children.Add(new TextBlock
+        {
+            Text = value,
+            FontSize = 14,
+            FontWeight = FontWeight.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        row.Children.Add(text);
+        var mark = Ui.Icon(icon, 15, "TextMutedBrush");
+        mark.Opacity = 0.55;
+        mark.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(mark, 1);
+        row.Children.Add(mark);
+        return new Border { Classes = { "card2" }, Child = row, Padding = new Thickness(13, 11) };
     }
 
     private Control QuickTile(string icon, string title, string subtitle, Action onClick)
@@ -564,7 +710,7 @@ public sealed class InstancesPage : PageBase
     /// 路径类内容（D:\.minecraft\versions\1.21.11-Fabric 0.19.3）用省略号截断后
     /// 只剩 "D:\mine..."，等于什么都没说。宁可占两行也要把关键信息露出来。
     /// </summary>
-    private static Control InfoRow(string label, string value)
+    private static Control InfoRow(string label, string value, bool trim = false)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("88,*") };
         grid.Children.Add(new TextBlock
@@ -581,11 +727,12 @@ public sealed class InstancesPage : PageBase
             Text = value,
             FontSize = 12.5,
             Foreground = Ui.Res("TextPrimaryBrush"),
-            // 换行 + 断词：路径里的长串也能折到下一行
-            TextWrapping = TextWrapping.Wrap,
+            // 路径这类「一长串没有空格」的值：用省略号收成一行，完整内容挂 tooltip。
+            // 强行换行会把 3 行路径铺满半个卡片，比省略号更难读。
+            TextWrapping = trim ? TextWrapping.NoWrap : TextWrapping.Wrap,
+            TextTrimming = trim ? TextTrimming.CharacterEllipsis : TextTrimming.None,
             VerticalAlignment = VerticalAlignment.Top,
             // 极长的单段（无空格的路径）也允许被强制断开
-            TextTrimming = TextTrimming.None,
         };
         ToolTip.SetTip(v, value);
         Grid.SetColumn(v, 1);
@@ -615,7 +762,7 @@ public sealed class InstancesPage : PageBase
 
         if (worlds.Count == 0)
         {
-            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Globe, "还没有世界", "进入游戏创建一个世界后，这里会显示世界信息、游戏模式与种子。"), "16"));
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Globe, "还没有世界"), "16"));
             return stack;
         }
 
@@ -688,6 +835,49 @@ public sealed class InstancesPage : PageBase
                 _ = RenderDetailAsync();
             };
             menu.Items.Add(copy);
+
+            var backup = new MenuItem { Header = "备份世界（zip）" };
+            backup.Click += async (_, _) =>
+            {
+                try
+                {
+                    var file = WorldBackups.Create(world.Path);
+                    Toast.Show(this, $"已备份：{Path.GetFileName(file)}", ToastKind.Success, 5000);
+                }
+                catch (Exception ex) { Toast.Show(this, "备份失败：" + ex.Message, ToastKind.Error, 6000); }
+                await Task.CompletedTask;
+            };
+            menu.Items.Add(backup);
+
+            var backups = WorldBackups.List(world.Path);
+            if (backups.Count > 0)
+            {
+                var restore = new MenuItem { Header = $"从备份还原（{backups.Count} 个）" };
+                foreach (var info in backups.Take(8))
+                {
+                    var item = new MenuItem { Header = $"{info.LastWriteTime:MM-dd HH:mm} · {Fmt.Size(info.Length)}" };
+                    var path = info.FullName;
+                    item.Click += async (_, _) =>
+                    {
+                        var name = Path.GetFileName(path);
+                        if (!await ConfirmDialog.ShowAsync(Shell, "还原存档",
+                                $"用「{name}」覆盖「{world.Name}」？\n当前存档会先备份成「-还原前」，还原失败会自动退回。", "还原")) return;
+                        try
+                        {
+                            WorldBackups.Restore(path, world.Path);
+                            Toast.Show(this, "已还原存档", ToastKind.Success);
+                            await RenderDetailAsync();
+                        }
+                        catch (Exception ex) { Toast.Show(this, "还原失败：" + ex.Message, ToastKind.Error, 7000); }
+                    };
+                    restore.Items.Add(item);
+                }
+                menu.Items.Add(restore);
+            }
+
+            var openBackups = new MenuItem { Header = "打开备份文件夹" };
+            openBackups.Click += (_, _) => global::Quartzcraft.App.OpenUrl(WorldBackups.Folder(world.Path));
+            menu.Items.Add(openBackups);
             var delete = new MenuItem { Header = "删除（回收站）" };
             delete.Click += async (_, _) =>
             {
@@ -772,8 +962,7 @@ public sealed class InstancesPage : PageBase
 
         if (packs.Count == 0)
         {
-            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Layers, $"没有{label}",
-                $"把 .zip 文件放进 {subDir} 文件夹即可，也可以点「安装」直接导入。"), "16"));
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Layers, $"没有{label}"), "16"));
             return stack;
         }
 
@@ -1093,7 +1282,7 @@ public sealed class InstancesPage : PageBase
         {
             stack.Children.Add(new TextBlock
             {
-                Text = "前置模块由 Modrinth 提供。启动器只安装你点选的项，不会自动往 mods 里塞东西。",
+                Text = "只安装勾选的项。",
                 FontSize = 10.5,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
@@ -1166,8 +1355,7 @@ public sealed class InstancesPage : PageBase
 
         if (files.Count == 0)
         {
-            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Mod, "还没有模组",
-                "把模组 .jar 放进 mods 文件夹，或点击「安装模组」。禁用后文件名会自动加 .disabled。"), "16"));
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Mod, "还没有模组"), "16"));
             return stack;
         }
 
@@ -1429,7 +1617,7 @@ public sealed class InstancesPage : PageBase
 
         if (shots.Count == 0)
         {
-            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Camera, "还没有截图", "在游戏中按 F2 截图后，这里会显示缩略图墙。"), "16"));
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Camera, "还没有截图"), "16"));
             return stack;
         }
 
@@ -1551,7 +1739,7 @@ public sealed class InstancesPage : PageBase
         text.Children.Add(new TextBlock { Text = "本地服务器", FontSize = 14, FontWeight = FontWeight.SemiBold });
         text.Children.Add(new TextBlock
         {
-            Text = "服务端固定创建在 版本目录/server/ 下，可脱离启动器用 start.bat 运行。",
+            Text = "创建在 版本目录/server/ 下。",
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
@@ -1602,7 +1790,7 @@ public sealed class InstancesPage : PageBase
         }
 
         if (entries.Count == 0 && servers.Count == 0)
-            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Server, "还没有本地服务器", "为这个实例创建一个服务端，并可通过陶瓦联机开放给好友。", "去服务器页", _ => Shell.Navigate(NavKey.Server)), "16"));
+            stack.Children.Add(Ui.Card(Ui.EmptyState(Ico.Server, "还没有本地服务器", null, "去服务器页", _ => Shell.Navigate(NavKey.Server)), "16"));
         return stack;
     }
 
@@ -1615,8 +1803,7 @@ public sealed class InstancesPage : PageBase
         card.Children.Add(new TextBlock { Text = "使用当前实例开黑", FontSize = 14, FontWeight = FontWeight.SemiBold });
         card.Children.Add(new TextBlock
         {
-            Text = "联机由第三方开源工具「陶瓦联机」提供，本启动器只以外部进程调用其本机接口，不修改其代码。" +
-                   "先在「联机」页安装并启动陶瓦联机，再回到这里即可用「联机启动」。",
+            Text = "由第三方工具「陶瓦联机」提供，本启动器只调用其本机接口。先在「联机」页安装并启动它。",
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
@@ -1728,9 +1915,49 @@ public sealed class InstancesPage : PageBase
 
     private async Task UpgradeAsync(McInstance instance)
     {
+        // 共享实例的版本文件在原位置：升级会把新版本装进别人的游戏目录。
+        // 这不是不能做，但得让人知道自己动的是哪个目录。
+        if (instance.IsExternal &&
+            !await ConfirmDialog.ShowAsync(Shell, "升级共享实例",
+                $"「{instance.DisplayName ?? instance.Name}」的文件在原位置：\n{instance.GameDir}\n\n" +
+                "升级会把新版本安装到这个目录里，其他启动器也会看到它。\n" +
+                "如果只想给自己装一份，请先用「复制为独立副本」。", "仍然升级")) return;
+
         var dialog = new UpgradeDialog(App, instance);
         var result = await dialog.ShowDialog<bool>(Shell);
         if (result) await RefreshAsync();
+    }
+
+    /// <summary>把共享实例整个复制进本启动器目录，得到一个不再依赖原位置的独立实例。</summary>
+    private async Task CopySharedToLocalAsync(McInstance instance)
+    {
+        var target = Paths.PortableGameDir;
+        var existing = Path.Combine(target, "versions", instance.Name);
+        if (Directory.Exists(existing))
+        {
+            Toast.Show(this, $"本启动器目录里已经有同名版本「{instance.Name}」了", ToastKind.Warning);
+            return;
+        }
+        if (!await ConfirmDialog.ShowAsync(Shell, "复制为独立副本",
+                $"会把「{instance.DisplayName ?? instance.Name}」完整复制到：\n{target}\n\n" +
+                "之后它和原位置互不影响，原位置的文件保持不动。", "开始复制")) return;
+
+        Toast.Show(this, $"正在复制 {instance.Name} …", ToastKind.Info, 2000);
+        try
+        {
+            await App.Instances.ImportCopyAsync(instance.Dir, target);
+            if (!App.Settings.GameDirs.Any(d => string.Equals(d, target, StringComparison.OrdinalIgnoreCase)))
+            {
+                App.Settings.GameDirs.Add(target);
+                App.Settings.Save();
+            }
+            await RefreshAsync();
+            Toast.Show(this, "已复制为独立实例", ToastKind.Success);
+        }
+        catch (Exception ex)
+        {
+            Toast.Show(this, ex.Message, ToastKind.Error, 6000);
+        }
     }
 
     /// <summary>补全缺失的 libraries / 客户端 jar / 资源索引；不会改动模组和存档。</summary>

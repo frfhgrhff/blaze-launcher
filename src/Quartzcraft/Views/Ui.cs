@@ -154,49 +154,52 @@ public static class Ui
         Child = child,
     };
 
-    public static Control EmptyState(string icon, string title, string subtitle, string? actionText = null, Action<Button>? action = null)
+    public static Control EmptyState(string icon, string title, string? subtitle = null, string? actionText = null, Action<Button>? action = null)
     {
         var panel = new StackPanel
         {
-            Spacing = 10,
+            Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(12, 40),
+            Margin = new Thickness(12, 28),
             // 不假设容器一定很宽：窄栏（如 330px 的左列表）里文字要能自己收缩。
-            MaxWidth = 420,
+            MaxWidth = 380,
         };
         panel.Children.Add(new Border
         {
-            Width = 64,
-            Height = 64,
-            CornerRadius = new CornerRadius(20),
-            Background = Res("AccentBrushSofter"),
-            Child = Icon(icon, 30, "AccentBrush"),
+            Width = 40,
+            Height = 40,
+            CornerRadius = new CornerRadius(10),
+            Background = Res("Panel2Brush"),
+            Child = Icon(icon, 20, "TextSecondaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center,
         });
         panel.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 15,
+            FontSize = 14,
             FontWeight = FontWeight.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
             TextAlignment = TextAlignment.Center,
         });
-        panel.Children.Add(new TextBlock
+        if (!string.IsNullOrWhiteSpace(subtitle))
         {
-            Text = subtitle,
-            FontSize = 12.5,
-            Foreground = Res("TextSecondaryBrush"),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap,
-            TextAlignment = TextAlignment.Center,
-        });
+            panel.Children.Add(new TextBlock
+            {
+                Text = subtitle,
+                FontSize = 12,
+                Foreground = Res("TextSecondaryBrush"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+            });
+        }
         if (actionText is not null && action is not null)
         {
-            var b = Button(actionText, action, accent: true, icon: Icon(Ico.Plus, 15, "TextPrimaryBrush"));
+            var b = Button(actionText, action, accent: true, icon: Icon(Ico.Plus, 14, "TextPrimaryBrush"));
             b.HorizontalAlignment = HorizontalAlignment.Center;
-            b.Margin = new Thickness(0, 6, 0, 0);
+            b.Margin = new Thickness(0, 4, 0, 0);
             panel.Children.Add(b);
         }
         return panel;

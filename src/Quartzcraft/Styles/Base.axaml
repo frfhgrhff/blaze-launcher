@@ -13,11 +13,11 @@
   </Style>
 
   <Style Selector="TextBlock.title">
-    <Setter Property="FontSize" Value="26"/>
+    <Setter Property="FontSize" Value="21"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
   <Style Selector="TextBlock.subtitle">
-    <Setter Property="FontSize" Value="15"/>
+    <Setter Property="FontSize" Value="14"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
   <Style Selector="TextBlock.muted">
@@ -32,17 +32,17 @@
     <Setter Property="FontSize" Value="12"/>
   </Style>
   <Style Selector="TextBlock.section">
-    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="FontSize" Value="11.5"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-    <Setter Property="LetterSpacing" Value="0.6"/>
+    <Setter Property="LetterSpacing" Value="0.3"/>
   </Style>
   <Style Selector="TextBlock.h1">
-    <Setter Property="FontSize" Value="22"/>
+    <Setter Property="FontSize" Value="19"/>
     <Setter Property="FontWeight" Value="Bold"/>
   </Style>
   <Style Selector="TextBlock.h2">
-    <Setter Property="FontSize" Value="17"/>
+    <Setter Property="FontSize" Value="15"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
 
@@ -51,25 +51,25 @@
     <Setter Property="Background" Value="{DynamicResource PanelBrush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSoft}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="16"/>
-    <Setter Property="Padding" Value="16"/>
+    <Setter Property="CornerRadius" Value="11"/>
+    <Setter Property="Padding" Value="14"/>
   </Style>
   <Style Selector="Border.card2">
     <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushSoft}"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="12"/>
-    <Setter Property="Padding" Value="12"/>
+    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="Padding" Value="10"/>
   </Style>
   <Style Selector="Border.pill">
     <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
     <Setter Property="CornerRadius" Value="999"/>
-    <Setter Property="Padding" Value="9,4"/>
+    <Setter Property="Padding" Value="8,3"/>
   </Style>
   <Style Selector="Border.tag">
     <Setter Property="Background" Value="{DynamicResource AccentBrushSofter}"/>
-    <Setter Property="CornerRadius" Value="6"/>
-    <Setter Property="Padding" Value="6,2"/>
+    <Setter Property="CornerRadius" Value="4"/>
+    <Setter Property="Padding" Value="5,2"/>
   </Style>
   <Style Selector="Border.hairline">
     <Setter Property="Background" Value="{DynamicResource DividerBrush}"/>
@@ -106,9 +106,9 @@
 
   <!-- ============ 按钮 ============ -->
   <Style Selector="Button">
-    <Setter Property="CornerRadius" Value="10"/>
-    <Setter Property="Padding" Value="14,8"/>
-    <Setter Property="FontWeight" Value="Medium"/>
+    <Setter Property="CornerRadius" Value="7"/>
+    <Setter Property="Padding" Value="12,7"/>
+    <Setter Property="FontWeight" Value="Normal"/>
     <Setter Property="Background" Value="{DynamicResource ElevatedBrush}"/>
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushBase}"/>
@@ -119,15 +119,15 @@
     <Setter Property="RenderTransform" Value="scale(1)"/>
     <Setter Property="Transitions">
       <Transitions>
-        <BrushTransition Property="Background" Duration="0:0:0.15"/>
-        <BrushTransition Property="BorderBrush" Duration="0:0:0.15"/>
-        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.13"/>
+        <BrushTransition Property="Background" Duration="0:0:0.13"/>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.13"/>
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12"/>
       </Transitions>
     </Setter>
   </Style>
   <Style Selector="Button:pointerover">
-    <Setter Property="Background" Value="{DynamicResource AccentBrushSoft}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+    <Setter Property="Background" Value="{DynamicResource HoverBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushBase}"/>
   </Style>
   <Style Selector="Button:pressed">
     <Setter Property="Opacity" Value="0.9"/>
@@ -140,10 +140,10 @@
 
   <!-- 标题栏按钮：一个小方块，悬停才有底色 -->
   <Style Selector="Button.cap">
-    <Setter Property="Width" Value="40"/>
-    <Setter Property="Height" Value="28"/>
+    <Setter Property="Width" Value="38"/>
+    <Setter Property="Height" Value="26"/>
     <Setter Property="Padding" Value="0"/>
-    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="CornerRadius" Value="5"/>
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -154,7 +154,7 @@
     <Setter Property="BorderThickness" Value="0"/>
   </Style>
   <Style Selector="Button.cap:pressed">
-    <Setter Property="RenderTransform" Value="scale(0.92)"/>
+    <Setter Property="Opacity" Value="0.85"/>
   </Style>
   <Style Selector="Button.capclose:pointerover">
     <Setter Property="Background" Value="{DynamicResource DangerBrush}"/>
@@ -164,8 +164,8 @@
     <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
     <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
     <Setter Property="BorderThickness" Value="0"/>
-    <Setter Property="FontWeight" Value="Bold"/>
-    <Setter Property="Padding" Value="18,10"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
+    <Setter Property="Padding" Value="16,9"/>
   </Style>
   <Style Selector="Button.primary:pointerover">
     <Setter Property="Background" Value="{DynamicResource AccentBrushStrong}"/>
@@ -174,10 +174,10 @@
 
   <!-- 图标轨道：方圆形按钮，选中圆圈由 NavIndicator 画在它后面 -->
   <Style Selector="Button.rail">
-    <Setter Property="Width" Value="40"/>
-    <Setter Property="Height" Value="40"/>
+    <Setter Property="Width" Value="36"/>
+    <Setter Property="Height" Value="36"/>
     <Setter Property="Padding" Value="0"/>
-    <Setter Property="CornerRadius" Value="20"/>
+    <Setter Property="CornerRadius" Value="18"/>
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -185,22 +185,22 @@
     <Setter Property="Cursor" Value="Hand"/>
   </Style>
   <Style Selector="Button.rail:pointerover">
-    <Setter Property="Background" Value="{DynamicResource AccentBrushSofter}"/>
+    <Setter Property="Background" Value="{DynamicResource HoverBrush}"/>
     <Setter Property="BorderThickness" Value="0"/>
   </Style>
   <Style Selector="Button.rail:pressed">
-    <Setter Property="RenderTransform" Value="scale(0.92)"/>
+    <Setter Property="Opacity" Value="0.85"/>
   </Style>
 
   <Style Selector="Button.ghost">
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-    <Setter Property="Padding" Value="10,6"/>
+    <Setter Property="Padding" Value="9,5"/>
   </Style>
   <Style Selector="Button.ghost:pointerover">
-    <Setter Property="Background" Value="{DynamicResource AccentBrushSofter}"/>
-    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+    <Setter Property="Background" Value="{DynamicResource HoverBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
   </Style>
 
   <Style Selector="Button.danger">
@@ -209,45 +209,45 @@
     <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}"/>
   </Style>
   <Style Selector="Button.danger:pointerover">
-    <Setter Property="Background" Value="#22FF6B6B"/>
+    <Setter Property="Background" Value="#1CE5544B"/>
   </Style>
 
   <Style Selector="Button.icon">
     <Setter Property="Padding" Value="0"/>
-    <Setter Property="Width" Value="34"/>
-    <Setter Property="Height" Value="34"/>
-    <Setter Property="CornerRadius" Value="9"/>
+    <Setter Property="Width" Value="30"/>
+    <Setter Property="Height" Value="30"/>
+    <Setter Property="CornerRadius" Value="7"/>
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderThickness" Value="0"/>
   </Style>
 
   <Style Selector="Button.sm">
-    <Setter Property="Padding" Value="10,5"/>
+    <Setter Property="Padding" Value="9,4"/>
     <Setter Property="FontSize" Value="12"/>
-    <Setter Property="CornerRadius" Value="8"/>
+    <Setter Property="CornerRadius" Value="6"/>
   </Style>
 
   <!-- ============ 输入控件 ============ -->
   <Style Selector="TextBox">
-    <Setter Property="CornerRadius" Value="10"/>
-    <Setter Property="Padding" Value="12,9"/>
+    <Setter Property="CornerRadius" Value="7"/>
+    <Setter Property="Padding" Value="10,7"/>
     <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushBase}"/>
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     <Setter Property="SelectionBrush" Value="{DynamicResource AccentBrush}"/>
     <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}"/>
-    <Setter Property="MinHeight" Value="36"/>
+    <Setter Property="MinHeight" Value="34"/>
   </Style>
   <Style Selector="ComboBox">
-    <Setter Property="CornerRadius" Value="10"/>
-    <Setter Property="MinHeight" Value="36"/>
+    <Setter Property="CornerRadius" Value="7"/>
+    <Setter Property="MinHeight" Value="34"/>
     <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushBase}"/>
-    <Setter Property="Padding" Value="12,6"/>
+    <Setter Property="Padding" Value="10,5"/>
   </Style>
   <Style Selector="NumericUpDown">
-    <Setter Property="CornerRadius" Value="10"/>
-    <Setter Property="MinHeight" Value="36"/>
+    <Setter Property="CornerRadius" Value="7"/>
+    <Setter Property="MinHeight" Value="34"/>
     <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushBase}"/>
   </Style>
@@ -277,8 +277,8 @@
   <!-- ============ 进度条 ============ -->
   <Style Selector="ProgressBar">
     <Setter Property="CornerRadius" Value="999"/>
-    <Setter Property="MinHeight" Value="6"/>
-    <Setter Property="Height" Value="6"/>
+    <Setter Property="MinHeight" Value="4"/>
+    <Setter Property="Height" Value="4"/>
     <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
     <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
   </Style>
@@ -297,12 +297,12 @@
     <Setter Property="Padding" Value="0"/>
   </Style>
   <Style Selector="ListBoxItem">
-    <Setter Property="CornerRadius" Value="10"/>
-    <Setter Property="Padding" Value="10,8"/>
-    <Setter Property="Margin" Value="0,2"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="Padding" Value="9,7"/>
+    <Setter Property="Margin" Value="0,1"/>
   </Style>
   <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource AccentBrushSofter}"/>
+    <Setter Property="Background" Value="{DynamicResource HoverBrush}"/>
   </Style>
   <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource AccentBrushSoft}"/>
@@ -312,24 +312,21 @@
   <Style Selector="Border.hovercard">
     <Setter Property="Transitions">
       <Transitions>
-        <BrushTransition Property="BorderBrush" Duration="0:0:0.18"/>
-        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18"/>
+        <BrushTransition Property="BorderBrush" Duration="0:0:0.16"/>
       </Transitions>
     </Setter>
-    <Setter Property="RenderTransform" Value="translateY(0px)"/>
   </Style>
   <Style Selector="Border.hovercard:pointerover">
     <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-    <Setter Property="RenderTransform" Value="translateY(-2px)"/>
   </Style>
 
   <Style Selector="ToolTip">
-    <Setter Property="Background" Value="#F01B2420"/>
-    <Setter Property="Foreground" Value="#EDF5F1"/>
+    <Setter Property="Background" Value="#F0161A1E"/>
+    <Setter Property="Foreground" Value="#E8ECEF"/>
     <Setter Property="BorderBrush" Value="#33FFFFFF"/>
     <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="CornerRadius" Value="8"/>
-    <Setter Property="Padding" Value="10,6"/>
-    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="CornerRadius" Value="6"/>
+    <Setter Property="Padding" Value="8,5"/>
+    <Setter Property="FontSize" Value="11.5"/>
   </Style>
 </Styles>

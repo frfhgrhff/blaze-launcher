@@ -53,15 +53,8 @@ public sealed class ScreenshotBrowserDialog : Window
         titleStack.Children.Add(new TextBlock
         {
             Text = filterInstance is null ? "截图中心" : "实例截图",
-            FontSize = 17,
-            FontWeight = FontWeight.Bold,
-        });
-        titleStack.Children.Add(new TextBlock
-        {
-            Text = "游戏内 F2 拍摄的截图都会出现在这里，按实例与存档归档（世界归属按游玩时间推断）。",
-            FontSize = 11.5,
-            Foreground = Ui.Res("TextSecondaryBrush"),
-            TextWrapping = TextWrapping.Wrap,
+            FontSize = 16,
+            FontWeight = FontWeight.SemiBold,
         });
         header.Children.Add(titleStack);
         var closeBtn = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Close, 15), VerticalAlignment = VerticalAlignment.Top };

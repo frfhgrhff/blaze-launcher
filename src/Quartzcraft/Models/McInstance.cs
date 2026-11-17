@@ -28,6 +28,9 @@ public sealed class McInstance
     public int? MemoryMb { get; set; }
     public string? ServerAddress { get; set; }
     public string? Description { get; set; }
+
+    /// <summary>分组名（对应 Prism 的 Group）；空 = 未分组，实例库按它分节显示。</summary>
+    public string? Group { get; set; }
     public string? BackgroundImage { get; set; }
     public string? WindowTitle { get; set; }
     public List<string> JvmArgsOverride { get; set; } = new();
@@ -112,6 +115,7 @@ public sealed class InstanceMetadata
 {
     public string? DisplayName { get; set; }
     public string? Description { get; set; }
+    public string? Group { get; set; }
     public string? Icon { get; set; }
     public string? Background { get; set; }
     public string? JavaPath { get; set; }

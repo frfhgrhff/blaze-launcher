@@ -16,12 +16,12 @@ public sealed class ThemeService
 
     public static readonly (string Key, string Name, string Hex)[] Presets =
     {
-        ("emerald", "翡翠绿", "#3CC98C"),
-        ("azure", "曜石蓝", "#4A9DFF"),
-        ("violet", "紫水晶", "#9B7BFF"),
-        ("amber", "琥珀金", "#F2B34B"),
-        ("rose", "蔷薇粉", "#FF7A9C"),
-        ("cyan", "青碧", "#35C7D6"),
+        ("emerald", "苔绿", "#4C9A7C"),
+        ("azure", "曜石蓝", "#4C8DF6"),
+        ("violet", "紫水晶", "#8E7CD6"),
+        ("amber", "琥珀金", "#D99A2B"),
+        ("rose", "蔷薇", "#D96C86"),
+        ("cyan", "青碧", "#3AA9B4"),
     };
 
     public void Apply()
@@ -38,7 +38,7 @@ public sealed class ThemeService
         // 变体变化事件会触发一次，这里再补一次，确保配色与强调色同一拍生效
         ThemeInit.ApplyPalette(app.ActualThemeVariant);
 
-        var accent = Color.TryParse(_app.Settings.AccentColor, out var c) ? c : Color.Parse("#3CC98C");
+        var accent = Color.TryParse(_app.Settings.AccentColor, out var c) ? c : Color.Parse("#4C9A7C");
         ThemeInit.SetAccent(accent);
 
         Log.Info("Theme", $"应用主题 {_app.Settings.Theme} / {_app.Settings.AccentColor}");

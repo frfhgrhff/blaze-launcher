@@ -53,9 +53,9 @@ public sealed class UpgradeDialog : DialogBase
 
         _nameBox.Text = SuggestName();
 
-        Body.Children.Add(Field("目标游戏版本", _versionBox, "只列出正式版。原版实例升级后仍是原版。"));
-        Body.Children.Add(Field("加载器", _loaderBox, "升级到新版时通常需要同款加载器的新版本，安装器会自动取最新兼容版本。"));
-        Body.Children.Add(Field("新实例名", _nameBox, "升级结果是一个独立实例，确认没问题后再删除旧实例。"));
+        Body.Children.Add(Field("目标游戏版本", _versionBox, "只列出正式版。"));
+        Body.Children.Add(Field("加载器", _loaderBox, "自动取与目标版本兼容的最新版。"));
+        Body.Children.Add(Field("新实例名", _nameBox, "升级结果是一个独立实例，不覆盖旧实例。"));
         Body.Children.Add(SectionTitle("迁移内容"));
         Body.Children.Add(_worlds);
         Body.Children.Add(_packs);
@@ -63,7 +63,7 @@ public sealed class UpgradeDialog : DialogBase
         Body.Children.Add(_mods);
         Body.Children.Add(new TextBlock
         {
-            Text = "模组不会自动替换成目标版本，升级后如果启动崩溃，请回到实例的「模组」页逐个禁用排查；迁移报告会列出所有需要确认的项。",
+            Text = "模组不会自动替换，升级后崩溃请到「模组」页逐个禁用排查。",
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = Avalonia.Media.TextWrapping.Wrap,

@@ -53,14 +53,7 @@ public sealed class ProjectionPage : PageBase
     {
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var titles = new StackPanel { Spacing = 2 };
-        titles.Children.Add(new TextBlock { Text = "投影预览", FontSize = 20, FontWeight = FontWeight.Bold });
-        titles.Children.Add(new TextBlock
-        {
-            Text = "支持 .litematic / .schem / .nbt（结构）—— 纹理直接取官方客户端 jar。",
-            FontSize = 12,
-            Foreground = Ui.Res("TextMutedBrush"),
-            TextWrapping = TextWrapping.Wrap,
-        });
+        titles.Children.Add(new TextBlock { Text = "投影预览", FontSize = 21, FontWeight = FontWeight.SemiBold });
         header.Children.Add(titles);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
@@ -189,12 +182,13 @@ public sealed class ProjectionPage : PageBase
     private void ShowEmpty()
     {
         _name.Text = "还没有打开投影";
-        _meta.Text = "点右上角「打开投影文件」，或者直接把 .litematic 拖进启动器窗口。";
+        _meta.Text = "";
+        _infoCard.IsVisible = false;
         _materials.Children.Clear();
         _matTitle.IsVisible = false;
         _tip.IsVisible = false;
         _editHost.IsVisible = false;
-        _status.Text = "支持 Litematica（.litematic）、Sponge（.schem）、结构方块（.nbt）以及旧的 .schematic。";
+        _status.Text = "支持 .litematic / .schem / .nbt / .schematic。";
     }
 
     public override Task LoadAsync()
@@ -268,6 +262,7 @@ public sealed class ProjectionPage : PageBase
             UpdateSelectionUi();
 
             _name.Text = proj.Name;
+            _infoCard.IsVisible = true;
             var formatText = proj.Format switch
             {
                 ProjectionFormat.Litematica => "Litematica",

@@ -45,8 +45,7 @@ public sealed class SettingsPage : PageBase
         var root = new Grid { ColumnDefinitions = new ColumnDefinitions("200,*") };
         var left = new StackPanel { Spacing = 10, Margin = new Thickness(24, 8, 10, 20) };
         var title = new StackPanel { Spacing = 2 };
-        title.Children.Add(new TextBlock { Text = "设置", FontSize = 22, FontWeight = FontWeight.Bold });
-        title.Children.Add(new TextBlock { Text = "所有改动即时保存到本机", FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") });
+        title.Children.Add(new TextBlock { Text = "设置", FontSize = 21, FontWeight = FontWeight.SemiBold });
         left.Children.Add(title);
         for (var i = 0; i < Sections.Length; i++)
         {
@@ -131,7 +130,7 @@ public sealed class SettingsPage : PageBase
     {
         var stack = new StackPanel { Spacing = 12 };
         var head = new StackPanel { Spacing = 2 };
-        head.Children.Add(new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeight.SemiBold });
+        head.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeight.SemiBold });
         if (!string.IsNullOrEmpty(subtitle))
             head.Children.Add(new TextBlock { Text = subtitle, FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap });
         stack.Children.Add(head);
@@ -162,7 +161,7 @@ public sealed class SettingsPage : PageBase
         return grid;
     }
 
-    private Control ToggleRow(string label, string hint, bool value, Action<bool> onChange)
+    private Control ToggleRow(string label, string? hint, bool value, Action<bool> onChange)
     {
         var toggle = new ToggleSwitch { IsChecked = value, OnContent = "", OffContent = "" };
         toggle.IsCheckedChanged += (_, _) => onChange(toggle.IsChecked == true);
@@ -253,7 +252,7 @@ public sealed class SettingsPage : PageBase
             if (!hex.StartsWith('#')) hex = "#" + hex;
             if (hex.Length != 7 || !Color.TryParse(hex, out var parsed))
             {
-                Toast.Show(Shell, "颜色要写成 #RRGGBB，例如 #3CC98C", ToastKind.Error);
+                Toast.Show(Shell, "颜色要写成 #RRGGBB，例如 #4C9A7C", ToastKind.Error);
                 return;
             }
             App.Settings.AccentColor = "#" + parsed.R.ToString("X2") + parsed.G.ToString("X2") + parsed.B.ToString("X2");
@@ -277,12 +276,12 @@ public sealed class SettingsPage : PageBase
             Save();
         };
 
-        _content.Children.Add(SectionCard("外观", "主题、强调色与动效",
-            Row("主题", "深色适合长时间使用，浅色在强光下更清楚。", themeBox),
-            Row("强调色", "会应用到按钮、图标与选中态；也可以直接填自定义色值。", accentPanel),
-            ToggleRow("界面动效", "关闭后减少过渡动画，老机器更省资源。", App.Settings.Animations, v => { App.Settings.Animations = v; Anim.Enabled = v; Save(); }),
-            ToggleRow("侧边栏显示文字", "只保留图标可以让侧栏更窄。", App.Settings.ShowSidebarLabels, v => { App.Settings.ShowSidebarLabels = v; Save(); }),
-            Row("界面缩放（%）", "高 DPI 屏可以适当调大。", scale)));
+        _content.Children.Add(SectionCard("外观", null,
+            Row("主题", null, themeBox),
+            Row("强调色", null, accentPanel),
+            ToggleRow("界面动效", null, App.Settings.Animations, v => { App.Settings.Animations = v; Anim.Enabled = v; Save(); }),
+            ToggleRow("侧边栏显示文字", null, App.Settings.ShowSidebarLabels, v => { App.Settings.ShowSidebarLabels = v; Save(); }),
+            Row("界面缩放（%）", null, scale)));
 
         RenderWallpaper();
     }
@@ -473,24 +472,24 @@ public sealed class SettingsPage : PageBase
         static StackPanel SliderRow(Slider slider, TextBlock value)
             => new() { Orientation = Orientation.Horizontal, Spacing = 10, Children = { slider, value } };
 
-        _content.Children.Add(SectionCard("壁纸与毛玻璃", "让启动器透出桌面背景：低不透明度 + 模糊 + 压暗",
-            Row("桌面壁纸", "推荐 1920×1080 以上的 PNG / JPG；不会复制图片，只记住路径。", new StackPanel { Spacing = 10, Children = { preview, buttons } }),
-            ToggleRow("动态壁纸", "壁纸会缓慢平移与呼吸缩放，看起来像在动；纯变换动画，几乎不占 CPU。", App.Settings.DynamicWallpaper, v =>
+        _content.Children.Add(SectionCard("壁纸", null,
+            Row("桌面壁纸", null, new StackPanel { Spacing = 10, Children = { preview, buttons } }),
+            ToggleRow("动态壁纸", null, App.Settings.DynamicWallpaper, v =>
             {
                 App.Settings.DynamicWallpaper = v;
                 Save();
                 Shell.ApplyBackdrop(true);
             }),
-            Row("背景模糊", "数值越大越糊，透过面板只能看到色块，文字更清楚。", SliderRow(blur, blurText)),
-            Row("背景压暗", "壁纸太亮时调高，避免和文字抢注意力。", SliderRow(dim, dimText)),
-            Row("面板不透明度", "调低才能看到壁纸；过低会牺牲可读性。", SliderRow(opacity, opacityText)),
-            ToggleRow("系统亚克力模糊", "Windows 11 上效果最好；系统不支持时会自动退回自绘模糊。", App.Settings.AcrylicBlur, v =>
+            Row("背景模糊", null, SliderRow(blur, blurText)),
+            Row("背景压暗", null, SliderRow(dim, dimText)),
+            Row("面板不透明度", null, SliderRow(opacity, opacityText)),
+            ToggleRow("系统亚克力模糊", "Windows 11 效果最好，不支持时退回自绘模糊。", App.Settings.AcrylicBlur, v =>
             {
                 App.Settings.AcrylicBlur = v;
                 Save();
                 Shell.ApplyBackdrop(true);
             }),
-            ToggleRow("最大化后等比缩放", "开启后整个界面按比例放大，元素比例一丝不变。", App.Settings.LayoutScale, v =>
+            ToggleRow("最大化后等比缩放", "整个界面按比例放大。", App.Settings.LayoutScale, v =>
             {
                 App.Settings.LayoutScale = v;
                 Save();
@@ -644,17 +643,17 @@ public sealed class SettingsPage : PageBase
         }, icon: Ui.Icon(Ico.Shield, 14));
         dirPanel.Children.Add(fixPerm);
 
-        _content.Children.Add(SectionCard("启动", "内存、参数与游戏目录",
-            Row("游戏目录", "实例都从这些目录里扫描；可以添加多个。", dirPanel),
-            Row("智能分配内存", "按物理内存和模组数量自动推算，拖动下面的滑杆会自动关闭。", smartToggle),
-            Row("最大内存", "上限 6.0 GB；整合包建议 4.0 ~ 6.0 GB，并给系统留出余量。", memoryRight),
-            Row("最小内存（MB）", "一般保持 512 即可。", minMemory),
-            Row("JVM 参数", "每行一条，会追加到自动生成的参数后面。", jvm),
+        _content.Children.Add(SectionCard("启动", null,
+            Row("游戏目录", null, dirPanel),
+            Row("智能分配内存", null, smartToggle),
+            Row("最大内存", "上限 6.0 GB，整合包建议 4.0 ~ 6.0 GB。", memoryRight),
+            Row("最小内存（MB）", null, minMemory),
+            Row("JVM 参数", "每行一条，追加到自动生成的参数后。", jvm),
             Row("游戏参数", "例如 -fullscreen。", gameArgs),
-            ToggleRow("全屏启动", "启动时直接进入全屏。", App.Settings.Fullscreen, v => { App.Settings.Fullscreen = v; Save(); }),
-            ToggleRow("显示游戏控制台", "启动后在实例页保留游戏输出窗口。", App.Settings.ShowGameConsole, v => { App.Settings.ShowGameConsole = v; Save(); }),
-            ToggleRow("启动前检查文件完整性", "每次启动前对一遍 libraries / 客户端 jar / 资源索引，缺什么补什么。", App.Settings.AutoVerifyFiles, v => { App.Settings.AutoVerifyFiles = v; Save(); }),
-            ToggleRow("缺少 Java 时自动安装", "没有匹配的 Java 时自动从 Adoptium 下载一个（不装进系统，只放在启动器数据目录）。", App.Settings.AutoCheckJava, v => { App.Settings.AutoCheckJava = v; Save(); })));
+            ToggleRow("全屏启动", null, App.Settings.Fullscreen, v => { App.Settings.Fullscreen = v; Save(); }),
+            ToggleRow("显示游戏控制台", null, App.Settings.ShowGameConsole, v => { App.Settings.ShowGameConsole = v; Save(); }),
+            ToggleRow("启动前检查文件完整性", "校验 libraries / 客户端 jar / 资源索引。", App.Settings.AutoVerifyFiles, v => { App.Settings.AutoVerifyFiles = v; Save(); }),
+            ToggleRow("缺少 Java 时自动安装", "从 Adoptium 下载到启动器数据目录，不装进系统。", App.Settings.AutoCheckJava, v => { App.Settings.AutoCheckJava = v; Save(); })));
     }
 
     // ---------------------------------------------------------------- Java
@@ -767,11 +766,11 @@ public sealed class SettingsPage : PageBase
             Children = { majorBox, downloadBtn, scanBtn },
         };
 
-        _content.Children.Add(SectionCard("Java 运行时", "游戏启动前会按版本要求自动匹配 Java；缺了会自动装",
+        _content.Children.Add(SectionCard("Java 运行时", null,
             Row("已检测到的 Java", null, list),
-            Row("装一个 Java", "从 Adoptium（Eclipse Temurin）下载，免登录免 Key；只解压到启动器数据目录，不写系统环境变量，也不影响其它启动器。", downloadRow),
-            ToggleRow("自动选择 Java", "关闭后优先使用下面的手动路径。", App.Settings.AutoJava, v => { App.Settings.AutoJava = v; Save(); }),
-            Row("手动指定路径", "适用于自带的 JDK 或 jlinked 运行时。", custom),
+            Row("装一个 Java", "从 Adoptium 下载，只放到启动器数据目录。", downloadRow),
+            ToggleRow("自动选择 Java", null, App.Settings.AutoJava, v => { App.Settings.AutoJava = v; Save(); }),
+            Row("手动指定路径", null, custom),
             Row("", null, new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -850,19 +849,19 @@ public sealed class SettingsPage : PageBase
         limit.IsEnabled = App.Settings.EnableSpeedLimit;
         limit.ValueChanged += (_, _) => { App.Settings.SpeedLimitMb = (double)(limit.Value ?? 0); Save(); };
 
-        _content.Children.Add(SectionCard("下载", "下载源、并发与限速",
-            Row("下载源", "官方源被限速时可以换镜像；第三方镜像更新可能滞后。", sourceBox),
-            Row("并发线程", "默认 85，机械硬盘或小水管可以降到 16–32。", threadsRight),
-            ToggleRow("启用限速", "局域网共享带宽时很有用。", App.Settings.EnableSpeedLimit, v =>
+        _content.Children.Add(SectionCard("下载", null,
+            Row("下载源", null, sourceBox),
+            Row("并发线程", "默认 85；机械硬盘可降到 16–32。", threadsRight),
+            ToggleRow("启用限速", null, App.Settings.EnableSpeedLimit, v =>
             {
                 App.Settings.EnableSpeedLimit = v;
                 limit.IsEnabled = v;
                 Save();
             }),
-            Row("限速（MB/s）", "每天花在下载上的时间会因为限速变长。", limit),
-            Row("资源来源", "模组 / 整合包 / 资源包 / 光影走 Modrinth；地图与投影走 CurseForge 社区镜像。两条都不需要 Key。",
+            Row("限速（MB/s）", null, limit),
+            Row("资源来源", null,
                 Ui.Pill(CurseForgeService.HasKey ? "Modrinth + CurseForge 官方" : "Modrinth + CurseForge 镜像", "AccentBrush", "AccentBrushSoft")),
-            Row("CurseForge API Key（可选）", "留空即走社区镜像，搜索与下载都正常，只是镜像比官方慢一点；填了 Key 才走官方接口。", cfKey)));
+            Row("CurseForge API Key（可选）", "留空走社区镜像。", cfKey)));
     }
 
     // ---------------------------------------------------------------- 联机
@@ -878,11 +877,11 @@ public sealed class SettingsPage : PageBase
         var serverArgs = TextSetting(App.Settings.ServerJavaArgs, 380);
         serverArgs.LostFocus += (_, _) => { App.Settings.ServerJavaArgs = serverArgs.Text ?? ""; Save(); };
 
-        _content.Children.Add(SectionCard("联机与服务端", "陶瓦联机与本机服务端参数",
-            ToggleRow("启用陶瓦联机", "关闭后联机页只显示说明，不发起任何网络请求。", App.Settings.EnableTerracotta, v => { App.Settings.EnableTerracotta = v; Save(); }),
-            Row("联机昵称", "开房与加入房间时使用的名字。", name),
+        _content.Children.Add(SectionCard("联机与服务端", null,
+            ToggleRow("启用陶瓦联机", null, App.Settings.EnableTerracotta, v => { App.Settings.EnableTerracotta = v; Save(); }),
+            Row("联机昵称", null, name),
             Row("陶瓦版本", "留 latest 自动取最新发布版。", version),
-            Row("服务端 JVM 参数", "服务端启动时追加，例如 -Xmx4G。", serverArgs),
+            Row("服务端 JVM 参数", "例如 -Xmx4G。", serverArgs),
             Row("", null, Ui.Button("打开联机页", _ => Shell.Navigate(NavKey.Link), icon: Ui.Icon(Ico.Link, 14)))));
     }
 
@@ -897,11 +896,11 @@ public sealed class SettingsPage : PageBase
         actions.Children.Add(Ui.Button("打开日志目录", _ => global::Quartzcraft.App.OpenUrl(Paths.LogsDir), icon: Ui.Icon(Ico.Console, 14)));
         actions.Children.Add(Ui.Button("打开缓存目录", _ => global::Quartzcraft.App.OpenUrl(Paths.CacheDir), icon: Ui.Icon(Ico.Box, 14)));
 
-        _content.Children.Add(SectionCard("其他", "设置迁移与本地数据",
-            Row("设置导出 / 导入", "导出为 JSON，不含账号与登录信息；导入前会校验结构。", actions),
-            ToggleRow("启动时检查更新", "只提示，不会自动替换程序文件。", App.Settings.NotifyUpdate, v => { App.Settings.NotifyUpdate = v; Save(); }),
-            ToggleRow("自动更新", "需要发布源支持；当前版本默认关闭。", App.Settings.AutoUpdate, v => { App.Settings.AutoUpdate = v; Save(); }),
-            Row("数据目录", Paths.DataDir, new TextBlock { Text = "设置 / 账号 / 最近游玩 / 服务端都在这", FontSize = 11, Foreground = Ui.Res("TextMutedBrush") })));
+        _content.Children.Add(SectionCard("其他", null,
+            Row("设置导出 / 导入", "JSON 格式，不含账号信息。", actions),
+            ToggleRow("启动时检查更新", "只提示，不替换程序文件。", App.Settings.NotifyUpdate, v => { App.Settings.NotifyUpdate = v; Save(); }),
+            ToggleRow("自动更新", null, App.Settings.AutoUpdate, v => { App.Settings.AutoUpdate = v; Save(); }),
+            Row("数据目录", Paths.DataDir, new TextBlock { Text = "", FontSize = 11, Foreground = Ui.Res("TextMutedBrush") })));
     }
 
     private async Task ExportSettingsAsync()
@@ -1003,9 +1002,9 @@ public sealed class SettingsPage : PageBase
         stack.Children.Add(new Border { Classes = { "hairline" } });
         foreach (var line in new[]
         {
-            "开源的 Minecraft Java 版启动器，跨 Windows / macOS / Linux。",
-            "所有数据保存在本机，不上报任何匿名统计。",
-            "联机能力由第三方开源项目「陶瓦联机 Terracotta」提供（Copyright © Sun Yi，以 AGPL-3.0 例外条款发布）；本项目只以未修改的二进制形式启动它并调用其本机 HTTP 接口，不修改、不链接其代码。",
+            "Minecraft Java 版启动器。",
+            "所有数据保存在本机，不上报任何统计。",
+            "联机由第三方开源项目「陶瓦联机 Terracotta」提供（AGPL-3.0 例外条款），本项目仅以未修改的二进制启动并调用其本机接口。",
             "Minecraft 是 Mojang Studios 的商标，本项目与 Mojang 无关。",
         })
         {

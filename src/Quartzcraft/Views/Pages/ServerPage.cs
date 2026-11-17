@@ -109,13 +109,7 @@ public sealed class ServerPage : PageBase
         var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
         var header = new StackPanel { Spacing = 10, Margin = new Thickness(24, 8, 12, 10) };
         var title = new StackPanel { Spacing = 2 };
-        title.Children.Add(new TextBlock { Text = "服务器", FontSize = 22, FontWeight = FontWeight.Bold });
-        title.Children.Add(new TextBlock
-        {
-            Text = "为实例创建本地服务端，用陶瓦联机开给好友",
-            FontSize = 12,
-            Foreground = Ui.Res("TextSecondaryBrush"),
-        });
+        title.Children.Add(new TextBlock { Text = "服务器", FontSize = 21, FontWeight = FontWeight.SemiBold });
         header.Children.Add(title);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -149,8 +143,8 @@ public sealed class ServerPage : PageBase
         if (servers.Count == 0)
         {
             // 左栏只有 330px，长句子会横向溢出被裁掉，这里用短文案。
-            _list.Children.Add(Ui.Card(Ui.EmptyState(Ico.Server, "还没有服务端",
-                "创建一个服务端后，就能在这里启动与控制台。",
+            _list.Children.Add(Ui.Card(Ui.EmptyState(Ico.Server, "没有服务端",
+                null,
                 "创建服务器", b => _ = CreateAsync()), "14"));
             await Task.CompletedTask;
             return;
@@ -237,8 +231,7 @@ public sealed class ServerPage : PageBase
         _detail.Children.Clear();
         if (_selected is null)
         {
-            _detail.Children.Add(Ui.EmptyState(Ico.Server, "选择或创建一个服务端",
-                "左侧列表里点选服务端即可查看状态、控制台与配置。"));
+            _detail.Children.Add(Ui.EmptyState(Ico.Server, "未选择服务端", null));
             return;
         }
 
@@ -400,7 +393,7 @@ public sealed class ServerPage : PageBase
         propsSection.Children.Add(propsHead);
         propsSection.Children.Add(new TextBlock
         {
-            Text = "改动会在下次启动时生效；端口、正版验证、难度、白名单都在这里。",
+            Text = "改动在下次启动时生效。",
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
         });

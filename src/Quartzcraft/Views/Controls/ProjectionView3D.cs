@@ -1166,18 +1166,28 @@ public sealed class ProjectionView3D : Control
 
     private void DrawLine(int w, int h, float x0, float y0, float x1, float y1, byte r, byte g, byte b)
     {
+        // 1px 的整数像素线在斜边上会走出锯齿，看起来就像「框歪了」；
+        // 这里取「中心像素实色 + 两侧半透明」的 2px 软边，斜线也能读成一条直线。
         var steps = (int)Math.Ceiling(Math.Max(Math.Abs(x1 - x0), Math.Abs(y1 - y0))) + 1;
+        var horizontal = Math.Abs(x1 - x0) >= Math.Abs(y1 - y0);
         for (var i = 0; i <= steps; i++)
         {
             var t = i / (double)steps;
-            var x = (int)(x0 + (x1 - x0) * t);
-            var y = (int)(y0 + (y1 - y0) * t);
-            if (x < 0 || y < 0 || x >= w || y >= h) continue;
+            var fx = x0 + (x1 - x0) * t;
+            var fy = y0 + (y1 - y0) * t;
+            var x = (int)Math.Round(fx);
+            var y = (int)Math.Round(fy);
+            Plot(x, y, r, g, b, 1.0);
+            if (horizontal) Plot(x, y - 1, r, g, b, 0.45);
+            else Plot(x - 1, y, r, g, b, 0.45);
+        }
+
+        void Plot(int x, int y, byte r2, byte g2, byte b2, double alpha)
+        {
+            if (x < 0 || y < 0 || x >= w || y >= h) return;
             var idx = y * w * 4 + x * 4;
-            _buf[idx] = b;
-            _buf[idx + 1] = g;
-            _buf[idx + 2] = r;
-            _buf[idx + 3] = 255;
+            if (alpha >= 1.0) { _buf[idx] = b2; _buf[idx + 1] = g2; _buf[idx + 2] = r2; _buf[idx + 3] = 255; }
+            else BlendPixel(idx, b2, g2, r2, alpha);
         }
     }
 

@@ -89,13 +89,7 @@ public sealed class LinkPage : PageBase
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var left = new StackPanel { Spacing = 3 };
-        left.Children.Add(new TextBlock { Text = "联机", FontSize = 22, FontWeight = FontWeight.Bold });
-        left.Children.Add(new TextBlock
-        {
-            Text = "通过陶瓦联机与好友直连，不需要公网 IP，也不用改路由器。",
-            FontSize = 12.5,
-            Foreground = Ui.Res("TextSecondaryBrush"),
-        });
+        left.Children.Add(new TextBlock { Text = "联机", FontSize = 21, FontWeight = FontWeight.SemiBold });
         grid.Children.Add(left);
 
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
@@ -126,14 +120,7 @@ public sealed class LinkPage : PageBase
     {
         var stack = new StackPanel { Spacing = 14 };
         var head = new StackPanel { Spacing = 3 };
-        head.Children.Add(new TextBlock { Text = "房间", FontSize = 16, FontWeight = FontWeight.SemiBold });
-        head.Children.Add(new TextBlock
-        {
-            Text = "开房的一方启动游戏后，把房间码发给好友；好友在下面输入房间码加入。",
-            FontSize = 11.5,
-            Foreground = Ui.Res("TextMutedBrush"),
-            TextWrapping = TextWrapping.Wrap,
-        });
+        head.Children.Add(new TextBlock { Text = "房间", FontSize = 15, FontWeight = FontWeight.SemiBold });
         stack.Children.Add(head);
 
         var codeRow = new StackPanel { Spacing = 4 };
@@ -192,12 +179,12 @@ public sealed class LinkPage : PageBase
         }
         else if (tc.IsRunning)
         {
-            _installInfo.Text = "运行中。可以创建房间，或在「实例库 → 联机」里用当前实例开黑。";
+            _installInfo.Text = "运行中";
             _componentActions.Children.Add(Ui.Button("停止联机组件", _ => { tc.Stop(); Toast.Show(this, "已停止", ToastKind.Info); RenderComponent(); }, icon: Ui.Icon(Ico.Power, 14)));
         }
         else
         {
-            _installInfo.Text = "已安装，未启动。启动后才能开房或加入房间。";
+            _installInfo.Text = "已安装，未启动";
             _componentActions.Children.Add(Ui.Button("启动联机组件", b => _ = StartAsync(), accent: true, icon: Ui.Icon(Ico.Play, 14, "TextPrimaryBrush")));
             _componentActions.Children.Add(Ui.Button("重新下载", b => _ = InstallAsync(true), icon: Ui.Icon(Ico.Refresh, 14)));
         }
