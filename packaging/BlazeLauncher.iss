@@ -47,7 +47,9 @@ Name: "chs"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式："; Flags: checkedonce
 
 [Files]
-Source: "..\dist\Blaze Launcher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "解除锁定.cmd,*.pdb,*.log"
+; 排除便携数据目录：用户可能在发行目录里直接跑过便携版，exe 旁边会生成 Blaze Data / .minecraft
+; （存档、模组、截图都在里面），这些是用户的运行数据，绝不能打进安装包。
+Source: "..\dist\Blaze Launcher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "解除锁定.cmd,*.pdb,*.log,Blaze Data\*,.minecraft\*,QuartzcraftData\*"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
