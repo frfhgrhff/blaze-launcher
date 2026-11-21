@@ -325,19 +325,24 @@ public sealed class ImportVersionDialog : DialogBase
         try
         {
             string versionsDir;
+            // 选中的是具体版本文件夹时，只导入这一个，不扫旁边的兄弟版本。
+            string? singleVersionDir = null;
             if (Directory.Exists(Path.Combine(dir, "versions")))
             {
                 versionsDir = Path.Combine(dir, "versions"); // 游戏根目录（.minecraft 或 Modrinth 实例）
             }
+            else if (Path.GetFileName(dir).Equals("versions", StringComparison.OrdinalIgnoreCase))
+            {
+                versionsDir = dir;                           // versions 目录本身
+            }
             else if (File.Exists(Path.Combine(dir, Path.GetFileName(dir) + ".json")))
             {
-                versionsDir = Path.GetDirectoryName(dir)!;   // 就是版本文件夹本身
-                if (Path.GetFileName(dir).Equals("versions", StringComparison.OrdinalIgnoreCase))
-                    versionsDir = Path.GetDirectoryName(dir)!;
+                versionsDir = Path.GetDirectoryName(dir)!;
+                singleVersionDir = dir;                      // 就是版本文件夹本身
             }
             else if (Directory.EnumerateDirectories(dir).Any(d => File.Exists(Path.Combine(d, Path.GetFileName(d) + ".json"))))
             {
-                versionsDir = dir;                            // versions 目录本身
+                versionsDir = dir;                            // 里面全是版本文件夹
             }
             else
             {
@@ -352,7 +357,10 @@ public sealed class ImportVersionDialog : DialogBase
             _versionsRoot = versionsDir;
 
             var found = new List<McInstance>();
-            foreach (var sub in Directory.EnumerateDirectories(versionsDir).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+            var subDirs = singleVersionDir is not null
+                ? new[] { singleVersionDir }
+                : Directory.EnumerateDirectories(versionsDir).OrderBy(d => d, StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (var sub in subDirs)
             {
                 try
                 {
@@ -377,9 +385,11 @@ public sealed class ImportVersionDialog : DialogBase
             }
 
             var single = found.Count == 1;
-            _status.Text = (single
-                ? "找到 1 个版本，点「导入」继续。"
-                : $"找到 {found.Count} 个版本，勾选要导入的（默认全选），点「导入」继续。")
+            _status.Text = (singleVersionDir is not null
+                ? $"已选定版本「{Path.GetFileName(singleVersionDir)}」，点「导入」继续。"
+                : single
+                    ? "找到 1 个版本，点「导入」继续。"
+                    : $"找到 {found.Count} 个版本，勾选要导入的（默认全选），点「导入」继续。")
                 + (isModrinth ? "\n已识别 Modrinth 格式实例——复制导入时会把模组/配置/存档等内容一起搬进隔离实例。" : "");
             _importButton!.IsEnabled = true;
             await RefreshModeSummaryAsync();

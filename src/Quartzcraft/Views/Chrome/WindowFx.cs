@@ -152,6 +152,8 @@ public static class WindowFx
             window.Opened += (_, _) => Dispatcher.UIThread.Post(() => ApplyRegion(window, shell.Maximized ? 0 : radius), DispatcherPriority.Loaded);
             window.SizeChanged += (_, _) => ApplyRegion(window, shell.Maximized ? 0 : radius);
         }
+
+        window.Opened += (_, _) => ImeSupport.AttachWindow(window);
     }
 
     public static bool IsMaximized(Window window) =>
@@ -171,6 +173,15 @@ public static class WindowFx
     {
         try
         {
+            // 不透明外壳下绝不能退回 Transparent：窗口一旦走透明路径就没有重定向表面，
+            // 输入法候选窗会挂不上，中文会打不出来。壁纸的模糊在 UI 层自己画。
+            if (UseOpaqueShell)
+            {
+                window.TransparencyLevelHint = new[] { WindowTransparencyLevel.None };
+                window.Background = Ui.Res("AppBrush");
+                return;
+            }
+
             window.TransparencyLevelHint = on
                 ? new[] { WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Transparent }
                 : new[] { WindowTransparencyLevel.Transparent };

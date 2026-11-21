@@ -13,7 +13,7 @@ public static class Paths
     public const string Brand = "Blaze Launcher";
     public const string BrandShort = "Blaze";
     /// <summary>启动器版本。游戏侧 -Dminecraft.launcher.version 也取这个值。</summary>
-    public const string Version = "2.0.6";
+    public const string Version = "2.0.10";
     /// <summary>数据目录名。从 QuartzcraftData 迁移过来的用户会继续用同一份配置。</summary>
     public const string DataFolderName = "Blaze Data";
     private const string LegacyDataFolderName = "QuartzcraftData";
@@ -177,13 +177,10 @@ public static class Paths
         {
             Directory.CreateDirectory(dir);
             var probe = Path.Combine(dir, ".qc_probe_" + Guid.NewGuid().ToString("N")[..8]);
-            // DeleteOnClose：文件句柄一关，系统就把文件删掉。
-            // 比「写完再 File.Delete」稳：进程被强杀 / 安全软件占着句柄时都不会留下残骸
-            // （以前每启动一次就会在程序目录里积一个 1 字节的 .qc_probe_xxxx）。
-            using var fs = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096,
-                FileOptions.DeleteOnClose);
-            fs.WriteByte(1);
-            fs.Flush();
+            // 写成功就是可写。不用 DeleteOnClose：杀软/网盘短暂锁句柄会让它误报不可写。
+            // 删除失败留下的残骸由 FirstRunSetup 的 .qc_probe* 清扫兜底。
+            File.WriteAllBytes(probe, new byte[] { 1 });
+            try { File.Delete(probe); } catch { }
             return true;
         }
         catch { return false; }

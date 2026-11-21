@@ -210,7 +210,10 @@ public sealed class AssistantDialog : Window
         root.Children.Add(inputRow);
 
         Content = root;
-        WindowFx.MakeCard(this, 15);
+        if (Environment.GetEnvironmentVariable("QC_IME_NOSHELL") == "1")
+            SystemDecorations = SystemDecorations.Full;
+        else
+            WindowFx.MakeCard(this, 15);
 
         _input.KeyDown += async (_, e) =>
         {

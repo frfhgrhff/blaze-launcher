@@ -29,7 +29,8 @@ public static class FsGuard
             Directory.CreateDirectory(dir);
             var probe = Path.Combine(dir, ".qc_probe_" + Guid.NewGuid().ToString("N")[..8]);
             File.WriteAllText(probe, "1");
-            File.Delete(probe);
+            // 写成功即视为可写；删除被杀软/同步盘短暂锁住时不算失败（残留由启动清扫处理）。
+            try { File.Delete(probe); } catch { }
             return null;
         }
         catch (UnauthorizedAccessException) { }

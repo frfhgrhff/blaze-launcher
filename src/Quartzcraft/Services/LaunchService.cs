@@ -35,7 +35,10 @@ public sealed class LaunchService
 
     public sealed class GameSession
     {
+        /// <summary>界面看到的那个实例（用户点「启动」时的对象，身份/路径始终是原实例）。</summary>
         public McInstance Instance { get; init; } = null!;
+        /// <summary>真正拿去启动的实例；写入受限时它是「可写运行区」的克隆，GameDir 与 Instance 不同。</summary>
+        public McInstance RunInstance { get; init; } = null!;
         public ProcessLauncher.RunningProcess Process { get; init; } = null!;
         public DateTime StartedAt { get; init; } = DateTime.Now;
         public string PlayerName { get; init; } = "";
@@ -56,8 +59,15 @@ public sealed class LaunchService
         if (session is null) return false;
         Log.Info("Launch", $"请求结束 {session.Instance.Name}（PID={session.Process.Process.Id}）");
         session.Process.Kill();
-        Active = null;
-        RunningChanged?.Invoke(null);
+        // 只有进程确实已经退出才立刻清空 Active。否则把 Active 交给 Exited 回调清，
+        // 不然「结束游戏」后立刻点「启动」会在旧 java 还没死透时再拉一个，变成两个游戏。
+        var exited = true;
+        try { exited = session.Process.Process.HasExited; } catch { }
+        if (exited)
+        {
+            if (Active == session) Active = null;
+            RunningChanged?.Invoke(null);
+        }
         return true;
     }
 
@@ -77,10 +87,42 @@ public sealed class LaunchService
         public List<string> Warnings { get; init; } = new();
     }
 
+    /// <summary>
+    /// 启动入口。同一时刻只允许一次启动流程：
+    /// 界面上的 _launching 只挡得住窗口内的点击，挡不住「浮层取消后又点一次」
+    /// 或别的入口（助手/实例页）同时触发，两个流程各自 spawn 就会出现两个游戏。
+    /// </summary>
     public async Task<LaunchResult> LaunchAsync(McInstance instance, LaunchOptions options, CancellationToken ct = default)
+    {
+        if (Interlocked.CompareExchange(ref _launchGate, 1, 0) != 0)
+            return new LaunchResult { Success = false, Error = "已有一次启动正在进行，请稍候" };
+        try
+        {
+            return await LaunchCoreAsync(instance, options, ct);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _launchGate, 0);
+        }
+    }
+
+    private int _launchGate;
+
+    private async Task<LaunchResult> LaunchCoreAsync(McInstance instance, LaunchOptions options, CancellationToken ct = default)
     {
         // 本次启动的非致命警告（局部变量，并发启动互不影响）
         var warnings = new List<string>();
+
+        // 界面身份：无论后面是否切到「可写运行区」，实例原件都用来记账（统计/最近/界面状态），
+        // 否则沙盒克隆的 GameDir 变了，界面就永远认不出「这个实例正在运行」。
+        var uiInstance = instance;
+
+        ct.ThrowIfCancellationRequested();
+
+        // 同一个启动器只托管一个客户端：并发/重复触发时直接挡回去，
+        // 免得「取消没反应又点一次」变成两个 java。
+        if (Active is not null)
+            return new LaunchResult { Success = false, Error = "已经有一个游戏正在运行，请先结束它再启动。" };
 
         StatusChanged?.Invoke("正在解析版本…");
         ResolvedVersion resolved;
@@ -111,8 +153,10 @@ public sealed class LaunchService
         if (dirNotWritable)
         {
             Log.Warn("Launch", "目录自检未通过，继续尝试启动（只在需要写入时才可能失败）：" + envError!.Replace('\n', ' '));
-            StatusChanged?.Invoke("目录不可写，已跳过写入类操作，继续启动…");
-            warnings.Add(envError!);
+            StatusChanged?.Invoke("目录写入受限，已跳过写入类操作，继续启动…");
+            // 只给一行摘要：完整的环境说明留在日志里。游戏能正常起时不该甩一屏
+            // 「无法写入…请加白名单」的长文，让人以为启动器坏了。
+            warnings.Add("目录写入受限（不影响本次启动，详情见日志）：" + envError!.Split('\n')[0]);
         }
 
         // 1) 文件完整性检查 + 补全（首次运行 / 文件缺失时自动补齐）
@@ -140,6 +184,8 @@ public sealed class LaunchService
         {
             Log.Info("Launch", "目录不可写，跳过文件补全，直接检查现有文件是否足够启动");
         }
+
+        ct.ThrowIfCancellationRequested();
 
         // 1.5) 真正决定能不能起的是「必需文件在不在」，而不是「能不能写」。
         // 缺文件时给出精确清单，别再让用户去猜 Java 的 FileNotFoundException。
@@ -179,6 +225,8 @@ public sealed class LaunchService
                     warnings.Add("原游戏目录不可写，已回退到可写运行区：" + sandbox);
                     Log.Warn("Launch", "外部引用实例原目录不可写，运行区：" + sandbox);
                 }
+                // 只作用于「拿来启动的那个实例」；uiInstance 保持原实例，
+                // 这样界面上的运行状态、统计、最近记录都不会认错对象。
                 instance = CloneWithGameDir(instance, sandbox);
                 gameDir = sandbox;
             }
@@ -262,6 +310,8 @@ public sealed class LaunchService
             _app.Accounts.Select(account);
         }
 
+        ct.ThrowIfCancellationRequested();
+
         // 4) 拼参数
         StatusChanged?.Invoke("正在生成启动参数…");
         // 6 GB 是启动器允许的上限：旧配置或智能建议再高也压回来，避免一开游戏整机卡死。
@@ -276,11 +326,25 @@ public sealed class LaunchService
         var args = await BuildArgumentsAsync(instance, resolved, gameDir, java, options, playerName, uuid, accessToken, userType, memoryMb, ct);
 
         // 5) 启动
+        //
+        // 真正开进程之前再确认一次：①用户是否取消了启动（浮层的「取消」必须立刻生效，
+        // 不能等下载/校验走完才理人）；②启动器是否正在关窗（否则关了窗还冒出一个游戏）。
         var workingDir = instance.Dir;
         var logLines = new List<string>();
         ProcessLauncher.RunningProcess running;
         try
         {
+            if (ct.IsCancellationRequested)
+            {
+                Log.Info("Launch", "启动已在开进程前被取消");
+                return new LaunchResult { Success = false, Error = "已取消启动" };
+            }
+            if (App.ShuttingDown)
+            {
+                Log.Info("Launch", "启动器正在关闭，放弃启动");
+                return new LaunchResult { Success = false, Error = "启动器正在关闭，已取消启动" };
+            }
+
             StatusChanged?.Invoke("正在启动游戏…");
             running = ProcessLauncher.StartJava(java.Path, args, workingDir, line =>
             {
@@ -298,23 +362,24 @@ public sealed class LaunchService
             return new LaunchResult { Success = false, Error = "无法启动 Java 进程：" + ex.Message };
         }
 
-        instance.LastModified = DateTime.Now;
-        try { _app.Game.SaveInstanceMetadata(instance); } catch { }
+        uiInstance.LastModified = DateTime.Now;
+        try { _app.Game.SaveInstanceMetadata(uiInstance); } catch { }
 
-        _app.Recent.RecordInstance(instance);
-        if (!string.IsNullOrEmpty(instance.ServerAddress))
-            _app.Recent.RecordServer(instance, instance.ServerAddress!, instance.DisplayName ?? instance.Name);
+        _app.Recent.RecordInstance(uiInstance);
+        if (!string.IsNullOrEmpty(uiInstance.ServerAddress))
+            _app.Recent.RecordServer(uiInstance, uiInstance.ServerAddress!, uiInstance.DisplayName ?? uiInstance.Name);
 
         var started = DateTime.Now;
-        var session = new GameSession { Instance = instance, Process = running, StartedAt = started, PlayerName = playerName };
+        // Instance 记的是界面实例（身份不变），RunInstance 记的是真正跑的目录（可能是运行区克隆）
+        var session = new GameSession { Instance = uiInstance, RunInstance = instance, Process = running, StartedAt = started, PlayerName = playerName };
         Active = session;
         // 先记一笔"今天玩过"，万一游戏崩了没走到退出回调，日历上也不会漏这一天
         try { _app.Plays.Add(started, 1); } catch (Exception ex) { Log.Warn("Play", ex.Message); }
         // 实例级统计（累计时长 / 启动次数 / 最近一次），界面实例卡要显示它
-        try { _app.Stats.MarkLaunch(instance, started); } catch (Exception ex) { Log.Warn("Stats", ex.Message); }
-        LaunchStarted?.Invoke(instance);
-        RunningChanged?.Invoke(instance);
-        Log.Info("Launch", $"启动 {instance.Name}（{playerName}，内存 {memoryMb}MB，Java {java.Major}）：{string.Join(" ", args)}");
+        try { _app.Stats.MarkLaunch(uiInstance, started); } catch (Exception ex) { Log.Warn("Stats", ex.Message); }
+        LaunchStarted?.Invoke(uiInstance);
+        RunningChanged?.Invoke(uiInstance);
+        Log.Info("Launch", $"启动 {uiInstance.Name}（{playerName}，内存 {memoryMb}MB，Java {java.Major}）：{string.Join(" ", args)}");
 
         running.Exited += code =>
         {
@@ -327,14 +392,14 @@ public sealed class LaunchService
                 catch (Exception ex) { Log.Warn("Play", ex.Message); }
             }
             // 实例累计时长：不足一分钟也记，几秒钟的闪退同样是「玩过」的证据
-            try { _app.Stats.AddSeconds(instance, (long)Math.Round(elapsed.TotalSeconds)); }
+            try { _app.Stats.AddSeconds(uiInstance, (long)Math.Round(elapsed.TotalSeconds)); }
             catch (Exception ex) { Log.Warn("Stats", ex.Message); }
             if (Active == session)
             {
                 Active = null;
                 RunningChanged?.Invoke(null);
             }
-            LaunchEnded?.Invoke(instance, code);
+            LaunchEnded?.Invoke(uiInstance, code);
 
             // 两分钟内非零退出，基本可以判定为“没启动起来”，把输出翻译成可执行的建议
             if (code != 0 && elapsed < TimeSpan.FromSeconds(120))
@@ -343,7 +408,7 @@ public sealed class LaunchService
                 lock (logLines) tail = logLines.TakeLast(400).ToList();
                 var diagnosis = LaunchDiagnostics.Analyze(tail, code);
                 Log.Warn("Launch", $"启动异常：{diagnosis.Title}｜{diagnosis.Summary}");
-                LaunchCrashed?.Invoke(instance, diagnosis, tail);
+                LaunchCrashed?.Invoke(uiInstance, diagnosis, tail);
             }
         };
 

@@ -120,18 +120,28 @@ public static class LaunchDiagnostics
     /// <summary>试写一个临时文件，验证目录可写。返回 null 表示可写。</summary>
     public static string? ProbeWritable(string dir)
     {
-        try
+        // 不用 DeleteOnClose：网盘同步 / 杀软实时扫描会短暂锁住句柄，导致「关闭时删除」
+        // 失败被误判成没权限。改成普通写入 + 尽力删除：写成功就是可写，删除失败不算数。
+        // 失败后再试一次（150ms 间隔），躲开瞬时占用。
+        Directory.CreateDirectory(dir);
+        string? last = null;
+        for (var attempt = 0; attempt < 2; attempt++)
         {
-            Directory.CreateDirectory(dir);
-            var probe = Path.Combine(dir, ".quartzcraft-write-" + Guid.NewGuid().ToString("N")[..8] + ".tmp");
-            using (var fs = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 16, FileOptions.DeleteOnClose))
-                fs.WriteByte(0x51);
+            var probe = Path.Combine(dir, ".blaze-write-" + Guid.NewGuid().ToString("N")[..8] + ".tmp");
+            try
+            {
+                File.WriteAllBytes(probe, new byte[] { 0x51 });
+            }
+            catch (Exception ex)
+            {
+                last = Short(ex);
+                if (attempt == 0) System.Threading.Thread.Sleep(150);
+                continue;
+            }
+            try { File.Delete(probe); } catch { }
             return null;
         }
-        catch (Exception ex)
-        {
-            return Short(ex);
-        }
+        return last;
     }
 
     /// <summary>

@@ -19,6 +19,13 @@ public partial class App : Application
     public AppServices Services { get; private set; } = null!;
     public static Window? MainWindow { get; private set; }
 
+    /// <summary>
+    /// 正在关闭启动器。置位后不再拉起新的游戏进程：
+    /// 以前关窗时后台还挂着启动流程，走到 spawn 就把 java 拉起来了，
+    /// 用户看到的是「刚关启动器，又冒出一个游戏」。
+    /// </summary>
+    public static volatile bool ShuttingDown;
+
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);
@@ -35,6 +42,9 @@ public partial class App : Application
         Services = new AppServices();
         Services.Theme.Apply();
         Log.Info("App", $"Blaze Launcher 启动，数据目录：{Paths.DataDir}");
+
+        // 任何输入框拿到焦点时都检查一次输入法状态，避免整个程序停留在英文上屏态。
+        TextBox.GotFocusEvent.AddClassHandler<TextBox>((box, _) => Views.Chrome.ImeSupport.EnsureChineseOnFocus(box));
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {

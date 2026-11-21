@@ -235,10 +235,13 @@ public partial class MainWindow : Window
 
     private CancellationTokenSource? _launchCts;
     private bool _launching;
+    /// <summary>管理员模式重启后的「自动续启」只允许消费一次。</summary>
+    private static bool _elevatedResumeDone;
 
     /// <summary>启动实例：显示浮层、调用 LaunchService、关闭浮层。</summary>
     public async Task LaunchAsync(Models.McInstance instance, LaunchOptions options)
     {
+        if (global::Quartzcraft.App.ShuttingDown) return;   // 正在关窗，不再接受新的启动
         if (_launching)
         {
             Toast.Show(this, "已有一次启动正在进行", ToastKind.Info);
@@ -271,6 +274,7 @@ public partial class MainWindow : Window
         if (bar is not null) bar.IsIndeterminate = true;
         if (cancel is not null)
         {
+            cancel.IsEnabled = true;   // 上一次点过取消会置灰，这次重新可用
             cancel.Click -= OnCancelLaunch;
             cancel.Click += OnCancelLaunch;
         }
@@ -318,7 +322,12 @@ public partial class MainWindow : Window
         else
         {
             Log.Error("Launch", result.Error ?? "启动失败");
-            if (result.PermissionBlocked)
+            if (result.Error is "已取消" or "已取消启动" or "启动器正在关闭，已取消启动")
+            {
+                // 取消是用户的主动选择，不该再弹一个红色错误
+                Toast.Show(this, "已取消启动", ToastKind.Info);
+            }
+            else if (result.PermissionBlocked)
             {
                 // 权限被拦时给用户两条路：提权重启（一次 UAC 确认），或看环境详情
                 var retry = await Views.Dialogs.ConfirmDialog.ShowAsync(this, "权限不足",
@@ -342,7 +351,17 @@ public partial class MainWindow : Window
 
     private void OnCancelLaunch(object? sender, RoutedEventArgs e)
     {
-        _launchCts?.Cancel();
+        // 点了就要有反应：浮层立刻收起、状态改成「正在取消」，
+        // 后台流程会在下一个检查点（开进程前一定检查）放弃启动。
+        var overlay = this.FindControl<Border>("LaunchOverlay");
+        var status = this.FindControl<TextBlock>("OverlayStatus");
+        var cancel = this.FindControl<Button>("OverlayCancel");
+        if (status is not null) status.Text = "正在取消启动…";
+        if (cancel is not null) cancel.IsEnabled = false;
+        if (overlay is not null) overlay.IsVisible = false;
+        var had = _launchCts is not null && !_launchCts.IsCancellationRequested;
+        try { _launchCts?.Cancel(); } catch { }
+        if (had) Toast.Show(this, "正在取消启动…", ToastKind.Info);
     }
 
     /// <summary>
@@ -710,21 +729,24 @@ public partial class MainWindow : Window
             catch (Exception ex) { Log.Warn("Startup", ex.Message); }
         });
 
-        // 提权重启后自动继续启动用户点过的实例
+        // 提权重启后自动继续启动用户点过的实例（只做一次）
         var cargs = Environment.GetCommandLineArgs();
         var elevatedIdx = Array.IndexOf(cargs, "--elevated-launch");
-        if (elevatedIdx >= 0)
+        if (elevatedIdx >= 0 && !_elevatedResumeDone)
         {
             var instIdx = Array.IndexOf(cargs, "--instance");
             var dirIdx = Array.IndexOf(cargs, "--gamedir");
             if (instIdx >= 0 && instIdx + 1 < cargs.Length)
             {
+                _elevatedResumeDone = true;   // 只续一次，避免任何重新触发都再拉一个游戏
                 var name = cargs[instIdx + 1];
                 var gameDir = dirIdx >= 0 && dirIdx + 1 < cargs.Length ? cargs[dirIdx + 1] : null;
                 Log.Info("Launch", $"管理员模式重启完成，自动继续启动 {name}");
                 _ = Dispatcher.UIThread.InvokeAsync(async () =>
                 {
                     await Task.Delay(1500);   // 等实例扫描完成
+                    // 已经在跑、或者窗口正在关闭，就别再拉一个
+                    if (global::Quartzcraft.App.ShuttingDown || _app.Launch.IsRunning) return;
                     var target = _app.Instances.Instances.FirstOrDefault(i =>
                         i.Name == name && (gameDir is null || i.GameDir == gameDir));
                     if (target is not null)
@@ -1630,6 +1652,11 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        // 关窗前先给启动流程踩刹车：置位后 LaunchService 不会再 spawn 新的 java。
+        // 之前后台的启动任务会在窗口关掉之后继续跑，走到开进程那一步就把游戏拉起来了，
+        // 表现出来就是「刚退出游戏、正要关启动器，它又给我启动一个」。
+        global::Quartzcraft.App.ShuttingDown = true;
+        try { _launchCts?.Cancel(); } catch { }
         try
         {
             // 最大化状态下保存「还原后」的尺寸，否则下次启动会直接铺满全屏
