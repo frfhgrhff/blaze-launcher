@@ -8,7 +8,7 @@
 ;  · 卸载不碰「Blaze Data」和 .minecraft，玩家的存档不会丢。
 
 #define MyAppName "Blaze Launcher"
-#define MyAppVersion "2.0.10"
+#define MyAppVersion "2.0.11"
 #define MyAppPublisher "Blaze Launcher"
 #define MyAppExeName "BlazeLauncher.exe"
 
@@ -32,7 +32,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-VersionInfoVersion=2.0.10.0
+VersionInfoVersion=2.0.11.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}

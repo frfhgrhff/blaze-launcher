@@ -137,33 +137,30 @@ public sealed class LaunchService
 
         var gameDir = instance.GameDir;
 
-        // 0) 目录与权限自检。
+        // 0) 目录自检：只作为预警，绝不改变游戏目录。
         //
-        // 这里的结论只作为「预警」，不再直接拦死启动。
-        // 原因很实际：启动游戏只需要**读**游戏文件，写只在补全缺失文件/写日志/存档时用得上。
-        // 用户把 .minecraft 放在只读盘、受控文件夹访问拦了写入、或者遇到别的环境限制时，
-        // 文件其实是齐的，直接开就能玩；一刀切拦下来反而让人以为启动器坏了。
-        // 所以：不可写 → 记警告 + 交给下面「文件是否齐全」来判定；真缺文件才会失败。
+        // 这里曾经有一条错误设计：探测到「不可写」就把实例复制/联接出一份
+        // 「可写运行区」，然后把 --gameDir 指过去。后果很严重——共享（引用原位置）
+        // 实例一旦走进这条路，游戏读写的 config / saves / mods 全落在数据目录的
+        // runs\<实例名> 下，用户在存档里看到的一切改动都不会回到原目录，
+        // 共享模式名存实亡，还多出一份 400MB 的副本。
+        //
+        // 现在的原则很简单：共享模式就是原目录模式。探测结果只用来提示，
+        // 目录能写就直接写原目录；写不进去就让游戏自己报错（启动后诊断会翻译成人话），
+        // 绝不替用户换一个目录跑。
         StatusChanged?.Invoke("正在检查运行环境…");
         var envError = LaunchDiagnostics.Prepare(instance.ContentRoot, instance.Dir);
-        // 只有「目录真的不可写」才该走下面的可写运行区。
-        // 之前这里用 warnings.Count 判断，把「文件补全失败」（网络抖动、镜像连不上）也算成不可写，
-        // 结果游戏被悄悄切到数据目录的 runs 沙盒里跑 —— 模组、存档、配置全跑到别处，看着像「写入失败」。
-        var dirNotWritable = envError is not null;
-        if (dirNotWritable)
+        if (envError is not null)
         {
-            Log.Warn("Launch", "目录自检未通过，继续尝试启动（只在需要写入时才可能失败）：" + envError!.Replace('\n', ' '));
-            StatusChanged?.Invoke("目录写入受限，已跳过写入类操作，继续启动…");
-            // 只给一行摘要：完整的环境说明留在日志里。游戏能正常起时不该甩一屏
-            // 「无法写入…请加白名单」的长文，让人以为启动器坏了。
-            warnings.Add("目录写入受限（不影响本次启动，详情见日志）：" + envError!.Split('\n')[0]);
+            Log.Warn("Launch", "目录自检未通过，仍按原目录启动（写入类操作可能失败）：" + envError.Replace('\n', ' '));
+            // 只留一行摘要，完整原因在日志里。注意措辞：不再说「已切换运行区」。
+            warnings.Add("目录写入受限，仍按原目录启动（共享模式不会复制文件）：" + envError.Split('\n')[0]);
         }
 
         // 1) 文件完整性检查 + 补全（首次运行 / 文件缺失时自动补齐）
-        //
-        // 目录不可写时跳过补全：下载必然失败，只会白白拖时间并刷一屏错误。
-        // 让后面的「关键文件是否齐全」来判定，缺了再给明确指引。
-        if (_app.Settings.AutoVerifyFiles && !dirNotWritable)
+        // 不做「不可写就跳过补全」：探测可能误报，跳过会让本来能补齐的实例白等；
+        // 真写不进去时它会抛错，这里只记警告，不拦启动。
+        if (_app.Settings.AutoVerifyFiles)
         {
             StatusChanged?.Invoke("正在检查游戏文件完整性…");
             try
@@ -180,60 +177,41 @@ public sealed class LaunchService
                 warnings.Add("部分游戏文件未能补全：" + ex.Message);
             }
         }
-        else if (dirNotWritable)
+
+        ct.ThrowIfCancellationRequested();
+
+        // 1.2) natives 解压。必须无条件做，而且做在「真正会被 -Djava.library.path 指向的那个目录」。
+        //
+        // 之前只在文件补全成功时顺带解压到 instance.Dir\natives；一旦补全抛错（镜像连不上），
+        // 这一步就被跳过，游戏启动直接 UnsatisfiedLinkError: Failed to locate library: lwjgl.dll。
+        // 共享实例更明显：原目录从来没解压过 natives，只有旧的运行区副本里有。
+        try
         {
-            Log.Info("Launch", "目录不可写，跳过文件补全，直接检查现有文件是否足够启动");
+            await EnsureNativesAsync(instance, resolved, gameDir, ct);
+        }
+        catch (OperationCanceledException) { return new LaunchResult { Success = false, Error = "已取消" }; }
+        catch (Exception ex)
+        {
+            Log.Warn("Launch", "natives 解压失败：" + ex.Message);
+            warnings.Add("natives 解压未完成：" + ex.Message);
         }
 
         ct.ThrowIfCancellationRequested();
 
-        // 1.5) 真正决定能不能起的是「必需文件在不在」，而不是「能不能写」。
-        // 缺文件时给出精确清单，别再让用户去猜 Java 的 FileNotFoundException。
-        if (dirNotWritable)
+        // 1.5) 启动必需文件是否齐全：缺了直接给出精确清单，
+        // 而不是让用户去猜 Java 的 FileNotFoundException。
+        var missingCritical = FindMissingCriticalFiles(instance, resolved, gameDir);
+        if (missingCritical.Count > 0)
         {
-            var missing = FindMissingCriticalFiles(instance, resolved, gameDir);
-            if (missing.Count > 0)
+            return new LaunchResult
             {
-                return new LaunchResult
-                {
-                    Success = false,
-                    PermissionBlocked = false,
-                    Error = "目录不可写，而且缺少启动必需的文件，无法继续：\n· " +
-                            string.Join("\n· ", missing.Take(10)) +
-                            (missing.Count > 10 ? $"\n…共缺 {missing.Count} 项" : "") +
-                            "\n\n请先把游戏目录改成可写（见「设置 → 启动 → 修复目录权限」），再重新启动。",
-                };
-            }
-            Log.Info("Launch", "目录虽不可写，但启动必需文件齐全，继续启动");
-
-            // 1.6) 把游戏运行目录切到「可写运行区」。
-            //
-            // 游戏（以及各种模组）会在 --gameDir 下写 config / logs / options.txt，
-            // 原目录写不进去时这些动作全会崩。数据目录是启动器自己验证过可写的，
-            // 在里面给这个实例搭一个运行区：可写的目录用 junction 共享，写不进去的
-            // 目录（例如被安全软件锁住的 config）复制一份过去，保证游戏至少能启动。
-            //
-            // 外部引用（共享）实例原本要求「就地使用原位置」，但原位置不可写时
-            // 共享语义已经无法维持——继续硬启动只会让模组在 config 上崩掉。
-            // 这里改为回退到可写运行区，并在启动结果里明确告诉用户改动落在哪里。
-            var sandbox = EnsureWritableRunArea(instance, resolved);
-            if (sandbox is not null)
-            {
-                Log.Info("Launch", "已切换到可写运行区：" + sandbox);
-                if (instance.IsExternal)
-                {
-                    warnings.Add("原游戏目录不可写，已回退到可写运行区：" + sandbox);
-                    Log.Warn("Launch", "外部引用实例原目录不可写，运行区：" + sandbox);
-                }
-                // 只作用于「拿来启动的那个实例」；uiInstance 保持原实例，
-                // 这样界面上的运行状态、统计、最近记录都不会认错对象。
-                instance = CloneWithGameDir(instance, sandbox);
-                gameDir = sandbox;
-            }
-            else
-            {
-                Log.Warn("Launch", "无法创建可写运行区，游戏仍使用原目录（写入可能失败）");
-            }
+                Success = false,
+                PermissionBlocked = false,
+                Error = "缺少启动必需的游戏文件，无法继续：\n· " +
+                        string.Join("\n· ", missingCritical.Take(10)) +
+                        (missingCritical.Count > 10 ? $"\n…共缺 {missingCritical.Count} 项" : "") +
+                        "\n\n请在实例详情页运行「校验文件」补齐，或检查游戏目录是否被移动。",
+            };
         }
 
         // 2) 选择 Java：找不到就直接装一个（Adoptium Temurin，免登录免 Key）
@@ -512,331 +490,124 @@ public sealed class LaunchService
     }
 
     /// <summary>
-    /// 给写入受限的实例搭一个「可写运行区」：数据目录下 runs/&lt;实例名&gt;/.minecraft，
-    /// assets / libraries / saves 用目录联接（junction）指回原位置（只读复用，不占空间），
-    /// 其余目录真实创建。返回 null 表示创建失败。
+    /// 把 natives（lwjgl / glfw / OpenAL 等 dll）解压到真正会被 -Djava.library.path 指向的目录。
+    ///
+    /// 关键点：
+    /// · 无条件执行，不受「文件补全是否成功」影响 —— 否则补全过程一抛错，游戏就缺 lwjgl.dll 直接崩；
+    /// · 目录由 ResolveNativesDir 决定，保证和启动参数里的是同一个，不会出现「解压到 A、参数指向 B」；
+    /// · 共享实例下优先用实例自己的 natives 目录，也就是原位置，不在别处另建一份。
     /// </summary>
-    private string? EnsureWritableRunArea(McInstance instance, ResolvedVersion resolved)
+    private async Task EnsureNativesAsync(McInstance instance, ResolvedVersion resolved, string gameDir, CancellationToken ct)
     {
-        try
+        var nativesDir = ResolveNativesDir(instance, gameDir);
+        var extracted = 0;
+        foreach (var lib in resolved.Libraries)
         {
-            var runRoot = Path.Combine(Paths.DataDir, "runs", SanitizeDirName(instance.Name), ".minecraft");
-            Directory.CreateDirectory(runRoot);
+            ct.ThrowIfCancellationRequested();
+            var jar = NativeJarOf(lib, gameDir);
+            if (jar is null || !File.Exists(jar)) continue;
 
-            // 大目录 junction 指回原位置（读取复用）；建不出来时后面有 classpath 兜底复制。
-            // assets 不需要 junction：BuildArgumentsAsync 会用 AssetDirOverride 把
-            // --assetsDir 直接指回原游戏目录（游戏只读 assets，无需可写）。
-            var librariesOk = false;
-            var librariesLink = Path.Combine(runRoot, "libraries");
-            var librariesTarget = Path.Combine(instance.GameDir, "libraries");
-            if (Directory.Exists(librariesLink))
+            var stamp = Path.Combine(nativesDir, ".qc-" + Path.GetFileName(jar));
+            // jar 比上次解压新才重解，避免 jar 升级后继续用旧 dll
+            if (File.Exists(stamp))
             {
-                librariesOk = true;
-            }
-            else if (Directory.Exists(librariesTarget))
-            {
-                librariesOk = TryCreateJunction(librariesLink, librariesTarget);
-            }
-
-            // 关键兜底：libraries junction 失败（或没建）→ classpath 上没有 jar →
-            // KnotClient 找不到，游戏直接崩。每次启动都检查 loader jar 是否在位。
-            var loaderProbe = Path.Combine(runRoot, "libraries", "net", "fabricmc");
-            if (!librariesOk && !Directory.Exists(loaderProbe))
-            {
-                Log.Warn("Launch", "libraries junction 不可用，改为复制 classpath 上的 jar 到运行区");
-                CopyClasspathJars(instance, resolved, instance.GameDir, runRoot);
-            }
-
-            // 复制版本（jar/json）+ Fabric remap 缓存（跳过 remap 的关键）
-            var localVersions = Path.Combine(runRoot, "versions");
-            Directory.CreateDirectory(localVersions);
-            var localInst = Path.Combine(localVersions, instance.Name);
-            Directory.CreateDirectory(localInst);
-            foreach (var file in new[] { instance.Name + ".json", instance.Name + ".jar" })
-            {
-                var src = Path.Combine(instance.Dir, file);
-                var dst = Path.Combine(localInst, file);
-                if (File.Exists(src) && (!File.Exists(dst) || new FileInfo(dst).Length != new FileInfo(src).Length))
-                    File.Copy(src, dst, true);
-            }
-
-            // classpath 找的是 versions/<jarVersion>/<jarVersion>.jar（通常是无后缀的游戏原版版本，
-            // 例如 Fabric 实例名是「1.21.11-Fabric 0.19.3」，但 jarVersion 是「1.21.11」）。
-            // 只复制 instance.Name 会让运行区缺客户端 jar，KnotClient 直接找不到主类。
-            var jarVersion = resolved.JarVersion ?? resolved.Id;
-            foreach (var baseDir in new[] { instance.GameDir, instance.Dir })
-            {
-                var srcDir = Path.Combine(baseDir, "versions", jarVersion);
-                if (!Directory.Exists(srcDir)) continue;
-                var dstDir = Path.Combine(localVersions, jarVersion);
-                Directory.CreateDirectory(dstDir);
-                foreach (var file in Directory.EnumerateFiles(srcDir))
-                {
-                    var dst = Path.Combine(dstDir, Path.GetFileName(file));
-                    try
-                    {
-                        if (!File.Exists(dst) || new FileInfo(dst).Length != new FileInfo(file).Length)
-                            File.Copy(file, dst, true);
-                    }
-                    catch (Exception ex) { Log.Debug("Launch", $"复制版本文件 {file} 失败：{ex.Message}"); }
-                }
-                if (File.Exists(Path.Combine(dstDir, jarVersion + ".jar"))) break;
-            }
-            // remap 缓存：Fabric 固定在 <gameDir>/.fabric/remappedJars 下找，
-            // 所以必须复制到运行区根目录的 .fabric（不是 versions/<实例>/.fabric）。
-            // 缓存目录名形如 minecraft-1.21.11-0.19.3（含游戏版本 + loader 版本），
-            // 用 instance.VersionId 匹配 —— 用实例名匹配不上（见 FindRemappedClientJar 同样的坑）。
-            // 两个来源都要试：游戏根目录、实例目录，找到有效缓存（>1MB 的成品 jar）为止。
-            var cacheVersion = instance.VersionId;
-            if (string.IsNullOrWhiteSpace(cacheVersion))
-                cacheVersion = resolved.JarVersion ?? resolved.Id;
-            foreach (var cacheSrc in new[]
-                     {
-                         Path.Combine(instance.Dir, ".fabric", "remappedJars"),
-                         Path.Combine(instance.GameDir, ".fabric", "remappedJars"),
-                     })
-            {
-                if (!Directory.Exists(cacheSrc)) continue;
                 try
                 {
-                    var copied = false;
-                    foreach (var sub in Directory.EnumerateDirectories(cacheSrc))
-                    {
-                        if (!Path.GetFileName(sub).Contains(cacheVersion, StringComparison.OrdinalIgnoreCase)) continue;
-                        // 只有真的有成品 jar（>1MB）才算有效缓存；只有 .tmp 残骸的不算
-                        var finalJar = Path.Combine(sub, "client-intermediary.jar");
-                        if (!File.Exists(finalJar) || new FileInfo(finalJar).Length <= 1024 * 1024) continue;
-                        var dstRoot = Path.Combine(runRoot, ".fabric", "remappedJars");
-                        var dstDir = Path.Combine(dstRoot, Path.GetFileName(sub));
-                        if (Directory.Exists(dstDir) && File.Exists(Path.Combine(dstDir, "client-intermediary.jar"))) { copied = true; break; }
-                        CopyDirectoryShallow(sub, dstDir);
-                        Log.Info("Launch", "已复制 Fabric remap 缓存到运行区：" + Path.GetFileName(sub));
-                        copied = true;
-                        break;
-                    }
-                    if (copied) break;
+                    if (File.GetLastWriteTime(stamp) >= File.GetLastWriteTime(jar)) continue;
                 }
-                catch (Exception ex) { Log.Debug("Launch", "复制 remap 缓存失败：" + ex.Message); }
+                catch { continue; }
             }
-
-            // 内容目录：能共享就 junction，写不进去就复制一份。
-            //
-            // 这一步是「共享模式 + 原目录只读」的关键：以前运行区里的 mods / config
-            // 是空目录，切过去以后模组全消失、配置也读不到。现在按目录能力分别处理：
-            //   - 可写 → junction，继续和原目录共享（存档、配置实时同步）；
-            //   - 只读但只读用（mods / 资源包 / 光影）→ junction，不占空间；
-            //   - 只读且需要写（config / saves）→ 复制到运行区，保证游戏不崩。
-            var sourceRoot = instance.ContentRoot;
-            foreach (var name in new[]
-                     {
-                         "mods", "config", "saves", "resourcepacks", "shaderpacks",
-                         "datapacks", "defaultconfigs", "screenshots",
-                     })
-            {
-                var linkPath = Path.Combine(runRoot, name);
-                var target = Path.Combine(sourceRoot, name);
-                if (Directory.Exists(linkPath)) continue;
-                if (!Directory.Exists(target))
-                {
-                    Directory.CreateDirectory(linkPath);
-                    continue;
-                }
-
-                var writable = IsDirWritable(target);
-                var readOnlyUse = name is "mods" or "resourcepacks" or "shaderpacks" or "datapacks" or "defaultconfigs" or "screenshots";
-                if ((writable || readOnlyUse) && TryCreateJunction(linkPath, target))
-                    continue;
-
-                try
-                {
-                    CopyDirectoryTree(target, linkPath);
-                    Log.Info("Launch", $"原目录 {name} 不可写，已复制到运行区");
-                }
-                catch (Exception ex)
-                {
-                    Log.Warn("Launch", $"复制 {name} 到运行区失败：{ex.Message}");
-                    Directory.CreateDirectory(linkPath);
-                }
-            }
-
-            // 顶层的 options.txt / servers.dat 等：直接复制，避免游戏读到空配置。
-            foreach (var file in new[]
-                     {
-                         "options.txt", "optionsof.txt", "servers.dat", "usercache.json",
-                         "realms_persistence.json", "ops.json", "whitelist.json",
-                         "banned-ips.json", "banned-players.json",
-                     })
-            {
-                var src = Path.Combine(sourceRoot, file);
-                var dst = Path.Combine(runRoot, file);
-                if (File.Exists(src) && !File.Exists(dst))
-                {
-                    try { File.Copy(src, dst, true); }
-                    catch (Exception ex) { Log.Debug("Launch", $"复制 {file} 到运行区失败：{ex.Message}"); }
-                }
-            }
-
-            // 只写日志类目录，不需要继承原内容
-            foreach (var d in new[] { "logs", "crash-reports", "tmp", ".fabric", ".quilt" })
-                Directory.CreateDirectory(Path.Combine(runRoot, d));
-
-            // 最终验证真的可写
-            var probe = Path.Combine(runRoot, ".qc_run_probe");
-            File.WriteAllText(probe, "1");
-            File.Delete(probe);
-            return runRoot;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("Launch", "创建可写运行区失败：" + ex.Message);
-            return null;
-        }
-    }
-
-    /// <summary>复制实例并把 GameDir 指到运行区（ContentRoot / Dir 都跟着变）。</summary>
-    private static McInstance CloneWithGameDir(McInstance source, string newGameDir)
-    {
-        return new McInstance
-        {
-            Name = source.Name,
-            GameDir = newGameDir,
-            VersionId = source.VersionId,
-            Type = source.Type,
-            InheritsFrom = source.InheritsFrom,
-            DisplayName = source.DisplayName,
-            Description = source.Description,
-            IconPath = source.IconPath,
-            Loaders = new List<string>(source.Loaders),
-            Isolated = source.Isolated,
-            IsExternal = source.IsExternal,
-            ContentRootOverride = newGameDir,
-            MemoryMb = source.MemoryMb,
-            JavaPath = source.JavaPath,
-            ServerAddress = source.ServerAddress,
-            WindowTitle = source.WindowTitle,
-            BackgroundImage = source.BackgroundImage,
-            JvmArgsOverride = new List<string>(source.JvmArgsOverride),
-            GameArgsOverride = new List<string>(source.GameArgsOverride),
-            LastModified = source.LastModified,
-            // 关键：assets 留在原游戏目录。游戏只读 assets（声音/语言/字体都在这），
-            // 运行区里既没有它也不需要它；--assetsDir 指回原处才不会缺失。
-            AssetDirOverride = Path.Combine(source.GameDir, "assets"),
-        };
-    }
-
-    /// <summary>复制目录的第一层文件（remap 缓存结构就是一层 jar）。</summary>
-    private static void CopyDirectoryShallow(string src, string dst)
-    {
-        Directory.CreateDirectory(dst);
-        foreach (var f in Directory.EnumerateFiles(src))
-            File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
-    }
-
-    /// <summary>目录 + 已有文件是否可写。只用于运行区规划，失败一律按「不可写」处理。</summary>
-    private static bool IsDirWritable(string dir)
-    {
-        try
-        {
-            return LaunchDiagnostics.ProbeWritable(dir) is null &&
-                   LaunchDiagnostics.ProbeExistingFilesWritable(dir) is null;
-        }
-        catch { return false; }
-    }
-
-    /// <summary>递归复制目录内容（配置/存档回退用），跳过符号链接避免环。</summary>
-    private static void CopyDirectoryTree(string src, string dst)
-    {
-        Directory.CreateDirectory(dst);
-        foreach (var file in Directory.EnumerateFiles(src))
-        {
-            try { File.Copy(file, Path.Combine(dst, Path.GetFileName(file)), true); }
-            catch { }
-        }
-        foreach (var dir in Directory.EnumerateDirectories(src))
-        {
             try
             {
-                var attr = File.GetAttributes(dir);
-                if ((attr & FileAttributes.ReparsePoint) != 0) continue;
-                CopyDirectoryTree(dir, Path.Combine(dst, Path.GetFileName(dir)));
+                ExtractNativesFlat(jar, nativesDir);
+                File.WriteAllText(stamp, DateTime.Now.ToString("O"));
+                extracted++;
             }
-            catch { }
+            catch (Exception ex) { Log.Warn("Launch", $"解压 natives 失败（{Path.GetFileName(jar)}）：{ex.Message}"); }
         }
+
+        if (extracted > 0)
+            Log.Info("Launch", $"natives 已解压 {extracted} 个到 {nativesDir}");
+
+        // 缺 lwjgl.dll 游戏必崩（UnsatisfiedLinkError），提前把话说清楚，别让用户对着堆栈猜。
+        try
+        {
+            if (!Directory.EnumerateFiles(nativesDir, "*.dll", SearchOption.AllDirectories).Any())
+                Log.Warn("Launch", "natives 目录里没有任何 dll，游戏很可能启动失败：" + nativesDir);
+        }
+        catch { }
+
+        await Task.CompletedTask;
     }
 
     /// <summary>
-    /// 创建目录联接（junction）。优先用 .NET 6+ 的 CreateSymbolicLink / Directory junction API，
-    /// 失败（无特权）时退回 mklink /J。
+    /// 找出一个库对应的「本平台 natives jar」路径，没有则返回 null。
     ///
-    /// 之前用 cmd /c mklink，在某些受限环境里 cmd 本身就被拦，junction 静默建不出来，
-    /// 运行区里 libraries 是空目录 → classpath 上没有 jar → KnotClient 找不到。
+    /// 两种版本 JSON 结构都要认：
+    /// · 旧式（1.18 及以前）：libraries 里有 natives 映射 + downloads.classifiers；
+    /// · 新式（1.19+，1.21.11 就是这种）：natives 直接作为独立库出现，
+    ///   坐标形如 org.lwjgl:lwjgl:3.3.3:natives-windows，没有 natives 字段。
+    ///   以前只认旧式，结果现代版本一个 dll 都不解压 —— 共享实例一换回原目录，
+    ///   游戏立刻 UnsatisfiedLinkError: Failed to locate library: lwjgl.dll。
     /// </summary>
-    private static bool TryCreateJunction(string linkPath, string target)
+    private static string? NativeJarOf(MinecraftLibrary lib, string gameDir)
     {
-        try
-        {
-            // .NET 没有直接的 junction API，用 Directory.CreateSymbolicLink 的变体不可行
-            // （symlink 需要开发者模式）。junction 用底部 API 最稳：
-            // 调用 mklink 之前先确认 cmd 可用；不可用就直接失败，让调用方跳过该 junction
-            // 并继续（libraries 找不到时 classpath 会缺 jar，但至少其它目录能工作）。
-            RunHidden("cmd.exe", $"/c mklink /J \"{linkPath}\" \"{target}\"");
-            return Directory.Exists(linkPath) &&
-                   (File.GetAttributes(linkPath) & FileAttributes.ReparsePoint) != 0;
-        }
-        catch (Exception ex)
-        {
-            Log.Debug("Launch", $"创建 junction 失败 {linkPath}：{ex.Message}");
-            return false;
-        }
+        // 旧式：natives map + classifiers
+        if (lib.Natives is not null &&
+            lib.Natives.TryGetValue(GameService.PlatformName, out var key) &&
+            lib.Downloads?.Classifiers is not null &&
+            lib.Downloads.Classifiers.TryGetValue(key, out var cls) &&
+            !string.IsNullOrEmpty(cls.Path))
+            return Path.Combine(gameDir, "libraries", cls.Path.Replace('/', Path.DirectorySeparatorChar));
+
+        // 新式：坐标里带 natives-<平台> 分类器
+        var parts = lib.Name.Split(':');
+        if (parts.Length < 4) return null;
+        var classifier = parts[3];
+        if (!classifier.StartsWith("natives-", StringComparison.OrdinalIgnoreCase)) return null;
+        var plat = classifier["natives-".Length..];
+        // arm64 的 natives 只有在 arm64 机器上才用
+        var isArm64 = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
+            == System.Runtime.InteropServices.Architecture.Arm64;
+        if (plat.EndsWith("-arm64", StringComparison.OrdinalIgnoreCase) != isArm64) return null;
+        if (!plat.StartsWith(GameService.PlatformName, StringComparison.OrdinalIgnoreCase)) return null;
+
+        if (lib.Downloads?.Artifact?.Path is { Length: > 0 } p)
+            return Path.Combine(gameDir, "libraries", p.Replace('/', Path.DirectorySeparatorChar));
+
+        // 没有 downloads 段时按 Maven 坐标拼路径
+        var file = $"{parts[1]}-{parts[2]}-{classifier}.jar";
+        return Path.Combine(gameDir, "libraries",
+            parts[0].Replace('.', Path.DirectorySeparatorChar), parts[1], parts[2], file);
     }
 
     /// <summary>
-    /// junction 建不出来时的兜底：把 libraries 里 classpath 需要的 jar **按需复制**到运行区。
-    /// 只复制会进 -cp 的文件，assets（几万个资源文件）不复制——游戏读 assets 只需要读权限，
-    /// 上面 ProbeWritable 之前测过原 assets 可读。
+    /// 解压 natives jar：**拍平**到目录根，而不是保留 jar 里的 windows/x64/org/lwjgl 层级。
+    ///
+    /// 官方启动器就是这么做的：让 -Djava.library.path 指向的目录里直接有 lwjgl.dll。
+    /// 保留原层级的话 LWJGL 在 java.library.path 根下找不到 dll，
+    /// 就会报 UnsatisfiedLinkError: Failed to locate library: lwjgl.dll（这次实测踩到的坑）。
+    /// 只取本平台的动态库后缀，jar 里的 .sha1 / .git 之类不释放。
     /// </summary>
-    private void CopyClasspathJars(McInstance instance, ResolvedVersion resolved, string gameDir, string runRoot)
+    private static void ExtractNativesFlat(string jarPath, string nativesDir)
     {
-        try
+        Directory.CreateDirectory(nativesDir);
+        using var zip = System.IO.Compression.ZipFile.OpenRead(jarPath);
+        foreach (var entry in zip.Entries)
         {
-            var count = 0;
-            foreach (var lib in resolved.Libraries)
-            {
-                if (!GameService.MatchesRules(lib.Rules)) continue;
-                var path = TryLibraryPath(gameDir, lib, out var isNative);
-                if (path is null || isNative) continue;
-                if (!path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
-                if (!File.Exists(path)) continue;
-
-                var rel = Path.GetRelativePath(Path.Combine(gameDir, "libraries"), path);
-                var dst = Path.Combine(runRoot, "libraries", rel);
-                if (File.Exists(dst) && new FileInfo(dst).Length == new FileInfo(path).Length) continue;
-                Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
-                File.Copy(path, dst, true);
-                count++;
-            }
-            // 客户端 jar 已在 EnsureWritableRunArea 里复制过
-            Log.Info("Launch", $"运行区 libraries 兜底复制 {count} 个 jar");
+            if (string.IsNullOrEmpty(entry.Name)) continue;
+            var name = entry.Name;
+            var isLib = OperatingSystem.IsWindows()
+                ? name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                : OperatingSystem.IsMacOS()
+                    ? name.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase)
+                    : name.EndsWith(".so", StringComparison.OrdinalIgnoreCase);
+            if (!isLib) continue;
+            var dest = Path.Combine(nativesDir, name);
+            using (var src = entry.Open())
+            using (var dst = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+                src.CopyTo(dst);
         }
-        catch (Exception ex)
-        {
-            Log.Warn("Launch", "兜底复制 classpath 失败：" + ex.Message);
-        }
-    }
-
-    /// <summary>静默执行一条命令（建 junction 用），失败只记日志。</summary>
-    private static void RunHidden(string exe, string args)
-    {
-        try
-        {
-            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, args)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            });
-            p?.WaitForExit(5000);
-        }
-        catch (Exception ex) { Log.Debug("Launch", $"命令未生效 {exe}：{ex.Message}"); }
     }
 
     /// <summary>
@@ -1332,25 +1103,8 @@ public sealed class LaunchService
                 assetFailures = await EnsureAssetsAsync(indexFile, gameDir, ct);
         }
 
-        // natives 解压
-        var nativesDir = Path.Combine(instance.Dir, "natives");
-        Directory.CreateDirectory(nativesDir);
-        foreach (var lib in libs)
-        {
-            if (lib.Natives is null) continue;
-            if (!lib.Natives.TryGetValue(GameService.PlatformName, out var key)) continue;
-            if (lib.Downloads?.Classifiers is null || !lib.Downloads.Classifiers.TryGetValue(key, out var cls)) continue;
-            var jar = Path.Combine(gameDir, "libraries", cls.Path.Replace('/', Path.DirectorySeparatorChar));
-            if (!File.Exists(jar)) continue;
-            var stamp = Path.Combine(nativesDir, ".qc-" + Path.GetFileName(jar));
-            if (File.Exists(stamp)) continue;
-            try
-            {
-                DownloadService.ExtractZip(jar, nativesDir);
-                File.WriteAllText(stamp, DateTime.Now.ToString("O"));
-            }
-            catch (Exception ex) { Log.Warn("Launch", $"解压 natives 失败：{ex.Message}"); }
-        }
+        // natives 解压移到 EnsureNativesAsync：它必须无条件执行（含补全失败时），
+        // 而且要和 ResolveNativesDir 选出的目录一致。这里不再重复做。
 
         // legacy 资源虚拟目录
         if (resolved.AssetIndex is not null && resolved.AssetIndex.Id is "legacy" or "pre-1.6" or "pre_1.6")

@@ -786,6 +786,9 @@ public partial class MainWindow : Window
             if (importIndex >= 0 && importIndex + 2 < args.Length)
                 _ = RunImportTestAsync(args[importIndex + 1], args[importIndex + 2],
                     importIndex + 3 < args.Length ? args[importIndex + 3] : null);
+            var shareIndex = Array.IndexOf(args, "--sharetest");
+            if (shareIndex >= 0 && shareIndex + 1 < args.Length)
+                _ = RunShareTestAsync(args[shareIndex + 1]);
             StartLiveShotWatcher();
         }
     }
@@ -916,6 +919,145 @@ public partial class MainWindow : Window
                 var file = Path.Combine(dir, "importtest-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
                 File.WriteAllText(file, report.ToString());
                 Log.Info("ImportTest", "报告：" + file);
+            }
+            catch { }
+            Close();
+        }
+    }
+
+    /// <summary>
+    /// 开发用：真跑一遍共享模式，验证「共享就是原目录」。
+    /// 判定点：①实际运行的 GameDir/工作目录必须等于原目录，不能被换到数据目录的 runs；
+    /// ②启动后原目录里必须出现游戏进程写下的日志（证明游戏真的在原目录写文件）；
+    /// ③数据目录不能多出同名运行区副本。
+    /// 需要真实拉起游戏，跑完自动结束进程。
+    /// </summary>
+    public async Task RunShareTestAsync(string instanceName)
+    {
+        var report = new System.Text.StringBuilder();
+        var pass = true;
+        try
+        {
+            void Line(string s) { report.AppendLine(s); Log.Info("ShareTest", s); }
+            await _app.Instances.ScanAsync();
+            var inst = _app.Instances.Instances.FirstOrDefault(i => i.Name == instanceName)
+                       ?? _app.Instances.Instances.FirstOrDefault(i => (i.DisplayName ?? "") == instanceName);
+            if (inst is null) throw new InvalidOperationException("找不到实例：" + instanceName);
+
+            Line($"实例：{inst.Name}（共享/外部={inst.IsExternal}）");
+            Line($"原目录 GameDir：{inst.GameDir}");
+            Line($"原目录工作目录 ContentRoot：{inst.ContentRoot}");
+
+            // 先自证「启动器进程本身能不能写原目录」：这一步失败的话，后面的 FAIL 不是代码路径问题，
+            // 而是这台机器把本进程的写入拦掉了（例如目录被打了低完整性标签、安全软件限制），报告里要区分清楚。
+            string who = "?";
+            if (OperatingSystem.IsWindows())
+            {
+                try { who = System.Security.Principal.WindowsIdentity.GetCurrent().Name; } catch { }
+            }
+            Line($"进程身份：{who}");
+            var selfProbe = Path.Combine(inst.ContentRoot, ".qc_share_probe");
+            try
+            {
+                File.WriteAllText(selfProbe, "1");
+                try { File.Delete(selfProbe); } catch { }
+                Line("PASS：启动器进程可以直接写原目录");
+            }
+            catch (Exception ex)
+            {
+                Line($"★ 启动器进程写原目录被拒：{ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}");
+                Line("  → 本机把启动器进程限制成了低完整性/受限令牌（常见于程序目录被打低完整性标签），不是共享模式的代码问题");
+            }
+
+            var runsRoot = Path.Combine(Paths.DataDir, "runs");
+            var runsBefore = Directory.Exists(runsRoot)
+                ? Directory.GetDirectories(runsRoot).Select(Path.GetFileName).ToList()
+                : new();
+            Line("启动前数据目录 runs：" + (runsBefore.Count == 0 ? "（空）" : string.Join(" | ", runsBefore)));
+
+            var logFile = Path.Combine(inst.ContentRoot, "logs", "latest.log");
+            var logBefore = File.Exists(logFile) ? File.GetLastWriteTime(logFile) : (DateTime?)null;
+            Line($"启动前原目录 latest.log：{(logBefore is null ? "不存在" : logBefore.Value.ToString("HH:mm:ss.fff"))}");
+
+            Line("--- 真实启动 ---");
+            var result = await _app.Launch.LaunchAsync(inst, new LaunchOptions());
+            if (!result.Success) throw new InvalidOperationException("启动失败：" + result.Error);
+            var session = _app.Launch.Active ?? throw new InvalidOperationException("启动成功但没有运行会话");
+            Line($"运行中的 GameDir：{session.RunInstance.GameDir}");
+            Line($"运行中的 Dir：{session.RunInstance.Dir}");
+            Line($"运行中的 ContentRoot：{session.RunInstance.ContentRoot}");
+            if (!string.Equals(session.RunInstance.GameDir, inst.GameDir, StringComparison.OrdinalIgnoreCase))
+            {
+                pass = false;
+                Line("★ FAIL：实际运行目录与原目录不一致（文件被引到了别处）");
+            }
+            else Line("PASS：实际运行目录 = 原目录");
+            if (!string.Equals(session.RunInstance.ContentRoot, inst.ContentRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                pass = false;
+                Line("★ FAIL：--gameDir 指向了别处（" + session.RunInstance.ContentRoot + "）");
+            }
+            else Line("PASS：--gameDir 指向原工作目录");
+
+            // 等游戏真的写日志到原目录（最多 3 分钟）。写进去才算「在原目录修改」。
+            Line("等待游戏在原目录写入 latest.log…");
+            var deadline = DateTime.Now.AddMinutes(3);
+            var wrote = false;
+            while (DateTime.Now < deadline)
+            {
+                await Task.Delay(2000);
+                try
+                {
+                    if (File.Exists(logFile))
+                    {
+                        var t = File.GetLastWriteTime(logFile);
+                        if (logBefore is null || t > logBefore.Value.AddMilliseconds(1))
+                        {
+                            wrote = true;
+                            Line($"PASS：原目录 latest.log 已被游戏写入（{t:HH:mm:ss}，{new FileInfo(logFile).Length} 字节）");
+                            break;
+                        }
+                    }
+                }
+                catch { }
+                if (_app.Launch.Active is null) break;   // 进程已经退出
+            }
+            if (!wrote)
+            {
+                pass = false;
+                Line("★ FAIL：没等到原目录的 latest.log 更新（游戏没有在原目录写文件）");
+            }
+
+            var runsAfter = Directory.Exists(runsRoot)
+                ? Directory.GetDirectories(runsRoot).Select(Path.GetFileName).ToList()
+                : new();
+            Line("启动后数据目录 runs：" + (runsAfter.Count == 0 ? "（空）" : string.Join(" | ", runsAfter)));
+            var newRuns = runsAfter.Where(d => !runsBefore.Contains(d)).ToList();
+            if (newRuns.Count > 0)
+            {
+                pass = false;
+                Line("★ FAIL：数据目录里多出了运行区副本：" + string.Join(" | ", newRuns));
+            }
+            else Line("PASS：数据目录没有生成任何运行区副本");
+        }
+        catch (Exception ex)
+        {
+            pass = false;
+            report.AppendLine("测试中断：" + ex);
+            Log.Error("ShareTest", "测试中断", ex);
+        }
+        finally
+        {
+            try { if (_app.Launch.IsRunning) _app.Launch.StopGame(); } catch { }
+            report.AppendLine("");
+            report.AppendLine(pass ? "结论：共享模式 PASS（原目录直达，未复制）" : "结论：共享模式 FAIL");
+            try
+            {
+                var dir = Paths.LogsDir;
+                Directory.CreateDirectory(dir);
+                var file = Path.Combine(dir, "sharetest-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+                File.WriteAllText(file, report.ToString());
+                Log.Info("ShareTest", "报告：" + file);
             }
             catch { }
             Close();

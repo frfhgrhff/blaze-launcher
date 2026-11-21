@@ -11,8 +11,8 @@
     <NeutralLanguage>zh-Hans</NeutralLanguage>
     <Product>Blaze Launcher</Product>
     <Company>Blaze Launcher</Company>
-    <Version>2.0.10</Version>
-    <AssemblyVersion>2.0.10.0</AssemblyVersion>
-    <FileVersion>2.0.10.0</FileVersion>
+    <Version>2.0.11</Version>
+    <AssemblyVersion>2.0.11.0</AssemblyVersion>
+    <FileVersion>2.0.11.0</FileVersion>
   </PropertyGroup>
 </Project>
