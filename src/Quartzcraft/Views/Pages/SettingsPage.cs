@@ -291,11 +291,14 @@ public sealed class SettingsPage : PageBase
     [SuppressMessage("Reliability", "CA2000", Justification = "位图所有权移交给 Image/Border 控件，由控件负责释放，外部再 Dispose 会打断绘制。")]
     private void RenderWallpaper()
     {
-        var hasWallpaper = !string.IsNullOrWhiteSpace(App.Settings.BackgroundPath) && File.Exists(App.Settings.BackgroundPath);
+        var custom = !string.IsNullOrWhiteSpace(App.Settings.BackgroundPath) && File.Exists(App.Settings.BackgroundPath);
+        var usingDefault = !custom;
+        var hasWallpaper = custom || Ui.DefaultWallpaper is not null;
 
         // 预览缩略图
         Control preview;
-        if (hasWallpaper && ImageUtil.Load(App.Settings.BackgroundPath!) is { } bmp)
+        var previewBitmap = custom ? ImageUtil.Load(App.Settings.BackgroundPath!) : Ui.DefaultWallpaper;
+        if (hasWallpaper && previewBitmap is { } bmp)
         {
             preview = new Border
             {
@@ -349,13 +352,14 @@ public sealed class SettingsPage : PageBase
             Toast.Show(this, "壁纸已应用", ToastKind.Success);
         }, accent: true, icon: Ui.Icon(Ico.Image, 14, "TextPrimaryBrush"));
 
-        var clear = Ui.Button("清除", _ =>
+        var clear = Ui.Button("恢复默认", _ =>
         {
             App.Settings.BackgroundPath = null;
             Save();
             Shell.ApplyBackdrop(true);
             Render();
-        }, icon: Ui.Icon(Ico.Close, 13));
+            Toast.Show(this, "已恢复内置默认壁纸", ToastKind.Info);
+        }, icon: Ui.Icon(Ico.Refresh, 13));
 
         var buttons = new StackPanel
         {
@@ -363,7 +367,20 @@ public sealed class SettingsPage : PageBase
             Spacing = 8,
             Children = { pick, clear },
         };
-        ToolTip.SetTip(clear, "恢复纯色背景");
+        ToolTip.SetTip(clear, "丢掉自定义图片，换回内置在程序里的默认壁纸");
+        if (usingDefault) clear.IsEnabled = false;
+
+        // 明确告诉用户当前用的是哪张：内置默认 / 自己选的图片
+        var currentLabel = new TextBlock
+        {
+            Text = usingDefault
+                ? "当前：内置默认壁纸（已编译进程序，换机器也还在）"
+                : "当前：自定义图片 · " + App.Settings.BackgroundPath,
+            FontSize = 11,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxWidth = 420,
+        };
 
         var blurText = new TextBlock
         {
@@ -473,7 +490,7 @@ public sealed class SettingsPage : PageBase
             => new() { Orientation = Orientation.Horizontal, Spacing = 10, Children = { slider, value } };
 
         _content.Children.Add(SectionCard("壁纸", null,
-            Row("桌面壁纸", null, new StackPanel { Spacing = 10, Children = { preview, buttons } }),
+            Row("桌面壁纸", null, new StackPanel { Spacing = 10, Children = { preview, buttons, currentLabel } }),
             ToggleRow("动态壁纸", null, App.Settings.DynamicWallpaper, v =>
             {
                 App.Settings.DynamicWallpaper = v;

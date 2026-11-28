@@ -61,8 +61,8 @@ public sealed class Settings
     public double BackgroundBlur { get; set; } = 18;
     /// <summary>背景压暗比例，0~0.85，避免壁纸太亮看不清字。</summary>
     public double BackgroundDim { get; set; } = 0.35;
-    /// <summary>面板不透明度，越低越"透"。</summary>
-    public double PanelOpacity { get; set; } = 0.86;
+    /// <summary>面板不透明度，越低越"透"。默认 0.78：内置壁纸下卡片能明显透出风景，又不影响读字。</summary>
+    public double PanelOpacity { get; set; } = 0.78;
     /// <summary>尝试启用系统亚克力模糊（Win11 有效，失败自动退回自绘模糊）。</summary>
     public bool AcrylicBlur { get; set; } = false;
     /// <summary>动态壁纸：壁纸缓慢平移缩放，看起来像在动（不额外占 CPU）。</summary>
@@ -114,6 +114,13 @@ public sealed class Settings
             // 旧版本默认值是 32 线程、固定内存；升级上来的一次性改成新默认，用户手动改过的不动
             if (s.DownloadThreads == 32) s.DownloadThreads = 85;
             s.ConfigVersion = 2;
+        }
+        if (s.ConfigVersion < 3)
+        {
+            // 2.0.12 起内置默认壁纸，面板默认更透一点（0.86 → 0.78）。
+            // 只在用户仍然是旧默认值时才改，手调过的不动。
+            if (Math.Abs(s.PanelOpacity - 0.86) < 0.001) s.PanelOpacity = 0.78;
+            s.ConfigVersion = 3;
         }
         if (s.GameDirs.Count == 0)
         {

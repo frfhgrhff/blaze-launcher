@@ -1576,22 +1576,22 @@ public partial class MainWindow : Window
         var path = _app.Settings.BackgroundPath;
         var has = !string.IsNullOrWhiteSpace(path) && File.Exists(path);
 
+        Bitmap? custom = null;
         if (has)
         {
             try
             {
                 using var stream = File.OpenRead(path!);
-                img.Source = new Bitmap(stream);
-                img.IsVisible = true;
+                custom = new Bitmap(stream);
             }
-            catch
-            {
-                img.Source = null;
-                img.IsVisible = false;
-                has = false;
-            }
+            catch { custom = null; }
         }
-        else img.IsVisible = false;
+
+        // 自定义壁纸读不到（被删 / 损坏）就当没设，回落到编译进 exe 的内置默认壁纸。
+        // 内置壁纸是硬编码进程序集的，换机器、删数据目录都还在。
+        img.Source = custom ?? Ui.DefaultWallpaper;
+        img.IsVisible = img.Source is not null;
+        has = img.Source is not null;
 
         // 面板半透明只在有壁纸时启用；没有壁纸就恢复不透明，避免界面灰蒙蒙
         ThemeInit.SetSurface(has ? Math.Clamp(_app.Settings.PanelOpacity, 0.15, 1.0) : 1.0);
