@@ -22,7 +22,33 @@ public sealed class LaunchService
 
     public event Action<McInstance>? LaunchStarted;
     public event Action<McInstance, int>? LaunchEnded;
+
+    /// <summary>
+    /// 一句一行的状态文本（旧接口，保留兼容）。启动进度已经改走 <see cref="ProgressChanged"/>：
+    /// 阶段名、明细、计数、百分比、耗时都在进度事件里，不再用一句含糊的话冒充进度。
+    /// 故意不再触发它 —— 主窗口（旧版）订阅后会把浮层文字改成单行，反而盖掉阶段明细。
+    /// </summary>
+#pragma warning disable CS0067
     public event Action<string>? StatusChanged;
+#pragma warning restore CS0067
+
+    /// <summary>逐条上报的真实启动进度（阶段 / 明细 / 计数 / 百分比 / 耗时）。</summary>
+    public event Action<LaunchProgress>? ProgressChanged;
+
+    /// <summary>一次启动结束（成功 / 失败 / 取消）。界面据此收尾，并把失败阶段与原因留在屏幕上。</summary>
+    public event Action<LaunchOutcome>? LaunchFinished;
+
+    /// <summary>
+    /// 进度上行通道。用自己实现的同步 IProgress，而不是 <c>Progress&lt;T&gt;</c>：
+    /// 后者在没有同步上下文（启动线程）时会把回调丢到线程池，进度会乱序，百分比看着会来回跳。
+    /// </summary>
+    private readonly InlineProgress _progress = new();
+
+    private sealed class InlineProgress : IProgress<LaunchProgress>
+    {
+        public event Action<LaunchProgress>? Handler;
+        public void Report(LaunchProgress value) => Handler?.Invoke(value);
+    }
 
     /// <summary>游戏进程的实时输出（与控制台面板/自检共用）。</summary>
     public event Action<string>? GameOutput;
@@ -42,6 +68,9 @@ public sealed class LaunchService
         public ProcessLauncher.RunningProcess Process { get; init; } = null!;
         public DateTime StartedAt { get; init; } = DateTime.Now;
         public string PlayerName { get; init; } = "";
+
+        /// <summary>用户点了「结束游戏」：退出码非 0 是主动结束造成的，不能再当崩溃弹窗。</summary>
+        public bool StopRequested { get; set; }
     }
 
     /// <summary>当前正在跑的游戏进程；一个启动器同时只托管一个客户端。</summary>
@@ -58,6 +87,7 @@ public sealed class LaunchService
         var session = Active;
         if (session is null) return false;
         Log.Info("Launch", $"请求结束 {session.Instance.Name}（PID={session.Process.Process.Id}）");
+        session.StopRequested = true;
         session.Process.Kill();
         // 只有进程确实已经退出才立刻清空 Active。否则把 Active 交给 Exited 回调清，
         // 不然「结束游戏」后立刻点「启动」会在旧 java 还没死透时再拉一个，变成两个游戏。
@@ -71,7 +101,16 @@ public sealed class LaunchService
         return true;
     }
 
-    public LaunchService(AppServices app) => _app = app;
+    public LaunchService(AppServices app)
+    {
+        _app = app;
+        // 事件订阅是后加的，所以这里不能捕获 ProgressChanged 的当前值，必须每次现取。
+        _progress.Handler += p =>
+        {
+            try { ProgressChanged?.Invoke(p); }
+            catch (Exception ex) { Log.Debug("Launch", "进度事件处理失败：" + ex.Message); }
+        };
+    }
 
     public sealed class LaunchResult
     {
@@ -96,19 +135,54 @@ public sealed class LaunchService
     {
         if (Interlocked.CompareExchange(ref _launchGate, 1, 0) != 0)
             return new LaunchResult { Success = false, Error = "已有一次启动正在进行，请稍候" };
+
+        var reporter = new LaunchStageReporter(_progress);
+        LaunchResult result;
         try
         {
-            return await LaunchCoreAsync(instance, options, ct);
+            result = await LaunchCoreAsync(instance, options, reporter, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            reporter.Abort("已取消");
+            result = new LaunchResult { Success = false, Error = "已取消启动" };
+        }
+        catch (Exception ex)
+        {
+            // 阶段内部没兜住的异常：也要留下「卡在哪个阶段」，不能只剩一句「启动失败」
+            Log.Error("Launch", "启动流程异常", ex);
+            reporter.Abort("异常：" + ex.Message);
+            result = new LaunchResult { Success = false, Error = "启动失败：" + ex.Message };
         }
         finally
         {
             Interlocked.Exchange(ref _launchGate, 0);
         }
+
+        // 取消有两种来源：token 被取消，或阶段里主动返回「已取消启动」。
+        var cancelled = ct.IsCancellationRequested ||
+                        (!result.Success && result.Error is "已取消" or "已取消启动" or "启动器正在关闭，已取消启动");
+        var outcome = new LaunchOutcome(
+            result.Success,
+            cancelled,
+            reporter.Stage,
+            reporter.StageName,
+            reporter.StageIndex,
+            LaunchStages.Count,
+            reporter.Detail,
+            reporter.Done,
+            reporter.Total,
+            result.Success ? null : result.Error,
+            reporter.Elapsed);
+        try { LaunchFinished?.Invoke(outcome); }
+        catch (Exception ex) { Log.Debug("Launch", "启动结束事件处理失败：" + ex.Message); }
+        return result;
     }
 
     private int _launchGate;
 
-    private async Task<LaunchResult> LaunchCoreAsync(McInstance instance, LaunchOptions options, CancellationToken ct = default)
+    private async Task<LaunchResult> LaunchCoreAsync(McInstance instance, LaunchOptions options,
+        LaunchStageReporter reporter, CancellationToken ct = default)
     {
         // 本次启动的非致命警告（局部变量，并发启动互不影响）
         var warnings = new List<string>();
@@ -124,16 +198,12 @@ public sealed class LaunchService
         if (Active is not null)
             return new LaunchResult { Success = false, Error = "已经有一个游戏正在运行，请先结束它再启动。" };
 
-        StatusChanged?.Invoke("正在解析版本…");
-        ResolvedVersion resolved;
-        try
-        {
-            resolved = await _app.Game.ResolveAsync(instance, ct);
-        }
-        catch (Exception ex)
-        {
-            return new LaunchResult { Success = false, Error = ex.Message };
-        }
+        // ---------------------------------------------------------------- 阶段 1/9 目录与账号
+        // 账号只依赖设置，和版本无关，提前拿：阶段内部真实步骤数要用它决定（微软账号多一步登录校验）。
+        var account = options.Account ?? _app.Accounts.Current;
+        account ??= _app.Accounts.Store.Accounts.FirstOrDefault();
+        var microsoft = account is { Type: AccountType.Microsoft };
+        reporter.Begin(LaunchStage.Environment, microsoft ? 3 : 2, "正在检查游戏目录写入权限…");
 
         var gameDir = instance.GameDir;
 
@@ -148,7 +218,6 @@ public sealed class LaunchService
         // 现在的原则很简单：共享模式就是原目录模式。探测结果只用来提示，
         // 目录能写就直接写原目录；写不进去就让游戏自己报错（启动后诊断会翻译成人话），
         // 绝不替用户换一个目录跑。
-        StatusChanged?.Invoke("正在检查运行环境…");
         var envError = LaunchDiagnostics.Prepare(instance.ContentRoot, instance.Dir);
         if (envError is not null)
         {
@@ -156,40 +225,153 @@ public sealed class LaunchService
             // 只留一行摘要，完整原因在日志里。注意措辞：不再说「已切换运行区」。
             warnings.Add("目录写入受限，仍按原目录启动（共享模式不会复制文件）：" + envError.Split('\n')[0]);
         }
+        reporter.Report(1, 1, envError is null
+            ? $"目录可写：{gameDir}"
+            : $"目录写入受限，仍按原目录启动：{envError.Split('\n')[0]}", force: true);
 
-        // 1) 文件完整性检查 + 补全（首次运行 / 文件缺失时自动补齐）
-        // 不做「不可写就跳过补全」：探测可能误报，跳过会让本来能补齐的实例白等；
-        // 真写不进去时它会抛错，这里只记警告，不拦启动。
-        if (_app.Settings.AutoVerifyFiles)
+        // 3) 准备账号（提前到这里：账号只依赖设置，和版本无关）
+        reporter.NextStep(microsoft ? 3 : 2, "正在准备启动账号…");
+        string playerName, uuid, accessToken, userType;
+        if (account is null)
         {
-            StatusChanged?.Invoke("正在检查游戏文件完整性…");
-            try
+            playerName = string.IsNullOrWhiteSpace(_app.Settings.PlayerName) ? "Player" : _app.Settings.PlayerName;
+            uuid = AccountService.OfflineUuid(playerName);
+            accessToken = "0";
+            userType = "legacy";
+            Log.Info("Launch", "未选择账号，使用默认离线玩家名启动");
+            reporter.Report(1, 1, $"使用离线玩家名：{playerName}", force: true);
+        }
+        else
+        {
+            if (microsoft)
             {
-                await EnsureGameFilesAsync(instance, resolved, gameDir, ct);
+                reporter.NextStep(3, $"正在校验微软登录（{account.Name}）…");
+                var ok = await _app.Accounts.EnsureValidAsync(account, ct);
+                if (!ok)
+                    return new LaunchResult { Success = false, Error = "微软账号登录已过期且无法自动刷新，请在「账号」页重新登录。" };
             }
-            catch (OperationCanceledException) { return new LaunchResult { Success = false, Error = "已取消" }; }
-            catch (Exception ex)
+            playerName = account.Name;
+            uuid = account.Uuid;
+            accessToken = account.AccessToken ?? "0";
+            userType = account.Type == AccountType.Microsoft ? "msa" : account.Type == AccountType.ThirdParty ? "mojang" : "legacy";
+            // 干跑只验证流程，不动「最近使用」这类用户状态
+            if (!options.DryRun)
             {
-                // 文件补全失败不该直接拦死启动：本地文件可能已经齐了，只是某个镜像连不上。
-                // 记一笔，让游戏自己去报缺什么，比在这儿卡住有用。
-                Log.Warn("Launch", "文件补全未完成，继续尝试启动：" + ex.Message);
-                StatusChanged?.Invoke("部分文件补全失败，尝试直接启动…");
-                warnings.Add("部分游戏文件未能补全：" + ex.Message);
+                account.LastUsedAt = DateTime.Now;
+                _app.Accounts.Select(account);
             }
+            reporter.Report(1, 1,
+                $"账号就绪：{playerName}（{(microsoft ? "微软登录已校验" : "离线账号")}）", force: true);
         }
 
         ct.ThrowIfCancellationRequested();
 
-        // 1.2) natives 解压。必须无条件做，而且做在「真正会被 -Djava.library.path 指向的那个目录」。
+        // ---------------------------------------------------------------- 阶段 2/9 版本
+        reporter.Begin(LaunchStage.Version, 2, "正在读取版本 JSON…");
+        ResolvedVersion resolved;
+        try
+        {
+            resolved = await ResolveVersionWithProgressAsync(instance, reporter, ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return new LaunchResult { Success = false, Error = "版本解析失败：" + ex.Message };
+        }
+        reporter.Report(1, 1,
+            $"版本已解析：游戏版本 {resolved.JarVersion}，主类 {resolved.MainClass}", force: true);
+
+        ct.ThrowIfCancellationRequested();
+
+        // ---------------------------------------------------------------- 阶段 3/9 Java
+        reporter.Begin(LaunchStage.Java, 1, $"正在查找可用的 Java {resolved.JavaMajorVersion}…");
+        var java = await SelectJavaAsync(instance, resolved, ct);
+        reporter.Report(1, 1, java is null
+            ? $"本机没有满足 Java {resolved.JavaMajorVersion} 的运行时"
+            : $"已定位 Java {java.Major}：{java.Path}", force: true);
+
+        if (java is null && _app.Settings.AutoCheckJava && resolved.JavaMajorVersion > 0)
+        {
+            var major = resolved.JavaMajorVersion;
+            if (options.DryRun)
+            {
+                // 干跑不装东西：只说明「本来会装什么」，避免把一次自检变成一次下载
+                reporter.Note($"干跑：未找到 Java {major}，跳过自动安装");
+            }
+            else
+            {
+                Log.Info("Launch", $"没有找到合适的 Java {major}，开始自动安装");
+                reporter.NextStep(2, $"未找到 Java {major}，正在自动下载安装…");
+                try
+                {
+                    var installed = await JavaInstaller.InstallAsync(major, m =>
+                    {
+                        Log.Info("Java", m);
+                        reporter.Report(0, 0, m);
+                    }, ct);
+                    if (installed is not null)
+                    {
+                        reporter.Note("正在校验新装的 Java…");
+                        java = await _app.Java.ProbeAsync(installed, ct);
+                        if (java is not null)
+                        {
+                            // 记到设置里，下次直接命中，不用再走一遍探测
+                            _app.Settings.CustomJavaPath = installed;
+                            _app.Settings.AutoJava = false;
+                            try { _app.Settings.Save(); } catch { }
+                            Log.Info("Launch", $"自动安装 Java {java.Major} 完成：{installed}");
+                        }
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    Log.Warn("Java", "自动安装失败：" + ex.Message);
+                }
+            }
+        }
+        if (java is null)
+            return new LaunchResult
+            {
+                Success = false,
+                Error = $"未找到可用的 Java（该版本需要 Java {resolved.JavaMajorVersion}），自动安装也没成功。" +
+                        "可以到「设置 → Java」点「直接下载」或「全盘检测」，也可以手动指定 java.exe 的路径。",
+            };
+        if (java.Major < resolved.JavaMajorVersion && resolved.JavaMajorVersion >= 16)
+            Log.Warn("Launch", $"当前 Java {java.Major} 低于版本要求的 {resolved.JavaMajorVersion}，可能无法启动");
+        reporter.Report(1, 1, $"Java 已就绪：{java.Major}（{java.Path}）", force: true);
+
+        ct.ThrowIfCancellationRequested();
+
+        // ---------------------------------------------------------------- 阶段 4/9 库文件
+        // 客户端 jar 与 libraries：逐文件计数，缺失时按文件补齐。
+        // 两个子步骤：校验（前一半权重）+ 补齐（后一半权重），补齐时进度条也不会停。
+        reporter.Begin(LaunchStage.Libraries, 2, "正在检查客户端 jar 与 libraries…");
+        await VerifyLibrariesAsync(instance, resolved, gameDir,
+            !options.DryRun && _app.Settings.AutoVerifyFiles, warnings, reporter, ct);
+
+        ct.ThrowIfCancellationRequested();
+
+        // ---------------------------------------------------------------- 阶段 5/9 资源
+        // 资源索引与 assets：按索引里的对象（hash 去重）逐文件计数；同样分「校验 / 补齐」两步。
+        reporter.Begin(LaunchStage.Assets, 2, "正在检查资源索引与 assets…");
+        await VerifyAssetsAsync(instance, resolved, gameDir,
+            !options.DryRun && _app.Settings.AutoVerifyFiles, warnings, reporter, ct);
+
+        ct.ThrowIfCancellationRequested();
+
+        // ---------------------------------------------------------------- 阶段 6/9 natives
+        // natives 解压。必须无条件做，而且做在「真正会被 -Djava.library.path 指向的那个目录」。
         //
         // 之前只在文件补全成功时顺带解压到 instance.Dir\natives；一旦补全抛错（镜像连不上），
         // 这一步就被跳过，游戏启动直接 UnsatisfiedLinkError: Failed to locate library: lwjgl.dll。
         // 共享实例更明显：原目录从来没解压过 natives，只有旧的运行区副本里有。
+        reporter.Begin(LaunchStage.Natives, 1, "正在检查本平台的 natives…");
         try
         {
-            await EnsureNativesAsync(instance, resolved, gameDir, ct);
+            await EnsureNativesAsync(instance, resolved, gameDir, reporter, options.DryRun, ct);
         }
-        catch (OperationCanceledException) { return new LaunchResult { Success = false, Error = "已取消" }; }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             Log.Warn("Launch", "natives 解压失败：" + ex.Message);
@@ -214,84 +396,8 @@ public sealed class LaunchService
             };
         }
 
-        // 2) 选择 Java：找不到就直接装一个（Adoptium Temurin，免登录免 Key）
-        StatusChanged?.Invoke("正在选择 Java 运行时…");
-        var java = await SelectJavaAsync(instance, resolved, ct);
-        if (java is null && _app.Settings.AutoCheckJava && resolved.JavaMajorVersion > 0)
-        {
-            var major = resolved.JavaMajorVersion;
-            Log.Info("Launch", $"没有找到合适的 Java {major}，开始自动安装");
-            StatusChanged?.Invoke($"未找到 Java {major}，正在自动下载安装…");
-            try
-            {
-                var installed = await JavaInstaller.InstallAsync(major, m =>
-                {
-                    Log.Info("Java", m);
-                    StatusChanged?.Invoke(m);
-                }, ct);
-                if (installed is not null)
-                {
-                    StatusChanged?.Invoke("正在校验新装的 Java…");
-                    java = await _app.Java.ProbeAsync(installed, ct);
-                    if (java is not null)
-                    {
-                        // 记到设置里，下次直接命中，不用再走一遍探测
-                        _app.Settings.CustomJavaPath = installed;
-                        _app.Settings.AutoJava = false;
-                        try { _app.Settings.Save(); } catch { }
-                        Log.Info("Launch", $"自动安装 Java {java.Major} 完成：{installed}");
-                    }
-                }
-            }
-            catch (OperationCanceledException) { return new LaunchResult { Success = false, Error = "已取消" }; }
-            catch (Exception ex)
-            {
-                Log.Warn("Java", "自动安装失败：" + ex.Message);
-            }
-        }
-        if (java is null)
-            return new LaunchResult
-            {
-                Success = false,
-                Error = $"未找到可用的 Java（该版本需要 Java {resolved.JavaMajorVersion}），自动安装也没成功。" +
-                        "可以到「设置 → Java」点「直接下载」或「全盘检测」，也可以手动指定 java.exe 的路径。",
-            };
-        if (java.Major < resolved.JavaMajorVersion && resolved.JavaMajorVersion >= 16)
-            Log.Warn("Launch", $"当前 Java {java.Major} 低于版本要求的 {resolved.JavaMajorVersion}，可能无法启动");
-
-        // 3) 准备账号
-        var account = options.Account ?? _app.Accounts.Current;
-        account ??= _app.Accounts.Store.Accounts.FirstOrDefault();
-        string playerName, uuid, accessToken, userType;
-        if (account is null)
-        {
-            playerName = string.IsNullOrWhiteSpace(_app.Settings.PlayerName) ? "Player" : _app.Settings.PlayerName;
-            uuid = AccountService.OfflineUuid(playerName);
-            accessToken = "0";
-            userType = "legacy";
-            Log.Info("Launch", "未选择账号，使用默认离线玩家名启动");
-        }
-        else
-        {
-            if (account.Type == AccountType.Microsoft)
-            {
-                StatusChanged?.Invoke("正在校验微软登录…");
-                var ok = await _app.Accounts.EnsureValidAsync(account, ct);
-                if (!ok)
-                    return new LaunchResult { Success = false, Error = "微软账号登录已过期且无法自动刷新，请在「账号」页重新登录。" };
-            }
-            playerName = account.Name;
-            uuid = account.Uuid;
-            accessToken = account.AccessToken ?? "0";
-            userType = account.Type == AccountType.Microsoft ? "msa" : account.Type == AccountType.ThirdParty ? "mojang" : "legacy";
-            account.LastUsedAt = DateTime.Now;
-            _app.Accounts.Select(account);
-        }
-
-        ct.ThrowIfCancellationRequested();
-
-        // 4) 拼参数
-        StatusChanged?.Invoke("正在生成启动参数…");
+        // ---------------------------------------------------------------- 阶段 7/9 classpath
+        reporter.Begin(LaunchStage.Classpath, 1, "正在拼装 classpath…");
         // 6 GB 是启动器允许的上限：旧配置或智能建议再高也压回来，避免一开游戏整机卡死。
         var memoryMb = Math.Clamp(instance.MemoryMb ?? _app.Settings.MaxMemoryMb, 256, 6144);
         if (instance.MemoryMb is null && _app.Settings.SmartMemory)
@@ -301,12 +407,25 @@ public sealed class LaunchService
             memoryMb = Math.Clamp(advice.MemoryMb, _app.Settings.MinMemoryMb, 6144);
             Log.Info("Launch", $"智能内存：{advice.Reason}");
         }
-        var args = await BuildArgumentsAsync(instance, resolved, gameDir, java, options, playerName, uuid, accessToken, userType, memoryMb, ct);
+        var args = await BuildArgumentsAsync(instance, resolved, gameDir, java, options, playerName, uuid, accessToken, userType, memoryMb, ct,
+            (done, total) => reporter.Report(done, total,
+                total > 0 ? $"已加入 classpath {done:N0} / {total:N0} 个库" : $"已加入 classpath {done:N0} 个库"));
+        reporter.Report(1, 1, $"启动参数已就绪（{args.Count} 个参数，内存 {memoryMb}MB）", force: true);
 
-        // 5) 启动
+        if (options.DryRun)
+        {
+            // 干跑（自检用）：版本解析、文件校验、参数拼装全部走真流程，只是不 spawn java。
+            // 这样能验证进度上报本身是真的，又不会真的把游戏拉起来。
+            Log.Info("Launch", "干跑：解析与文件校验已完成，未启动 java 进程");
+            warnings.Add("干跑：只做了版本解析与文件校验，没有启动游戏");
+            return new LaunchResult { Success = true, LaunchedInstance = instance.Name, Warnings = warnings };
+        }
+
+        // ---------------------------------------------------------------- 阶段 8/9
         //
         // 真正开进程之前再确认一次：①用户是否取消了启动（浮层的「取消」必须立刻生效，
         // 不能等下载/校验走完才理人）；②启动器是否正在关窗（否则关了窗还冒出一个游戏）。
+        reporter.Begin(LaunchStage.Process, 1, "正在拉起 Java 进程…");
         var workingDir = instance.Dir;
         var logLines = new List<string>();
         ProcessLauncher.RunningProcess running;
@@ -323,7 +442,7 @@ public sealed class LaunchService
                 return new LaunchResult { Success = false, Error = "启动器正在关闭，已取消启动" };
             }
 
-            StatusChanged?.Invoke("正在启动游戏…");
+            reporter.Report(0, 1, $"正在拉起 Java 进程（{Path.GetFileName(java.Path)}）…", force: true);
             running = ProcessLauncher.StartJava(java.Path, args, workingDir, line =>
             {
                 lock (logLines)
@@ -339,39 +458,46 @@ public sealed class LaunchService
         {
             return new LaunchResult { Success = false, Error = "无法启动 Java 进程：" + ex.Message };
         }
+        reporter.Report(1, 1, $"Java 进程已启动（PID {running.Process.Id}）", force: true);
 
-        uiInstance.LastModified = DateTime.Now;
-        try { _app.Game.SaveInstanceMetadata(uiInstance); } catch { }
-
-        _app.Recent.RecordInstance(uiInstance);
-        if (!string.IsNullOrEmpty(uiInstance.ServerAddress))
-            _app.Recent.RecordServer(uiInstance, uiInstance.ServerAddress!, uiInstance.DisplayName ?? uiInstance.Name);
-
+        // 进程一拉起就占住 Active，避免这段时间里再点一次启动又拉一个 java。
+        // 但「结束游戏」按钮要等窗口信号出现后再切（RunningChanged 在下面才触发）。
         var started = DateTime.Now;
         // Instance 记的是界面实例（身份不变），RunInstance 记的是真正跑的目录（可能是运行区克隆）
         var session = new GameSession { Instance = uiInstance, RunInstance = instance, Process = running, StartedAt = started, PlayerName = playerName };
         Active = session;
-        // 先记一笔"今天玩过"，万一游戏崩了没走到退出回调，日历上也不会漏这一天
-        try { _app.Plays.Add(started, 1); } catch (Exception ex) { Log.Warn("Play", ex.Message); }
-        // 实例级统计（累计时长 / 启动次数 / 最近一次），界面实例卡要显示它
-        try { _app.Stats.MarkLaunch(uiInstance, started); } catch (Exception ex) { Log.Warn("Stats", ex.Message); }
-        LaunchStarted?.Invoke(uiInstance);
-        RunningChanged?.Invoke(uiInstance);
-        Log.Info("Launch", $"启动 {uiInstance.Name}（{playerName}，内存 {memoryMb}MB，Java {java.Major}）：{string.Join(" ", args)}");
+
+        var announced = false;                 // 是否已经向界面宣告「游戏起来了」
+        var cancelledDuringWait = false;       // 用户主动取消：别再把这次退出当成崩溃弹窗
+        string? lastGameLine = null;           // 游戏最新一行输出：等待窗口时显示给用户，证明进程真的在动
+        var exitTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var signalTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        running.OutputReceived += line =>
+        {
+            if (!string.IsNullOrWhiteSpace(line)) lastGameLine = line.Trim();
+            var marker = DetectLaunchSignal(line);
+            if (marker is not null && signalTcs.TrySetResult(marker))
+                Log.Info("LaunchStage", $"检测到启动信号（{marker}）：{line.Trim()}");
+        };
 
         running.Exited += code =>
         {
+            exitTcs.TrySetResult(code);
             var elapsed = DateTime.Now - started;
-            Log.Info("Launch", $"游戏退出（{code}），游玩时长 {elapsed:hh\\:mm\\:ss}");
-            // 超过一分钟才补记剩余时长；不足一分钟的那次已经在启动时记过了
-            if (elapsed.TotalMinutes >= 1)
+            Log.Info("Launch", $"游戏进程退出（{code}），进程存活 {elapsed:hh\\:mm\\:ss}");
+            if (announced)
             {
-                try { _app.Plays.Add(started, (int)Math.Round(elapsed.TotalMinutes) - 1); }
-                catch (Exception ex) { Log.Warn("Play", ex.Message); }
+                // 超过一分钟才补记剩余时长；不足一分钟的那次已经在启动时记过了
+                if (elapsed.TotalMinutes >= 1)
+                {
+                    try { _app.Plays.Add(started, (int)Math.Round(elapsed.TotalMinutes) - 1); }
+                    catch (Exception ex) { Log.Warn("Play", ex.Message); }
+                }
+                // 实例累计时长：不足一分钟也记，几秒钟的闪退同样是「玩过」的证据
+                try { _app.Stats.AddSeconds(uiInstance, (long)Math.Round(elapsed.TotalSeconds)); }
+                catch (Exception ex) { Log.Warn("Stats", ex.Message); }
             }
-            // 实例累计时长：不足一分钟也记，几秒钟的闪退同样是「玩过」的证据
-            try { _app.Stats.AddSeconds(uiInstance, (long)Math.Round(elapsed.TotalSeconds)); }
-            catch (Exception ex) { Log.Warn("Stats", ex.Message); }
             if (Active == session)
             {
                 Active = null;
@@ -379,8 +505,9 @@ public sealed class LaunchService
             }
             LaunchEnded?.Invoke(uiInstance, code);
 
-            // 两分钟内非零退出，基本可以判定为“没启动起来”，把输出翻译成可执行的建议
-            if (code != 0 && elapsed < TimeSpan.FromSeconds(120))
+            // 两分钟内非零退出，基本可以判定为“没启动起来”，把输出翻译成可执行的建议。
+            // 用户自己点取消的不弹：那是主动行为，不是崩溃。
+            if (code != 0 && elapsed < TimeSpan.FromSeconds(120) && !cancelledDuringWait && !session.StopRequested)
             {
                 IReadOnlyList<string> tail;
                 lock (logLines) tail = logLines.TakeLast(400).ToList();
@@ -390,7 +517,98 @@ public sealed class LaunchService
             }
         };
 
-        StatusChanged?.Invoke("已启动");
+        // ---------------------------------------------------------------- 阶段 9/9
+        // 等真实信号：游戏窗口句柄出现，或日志里出现 Setting user / LWJGL / Created 等。
+        // 这一步不是假等待——每 0.5s 重新看一次进程状态、窗口句柄和日志行数，界面同步显示。
+        reporter.Begin(LaunchStage.Window, 1, "已发出启动命令，正在等待游戏窗口…");
+        var waitSw = Stopwatch.StartNew();
+        var limit = TimeSpan.FromSeconds(300);
+        string? signal = null;
+        var exitCode = int.MinValue;
+
+        while (true)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                cancelledDuringWait = true;
+                Log.Info("Launch", "等待窗口阶段被取消，结束刚拉起的 Java 进程");
+                running.Kill();
+                reporter.Abort("已取消");
+                return new LaunchResult { Success = false, Error = "已取消启动" };
+            }
+            if (signalTcs.Task.IsCompleted)
+            {
+                signal = signalTcs.Task.Result;
+                break;
+            }
+            if (TryHasExited(running, out var code))
+            {
+                exitCode = exitTcs.Task.IsCompleted ? exitTcs.Task.Result : code;
+                break;
+            }
+            if (TryGetWindowHandle(running, out var hwnd))
+            {
+                signal = $"游戏窗口已出现（HWND 0x{hwnd:X}）";
+                Log.Info("LaunchStage", $"检测到启动信号（{signal}），等待 {waitSw.Elapsed.TotalSeconds:0.0}s");
+                break;
+            }
+            if (waitSw.Elapsed >= limit) break;
+
+            int logCount;
+            lock (logLines) logCount = logLines.Count;
+            // 这一步拿不到总数（游戏多久出窗口无法预知），所以只报「已等待 X 秒 + 真实日志行数 + 最新一行」，
+            // 不假造百分比；用户能清楚看到进程还活着、走到哪一步了。
+            var latest = lastGameLine is { Length: > 0 } l ? ProgressText.Short(l, 44) : null;
+            reporter.Report(0, 0, latest is null
+                ? $"已等待 {waitSw.Elapsed.TotalSeconds:0.0}s · 日志 {logCount:N0} 行 · 正在等待窗口句柄"
+                : $"已等待 {waitSw.Elapsed.TotalSeconds:0.0}s · 日志 {logCount:N0} 行 · 最新：{latest}", force: true);
+            await Task.WhenAny(signalTcs.Task, exitTcs.Task, Task.Delay(500, ct));
+        }
+
+        if (signal is null && exitCode != int.MinValue)
+        {
+            IReadOnlyList<string> tail;
+            lock (logLines) tail = logLines.TakeLast(400).ToList();
+            var diagnosis = LaunchDiagnostics.Analyze(tail, exitCode);
+            reporter.Report(1, 1, $"游戏在窗口出现前退出（代码 {exitCode}）：{diagnosis.Title}", force: true);
+            reporter.FinishStage("游戏提前退出");
+            Log.Warn("Launch", $"游戏在窗口出现前退出（{exitCode}）：{diagnosis.Title}｜{diagnosis.Summary}");
+            return new LaunchResult
+            {
+                Success = false,
+                Error = $"游戏进程在窗口出现前退出（代码 {exitCode}）：{diagnosis.Title}。{diagnosis.Summary}",
+                Warnings = warnings,
+            };
+        }
+        if (signal is null)
+        {
+            signal = "超时未捕获窗口，但进程仍在运行";
+            warnings.Add($"等待 {limit.TotalSeconds:0}s 未检测到游戏窗口，但 Java 进程仍在运行（PID {running.Process.Id}），按启动成功处理。");
+        }
+
+        announced = true;
+        int finalLogCount;
+        lock (logLines) finalLogCount = logLines.Count;
+        reporter.Report(1, 1,
+            $"游戏已启动：{signal}（等待 {waitSw.Elapsed.TotalSeconds:0.0}s，日志 {finalLogCount:N0} 行，启动总耗时 {reporter.Elapsed.TotalSeconds:0.0}s）",
+            force: true);
+        reporter.FinishStage("成功");
+
+        uiInstance.LastModified = DateTime.Now;
+        try { _app.Game.SaveInstanceMetadata(uiInstance); } catch { }
+
+        _app.Recent.RecordInstance(uiInstance);
+        if (!string.IsNullOrEmpty(uiInstance.ServerAddress))
+            _app.Recent.RecordServer(uiInstance, uiInstance.ServerAddress!, uiInstance.DisplayName ?? uiInstance.Name);
+
+        // 先记一笔"今天玩过"，万一游戏崩了没走到退出回调，日历上也不会漏这一天
+        try { _app.Plays.Add(started, 1); } catch (Exception ex) { Log.Warn("Play", ex.Message); }
+        // 实例级统计（累计时长 / 启动次数 / 最近一次），界面实例卡要显示它
+        try { _app.Stats.MarkLaunch(uiInstance, started); } catch (Exception ex) { Log.Warn("Stats", ex.Message); }
+        LaunchStarted?.Invoke(uiInstance);
+        RunningChanged?.Invoke(uiInstance);
+        Log.Info("Launch", $"启动 {uiInstance.Name}（{playerName}，内存 {memoryMb}MB，Java {java.Major}）：{string.Join(" ", args)}");
+
         return new LaunchResult
         {
             Success = true,
@@ -398,6 +616,91 @@ public sealed class LaunchService
             LaunchedInstance = instance.Name,
             Warnings = warnings,
         };
+    }
+
+    private static bool TryHasExited(ProcessLauncher.RunningProcess running, out int code)
+    {
+        code = 0;
+        try
+        {
+            if (!running.Process.HasExited) return false;
+            code = running.Process.ExitCode;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 游戏主窗口句柄：这是「窗口真的出来了」最硬的证据，比按时间猜可靠。
+    /// 只读进程状态，不写任何东西，等待阶段每 0.5s 看一次。
+    /// </summary>
+    private static bool TryGetWindowHandle(ProcessLauncher.RunningProcess running, out long handle)
+    {
+        handle = 0;
+        try
+        {
+            if (running.Process.HasExited) return false;
+            running.Process.Refresh();
+            var hwnd = running.Process.MainWindowHandle;
+            if (hwnd == IntPtr.Zero) return false;
+            handle = hwnd.ToInt64();
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>从一行游戏日志里认出「已经起来了」的真实信号；认不出返回 null。</summary>
+    private static string? DetectLaunchSignal(string line)
+    {
+        if (string.IsNullOrEmpty(line)) return null;
+        if (line.Contains("Setting user", StringComparison.OrdinalIgnoreCase)) return "日志出现 Setting user";
+        if (line.Contains("LWJGL Version", StringComparison.OrdinalIgnoreCase)) return "日志出现 LWJGL Version";
+        if (line.Contains("Backend library", StringComparison.OrdinalIgnoreCase)) return "日志出现 Backend library";
+        if (line.Contains("Created:", StringComparison.Ordinal)) return "日志出现 Created:（窗口已创建）";
+        if (line.Contains("Sound engine started", StringComparison.OrdinalIgnoreCase)) return "日志出现 Sound engine started";
+        return null;
+    }
+
+    /// <summary>
+    /// 版本解析也要回报：先把继承链逐层读一遍（每层都真的打开一次 JSON），
+    /// 再交给 GameService 做完整合并。这样「解析版本」不再是黑盒。
+    /// </summary>
+    private async Task<ResolvedVersion> ResolveVersionWithProgressAsync(McInstance instance, LaunchStageReporter reporter, CancellationToken ct)
+    {
+        var chain = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var current = instance.Name;
+        while (!string.IsNullOrEmpty(current))
+        {
+            if (!seen.Add(current))
+                throw new InvalidDataException($"版本继承链存在循环：{current}");
+            var jsonPath = Path.Combine(instance.GameDir, "versions", current, current + ".json");
+            if (!File.Exists(jsonPath))
+                throw new FileNotFoundException($"缺少依赖版本：{current}（{jsonPath}）");
+            chain.Add(current);
+            // 继承链是逐层展开的，真实总数事先不可知：报「已读取 N 层」而不是假造 X/Y
+            reporter.Report(chain.Count, 0,
+                $"已读取 {chain.Count:N0} 层版本 JSON · versions/{current}/{current}.json", force: true);
+            current = ReadInheritsFrom(jsonPath);
+            ct.ThrowIfCancellationRequested();
+        }
+
+        reporter.NextStep(2, $"继承链共 {chain.Count:N0} 层，正在合并参数与依赖…");
+        var resolved = await _app.Game.ResolveAsync(instance, ct);
+        reporter.Report(1, 1,
+            $"合并完成：{resolved.Libraries.Count:N0} 个库，继承链 {chain.Count:N0} 层", force: true);
+        return resolved;
+    }
+
+    private static string? ReadInheritsFrom(string jsonPath)
+    {
+        try
+        {
+            using var fs = File.OpenRead(jsonPath);
+            using var doc = JsonDocument.Parse(fs);
+            return doc.RootElement.TryGetProperty("inheritsFrom", out var el) ? el.GetString() : null;
+        }
+        catch { return null; }
     }
 
     /// <summary>
@@ -497,45 +800,81 @@ public sealed class LaunchService
     /// · 目录由 ResolveNativesDir 决定，保证和启动参数里的是同一个，不会出现「解压到 A、参数指向 B」；
     /// · 共享实例下优先用实例自己的 natives 目录，也就是原位置，不在别处另建一份。
     /// </summary>
-    private async Task EnsureNativesAsync(McInstance instance, ResolvedVersion resolved, string gameDir, CancellationToken ct)
+    private async Task EnsureNativesAsync(McInstance instance, ResolvedVersion resolved, string gameDir,
+        LaunchStageReporter? reporter, bool dryRun, CancellationToken ct)
     {
         var nativesDir = ResolveNativesDir(instance, gameDir);
-        var extracted = 0;
+
+        // 先把本平台的 natives 包列出来，总数就是真实的「要检查的包数」。
+        var jars = new List<string>();
         foreach (var lib in resolved.Libraries)
         {
-            ct.ThrowIfCancellationRequested();
             var jar = NativeJarOf(lib, gameDir);
-            if (jar is null || !File.Exists(jar)) continue;
+            if (jar is not null && File.Exists(jar)) jars.Add(jar);
+        }
+        reporter?.Report(0, jars.Count, ProgressText.Line("检查 natives 包", 0, jars.Count), force: true);
 
+        var extracted = 0;
+        var upToDate = 0;
+        for (var i = 0; i < jars.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var jar = jars[i];
+            if (dryRun)
+            {
+                // 干跑只数不写：不在用户的游戏目录里落下 .qc-* 标记，也不解压
+                reporter?.Report(i + 1, jars.Count,
+                    ProgressText.Line("干跑：检查 natives 包", i + 1, jars.Count, Path.GetFileName(jar)));
+                continue;
+            }
             var stamp = Path.Combine(nativesDir, ".qc-" + Path.GetFileName(jar));
             // jar 比上次解压新才重解，避免 jar 升级后继续用旧 dll
             if (File.Exists(stamp))
             {
                 try
                 {
-                    if (File.GetLastWriteTime(stamp) >= File.GetLastWriteTime(jar)) continue;
+                    if (File.GetLastWriteTime(stamp) >= File.GetLastWriteTime(jar))
+                    {
+                        upToDate++;
+                        reporter?.Report(i + 1, jars.Count,
+                            ProgressText.Line("natives 已是最新", i + 1, jars.Count, Path.GetFileName(jar)));
+                        continue;
+                    }
                 }
-                catch { continue; }
+                catch { }
             }
+            reporter?.Report(i, jars.Count, ProgressText.Line("解压 natives", i, jars.Count, Path.GetFileName(jar)));
             try
             {
                 ExtractNativesFlat(jar, nativesDir);
                 File.WriteAllText(stamp, DateTime.Now.ToString("O"));
                 extracted++;
+                Log.Info("LaunchStage", $"natives 解压 {Path.GetFileName(jar)} → {nativesDir}（{i + 1}/{jars.Count}）");
             }
             catch (Exception ex) { Log.Warn("Launch", $"解压 natives 失败（{Path.GetFileName(jar)}）：{ex.Message}"); }
+            reporter?.Report(i + 1, jars.Count,
+                ProgressText.Line("解压 natives", i + 1, jars.Count, Path.GetFileName(jar)));
         }
 
         if (extracted > 0)
             Log.Info("Launch", $"natives 已解压 {extracted} 个到 {nativesDir}");
 
         // 缺 lwjgl.dll 游戏必崩（UnsatisfiedLinkError），提前把话说清楚，别让用户对着堆栈猜。
+        var dllCount = 0;
         try
         {
-            if (!Directory.EnumerateFiles(nativesDir, "*.dll", SearchOption.AllDirectories).Any())
+            dllCount = Directory.EnumerateFiles(nativesDir, "*.dll", SearchOption.AllDirectories).Count();
+            if (dllCount == 0)
                 Log.Warn("Launch", "natives 目录里没有任何 dll，游戏很可能启动失败：" + nativesDir);
         }
         catch { }
+
+        if (jars.Count == 0)
+            reporter?.Report(1, 1, "该版本没有独立的 natives 包，跳过解压", force: true);
+        else
+            reporter?.Report(jars.Count, jars.Count, dryRun
+                ? $"干跑：{jars.Count:N0} 个 natives 包已检查（未解压），natives 目录现有 {dllCount:N0} 个 DLL"
+                : $"natives 已就绪：{dllCount:N0} 个 DLL（本次解压 {extracted} 个，{upToDate} 个已是最新）", force: true);
 
         await Task.CompletedTask;
     }
@@ -571,6 +910,9 @@ public sealed class LaunchService
             == System.Runtime.InteropServices.Architecture.Arm64;
         if (plat.EndsWith("-arm64", StringComparison.OrdinalIgnoreCase) != isArm64) return null;
         if (!plat.StartsWith(GameService.PlatformName, StringComparison.OrdinalIgnoreCase)) return null;
+        // 64 位机器不需要 32 位 natives：旧逻辑把 windows-x86 也一起解压了，
+        // 每次启动白解十几个包（实测能占掉十几秒），还可能把 32 位 dll 混进库路径。
+        if (!isArm64 && plat.EndsWith("-x86", StringComparison.OrdinalIgnoreCase)) return null;
 
         if (lib.Downloads?.Artifact?.Path is { Length: > 0 } p)
             return Path.Combine(gameDir, "libraries", p.Replace('/', Path.DirectorySeparatorChar));
@@ -698,7 +1040,8 @@ public sealed class LaunchService
             if (probeOwn is not null && probeOwn.Major >= resolved.JavaMajorVersion) return probeOwn;
         }
 
-        var list = await _app.Java.DiscoverAsync(ct: ct);
+        // 实例指定 / 用户指定的 java 也优先：先把已知路径探一遍，
+        // 别一上来就全盘扫描（那会多花十几秒，进度条只能干等）。
         if (!string.IsNullOrWhiteSpace(instance.JavaPath) && File.Exists(instance.JavaPath))
         {
             var probe = await _app.Java.ProbeAsync(instance.JavaPath!, ct);
@@ -708,7 +1051,10 @@ public sealed class LaunchService
         {
             var probe = await _app.Java.ProbeAsync(_app.Settings.CustomJavaPath!, ct);
             if (probe is not null) return probe;
+            Log.Warn("Launch", "指定的 Java 不可用，改为扫描本机运行时：" + _app.Settings.CustomJavaPath);
         }
+
+        var list = await _app.Java.DiscoverAsync(ct: ct);
         return JavaService.Select(list, resolved.JavaMajorVersion);
     }
 
@@ -716,7 +1062,7 @@ public sealed class LaunchService
 
     public async Task<List<string>> BuildArgumentsAsync(McInstance instance, ResolvedVersion resolved, string gameDir,
         JavaRuntime java, LaunchOptions options, string playerName, string uuid, string accessToken, string userType,
-        int memoryMb, CancellationToken ct)
+        int memoryMb, CancellationToken ct, Action<int, int>? onClasspathProgress = null)
     {
         // 运行区模式下用覆盖的 assets 路径（指回原游戏目录）；
         // 正常模式保持原行为（gameDir/assets）。
@@ -731,8 +1077,12 @@ public sealed class LaunchService
         var assetDirPath = Path.Combine(assetsDir, "indexes", gameAssets + ".json");
 
         var classpath = new List<string>();
-        foreach (var lib in resolved.Libraries)
+        var libsTotal = resolved.Libraries.Count;
+        for (var li = 0; li < libsTotal; li++)
         {
+            ct.ThrowIfCancellationRequested();
+            var lib = resolved.Libraries[li];
+            onClasspathProgress?.Invoke(li, libsTotal);
             var path = TryLibraryPath(gameDir, lib, out var native);
             if (path is null) continue;
             if (native && path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
@@ -740,6 +1090,7 @@ public sealed class LaunchService
             if (!File.Exists(path)) continue;
             classpath.Add(path);
         }
+        onClasspathProgress?.Invoke(libsTotal, libsTotal);
         var jarVersion = resolved.JarVersion ?? resolved.Id;
         var jarPath = Path.Combine(gameDir, "versions", jarVersion, jarVersion + ".jar");
         if (File.Exists(jarPath)) classpath.Add(jarPath);
@@ -1020,162 +1371,276 @@ public sealed class LaunchService
 
     // ---------------------------------------------------------------- 文件补全
 
+    /// <summary>
+    /// 兼容旧调用（安装器 / 实例页「校验文件」）：等价于「库文件 + 资源」两段全量补全。
+    /// 启动流程不再走这里，而是分别走带进度回报的 VerifyLibrariesAsync / VerifyAssetsAsync。
+    /// </summary>
     public async Task EnsureGameFilesAsync(McInstance instance, ResolvedVersion resolved, string gameDir, CancellationToken ct)
     {
-        var task = _app.Download.CreateTask($"补全游戏文件：{instance.Name}", instance.LoaderText);
-        var libs = resolved.Libraries.ToList();
+        var warnings = new List<string>();
+        var libs = await VerifyLibrariesAsync(instance, resolved, gameDir, true, warnings, null, ct);
+        if (libs.Failed > 0)
+            throw new IOException($"{libs.Failed} 个游戏库文件下载失败");
+        var assets = await VerifyAssetsAsync(instance, resolved, gameDir, true, warnings, null, ct);
+        if (assets.Failed > 0)
+            throw new IOException($"{assets.Failed} 个游戏资源文件下载失败，可在「设置 → 下载」换一个下载源后重新启动补齐");
+    }
 
-        // 版本客户端 jar
-        var jarVer = resolved.JarVersion ?? instance.Name;
-        if (resolved.ClientDownloads is not null && resolved.ClientDownloads.TryGetValue("client", out var client) &&
+    /// <summary>
+    /// 校验 classpath 上的客户端 jar 与 libraries（逐文件计数），缺失时可自动补齐。
+    /// 返回（缺失数，补齐失败数）。reporter 为空时（安装器调用）只做工作不报进度。
+    /// </summary>
+    private async Task<(int Missing, int Failed)> VerifyLibrariesAsync(
+        McInstance instance, ResolvedVersion resolved, string gameDir, bool repair,
+        List<string> warnings, LaunchStageReporter? reporter, CancellationToken ct)
+    {
+        var jarVersion = resolved.JarVersion ?? resolved.Id;
+        var clientJarPath = Path.Combine(gameDir, "versions", jarVersion, jarVersion + ".jar");
+
+        var entries = new List<(string Path, DownloadItem? Item)>(resolved.Libraries.Count + 1);
+        DownloadItem? clientItem = null;
+        if (resolved.ClientDownloads is not null &&
+            resolved.ClientDownloads.TryGetValue("client", out var client) &&
             !string.IsNullOrEmpty(client.Url))
         {
-            var jarDest = Path.Combine(gameDir, "versions", jarVer, jarVer + ".jar");
-            if (!File.Exists(jarDest))
+            clientItem = new DownloadItem
             {
-                task.Items.Add(new DownloadItem
-                {
-                    Url = client.Url!,
-                    Dest = jarDest,
-                    DisplayName = $"{jarVer}.jar",
-                    Sha1 = client.Sha1,
-                    ExpectedSize = client.Size,
-                });
-            }
+                Url = client.Url!,
+                Dest = clientJarPath,
+                DisplayName = jarVersion + ".jar",
+                Sha1 = client.Sha1,
+                ExpectedSize = client.Size,
+            };
         }
+        entries.Add((clientJarPath, clientItem));
 
-        // 资源索引
-        if (resolved.AssetIndex is not null && !string.IsNullOrEmpty(resolved.AssetIndex.Url))
+        foreach (var lib in resolved.Libraries)
         {
-            var indexDest = Path.Combine(gameDir, "assets", "indexes", resolved.AssetIndex.Id + ".json");
-            if (!File.Exists(indexDest))
-                task.Items.Add(new DownloadItem
-                {
-                    Url = resolved.AssetIndex.Url!,
-                    Dest = indexDest,
-                    DisplayName = $"资源索引 {resolved.AssetIndex.Id}",
-                    Sha1 = resolved.AssetIndex.Sha1,
-                });
-        }
-
-        foreach (var lib in libs)
-        {
-            var path = TryLibraryPath(gameDir, lib, out _);
+            var path = TryLibraryPath(gameDir, lib, out var isNative);
             if (path is null) continue;
-            if (File.Exists(path)) continue;
-            long size = lib.Downloads?.Artifact?.Size ?? 0;
+            // 和 classpath 拼装同一条规则：native 分类器的 jar 不进 -cp
+            if (isNative && path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+
             var url = lib.Downloads?.Artifact?.Url;
             var sha = lib.Downloads?.Artifact?.Sha1;
+            var size = lib.Downloads?.Artifact?.Size ?? 0;
             if (lib.Natives is not null && lib.Natives.TryGetValue(GameService.PlatformName, out var key) &&
                 lib.Downloads?.Classifiers is not null && lib.Downloads.Classifiers.TryGetValue(key, out var cls))
             {
                 url = cls.Url;
                 sha = cls.Sha1;
                 size = cls.Size;
-                path = Path.Combine(gameDir, "libraries", cls.Path.Replace('/', Path.DirectorySeparatorChar));
             }
-            if (string.IsNullOrEmpty(url)) continue;
-            task.Items.Add(new DownloadItem
+            DownloadItem? item = string.IsNullOrEmpty(url) ? null : new DownloadItem
             {
-                Url = url,
+                Url = url!,
                 Dest = path,
                 DisplayName = "libraries/" + Path.GetFileName(path),
                 Sha1 = sha,
                 ExpectedSize = size,
-            });
+            };
+            entries.Add((path, item));
         }
 
-        if (task.Items.Count > 0)
+        // 逐文件检查：Done/Total 都是真实文件数，明细里带上当前文件，用户能看出到底在查什么
+        var total = entries.Count;
+        var missing = new List<DownloadItem>();
+        var missingCount = 0;
+        var sw = Stopwatch.StartNew();
+        reporter?.Report(0, total, ProgressText.Line("校验库文件", 0, total), force: true);
+        for (var i = 0; i < total; i++)
         {
+            ct.ThrowIfCancellationRequested();
+            var (path, item) = entries[i];
+            if (!File.Exists(path))
+            {
+                missingCount++;
+                if (item is not null) missing.Add(item);
+            }
+            if (i == total - 1 || i % 50 == 0 || sw.ElapsedMilliseconds >= 180)
+            {
+                sw.Restart();
+                reporter?.Report(i + 1, total,
+                    ProgressText.Line("校验库文件", i + 1, total, Path.GetFileName(path) + $"（缺 {missingCount:N0} 个）"));
+            }
+        }
+        Log.Info("LaunchStage", $"libraries 检查完成：共 {total} 个，缺 {missingCount} 个（可下载补齐 {missing.Count} 个）");
+
+        var failed = 0;
+        if (missing.Count > 0 && repair)
+        {
+            var task = _app.Download.CreateTask($"补全库文件：{instance.Name}", instance.LoaderText);
+            task.Items.AddRange(missing);
             DedupeByDest(task);
-            Log.Info("Launch", $"需要补全 {task.Items.Count} 个文件");
+            Log.Info("Launch", $"需要补全 {task.Items.Count} 个库文件");
+            using var link = ct.Register(() => { try { task.Cts.Cancel(); } catch { } });
+            // 校验只占本阶段前一半，补齐占后一半：这样补齐期间进度条仍然在动，不会卡在同一个数字上
+            reporter?.NextStep(2, $"开始补齐 {task.Items.Count:N0} 个库文件…");
+            task.ProgressChangedInternal += t => reporter?.Report(t.CompletedCount, t.Items.Count,
+                ProgressText.Line("补齐库文件", t.CompletedCount, t.Items.Count, t.Current));
             await _app.Downloads.RunAsync(_app.Download, task);
-            if (task.State == DownloadState.Failed)
-                throw new IOException(task.Error ?? "部分文件下载失败");
+            ct.ThrowIfCancellationRequested();
+            failed = task.Items.Count(it => it.State is DownloadState.Failed or DownloadState.Cancelled);
+            if (failed > 0)
+            {
+                warnings.Add($"{failed} 个库文件未能补齐");
+                Log.Warn("Launch", $"{failed} 个库文件补全失败");
+            }
         }
-
-        // 资源对象（分批下载，避免一次加入过多条目）
-        var assetFailures = 0;
-        if (resolved.AssetIndex?.Id is { Length: > 0 } indexId)
+        else if (missingCount > 0)
         {
-            var indexFile = Path.Combine(gameDir, "assets", "indexes", indexId + ".json");
-            if (File.Exists(indexFile))
-                assetFailures = await EnsureAssetsAsync(indexFile, gameDir, ct);
+            warnings.Add($"缺少 {missingCount} 个库文件（设置里已关闭自动校验，未自动补齐）");
         }
 
-        // natives 解压移到 EnsureNativesAsync：它必须无条件执行（含补全失败时），
-        // 而且要和 ResolveNativesDir 选出的目录一致。这里不再重复做。
-
-        // legacy 资源虚拟目录
-        if (resolved.AssetIndex is not null && resolved.AssetIndex.Id is "legacy" or "pre-1.6" or "pre_1.6")
-        {
-            var virtualDir = Path.Combine(gameDir, "assets", "virtual", resolved.AssetIndex.Id!);
-            if (!Directory.Exists(virtualDir) && File.Exists(Path.Combine(gameDir, "assets", "indexes", resolved.AssetIndex.Id + ".json")))
-                await MaterializeLegacyAssetsAsync(Path.Combine(gameDir, "assets", "indexes", resolved.AssetIndex.Id + ".json"), gameDir, virtualDir, ct);
-        }
-
-        // 缺资源不一定拦得住启动（缺的通常是音效/画面细节），但必须让用户知道，
-        // 而不是像以前那样静默吞掉失败，等游戏里出问题再猜。
-        if (assetFailures > 0)
-            throw new IOException($"{assetFailures} 个游戏资源文件下载失败，可在「设置 → 下载」换一个下载源后重新启动补齐");
+        reporter?.Report(total, total, missingCount == 0
+            ? $"库文件完整：{total:N0} 个全部就绪"
+            : $"库文件校验完成：共 {total:N0} 个，缺 {missingCount:N0} 个，已补 {missing.Count - failed:N0} 个", force: true);
+        return (missingCount, failed);
     }
 
-    /// <summary>补齐缺失的资源对象；返回没下成的文件数。</summary>
-    private async Task<int> EnsureAssetsAsync(string indexFile, string gameDir, CancellationToken ct)
+    /// <summary>
+    /// 校验资源索引与 assets 对象（按 hash 去重后逐文件计数），缺失时分批补齐。
+    /// 返回（对象总数，缺失数，补齐失败数）。
+    /// </summary>
+    private async Task<(int Total, int Missing, int Failed)> VerifyAssetsAsync(
+        McInstance instance, ResolvedVersion resolved, string gameDir, bool repair,
+        List<string> warnings, LaunchStageReporter? reporter, CancellationToken ct)
     {
-        AssetIndexFile? index;
-        try
+        var indexId = resolved.AssetIndex?.Id;
+        if (string.IsNullOrEmpty(indexId))
         {
-            // 流必须自己关：DeserializeAsync 不会释放传入的 stream，每次启动漏一个句柄
-            await using var fs = File.OpenRead(indexFile);
-            index = await JsonSerializer.DeserializeAsync<AssetIndexFile>(fs, Json.Options, ct);
+            reporter?.Report(1, 1, "该版本没有资源索引，跳过 assets 校验", force: true);
+            return (0, 0, 0);
         }
-        catch { return 0; }
-        if (index?.Objects is null) return 0;
 
-        var missing = new List<(string Name, AssetIndexFile.AssetObject Obj)>();
+        var indexFile = Path.Combine(gameDir, "assets", "indexes", indexId + ".json");
+
+        // 索引本身缺失时先补索引，否则后面既没法计数也没法判断缺什么
+        if (!File.Exists(indexFile) && repair && resolved.AssetIndex?.Url is { Length: > 0 } indexUrl)
+        {
+            reporter?.Report(0, 1, $"正在下载资源索引 {indexId}.json…", force: true);
+            var task = _app.Download.CreateTask($"资源索引 {indexId}");
+            task.Items.Add(new DownloadItem
+            {
+                Url = indexUrl,
+                Dest = indexFile,
+                DisplayName = indexId + ".json",
+                Sha1 = resolved.AssetIndex.Sha1,
+            });
+            using var link = ct.Register(() => { try { task.Cts.Cancel(); } catch { } });
+            await _app.Downloads.RunAsync(_app.Download, task);
+            ct.ThrowIfCancellationRequested();
+        }
+
+        AssetIndexFile? index = null;
+        if (File.Exists(indexFile))
+        {
+            try
+            {
+                // 流必须自己关：DeserializeAsync 不会释放传入的 stream，每次启动漏一个句柄
+                await using var fs = File.OpenRead(indexFile);
+                index = await JsonSerializer.DeserializeAsync<AssetIndexFile>(fs, Json.Options, ct);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { Log.Warn("Launch", "资源索引读取失败：" + ex.Message); }
+        }
+        if (index?.Objects is null)
+        {
+            warnings.Add($"资源索引 {indexId}.json 缺失或无法读取");
+            reporter?.Report(1, 1, $"资源索引 {indexId} 缺失或无法读取", force: true);
+            return (0, 1, 0);
+        }
+
         var objectsDir = Path.Combine(gameDir, "assets", "objects");
         // 资源索引里多个名字经常指向同一个 hash（音效、字体别名等），
-        // 按 hash 去重，否则同一个对象文件会被多个线程同时写 .qcpart 而失败
+        // 按 hash 去重，否则同一个对象文件会被多个线程同时写 .qcpart 而失败。
+        // 去重时保留第一个「资源名」（minecraft/textures/block/stone.png），明细里直接显示它，
+        // 用户才知道启动器在翻哪一类文件。
         var seenHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var objects = new List<(string Name, AssetIndexFile.AssetObject Obj)>(index.Objects.Count);
         foreach (var (name, obj) in index.Objects)
         {
             if (obj.Hash.Length < 2) continue;
-            if (!seenHashes.Add(obj.Hash)) continue;
-            var dest = Path.Combine(objectsDir, obj.Hash[..2], obj.Hash);
-            if (!File.Exists(dest)) missing.Add((name, obj));
+            if (seenHashes.Add(obj.Hash)) objects.Add((name, obj));
         }
-        if (missing.Count == 0) return 0;
 
-        Log.Info("Launch", $"还缺 {missing.Count} 个游戏资源文件");
-        const int chunk = 500;
-        var failedTotal = 0;
-        for (var i = 0; i < missing.Count; i += chunk)
+        var total = objects.Count;
+        var missing = new List<AssetIndexFile.AssetObject>();
+        var sw = Stopwatch.StartNew();
+        reporter?.Report(0, total,
+            ProgressText.Line("校验资源", 0, total) + $"（索引项 {index.Objects.Count:N0} 个）", force: true);
+        for (var i = 0; i < total; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var task = _app.Download.CreateTask($"下载游戏资源（{i / chunk + 1}/{(missing.Count + chunk - 1) / chunk}）");
-            foreach (var (_, obj) in missing.Skip(i).Take(chunk))
+            var (name, obj) = objects[i];
+            var dest = Path.Combine(objectsDir, obj.Hash[..2], obj.Hash);
+            if (!File.Exists(dest)) missing.Add(obj);
+            if (i == total - 1 || i % 200 == 0 || sw.ElapsedMilliseconds >= 180)
             {
-                var dest = Path.Combine(objectsDir, obj.Hash[..2], obj.Hash);
-                task.Items.Add(new DownloadItem
-                {
-                    Url = $"https://resources.download.minecraft.net/{obj.Hash[..2]}/{obj.Hash}",
-                    Dest = dest,
-                    DisplayName = obj.Hash[..8],
-                    Sha1 = obj.Hash,
-                    ExpectedSize = obj.Size,
-                });
-            }
-            await _app.Downloads.RunAsync(_app.Download, task);
-            var failed = task.Items.Count(it => it.State is DownloadState.Failed or DownloadState.Cancelled);
-            if (failed > 0)
-            {
-                failedTotal += failed;
-                Log.Warn("Launch", $"本批资源有 {failed} 个没下成（总共 {failedTotal}）");
+                sw.Restart();
+                reporter?.Report(i + 1, total,
+                    ProgressText.Line("校验资源", i + 1, total, $"{name}（缺 {missing.Count:N0} 个）"));
             }
         }
+        Log.Info("LaunchStage", $"assets 检查完成：去重后 {total} 个对象，缺 {missing.Count} 个");
 
-        return failedTotal;
+        var failed = 0;
+        if (missing.Count > 0 && repair)
+        {
+            const int chunk = 500;
+            var chunks = (missing.Count + chunk - 1) / chunk;
+            Log.Info("Launch", $"还缺 {missing.Count} 个游戏资源文件，分 {chunks} 批补齐");
+            // 校验只占本阶段前一半，补齐占后一半，补齐期间进度条继续走
+            reporter?.NextStep(2, $"开始补齐 {missing.Count:N0} 个资源对象…");
+            for (var start = 0; start < missing.Count; start += chunk)
+            {
+                ct.ThrowIfCancellationRequested();
+                var task = _app.Download.CreateTask($"下载游戏资源（{start / chunk + 1}/{chunks}）");
+                foreach (var obj in missing.Skip(start).Take(chunk))
+                {
+                    var dest = Path.Combine(objectsDir, obj.Hash[..2], obj.Hash);
+                    task.Items.Add(new DownloadItem
+                    {
+                        Url = $"https://resources.download.minecraft.net/{obj.Hash[..2]}/{obj.Hash}",
+                        Dest = dest,
+                        DisplayName = obj.Hash[..8],
+                        Sha1 = obj.Hash,
+                        ExpectedSize = obj.Size,
+                    });
+                }
+                using var link = ct.Register(() => { try { task.Cts.Cancel(); } catch { } });
+                var baseDone = start;
+                task.ProgressChangedInternal += t => reporter?.Report(baseDone + t.CompletedCount, missing.Count,
+                    ProgressText.Line("补齐资源", baseDone + t.CompletedCount, missing.Count, t.Current));
+                await _app.Downloads.RunAsync(_app.Download, task);
+                var bad = task.Items.Count(it => it.State is DownloadState.Failed or DownloadState.Cancelled);
+                if (bad > 0)
+                {
+                    failed += bad;
+                    Log.Warn("Launch", $"本批资源有 {bad} 个没下成（总共 {failed}）");
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            if (failed > 0) warnings.Add($"{failed} 个资源文件未能补齐");
+        }
+        else if (missing.Count > 0)
+        {
+            warnings.Add($"缺少 {missing.Count} 个资源文件（设置里已关闭自动校验，未自动补齐）");
+        }
+
+        // legacy 资源虚拟目录（老版本才需要，仍然按需生成）
+        if (repair && indexId is "legacy" or "pre-1.6" or "pre_1.6")
+        {
+            var virtualDir = Path.Combine(gameDir, "assets", "virtual", indexId);
+            if (!Directory.Exists(virtualDir))
+                await MaterializeLegacyAssetsAsync(indexFile, gameDir, virtualDir, ct);
+        }
+
+        reporter?.Report(total, total, missing.Count == 0
+            ? $"资源完整：{total:N0} 个对象全部就绪"
+            : $"资源校验完成：共 {total:N0} 个，缺 {missing.Count:N0} 个，已补 {missing.Count - failed:N0} 个", force: true);
+        return (total, missing.Count, failed);
     }
 
     /// <summary>同一个目标路径只保留一条下载项（库列表里同一 artifact 可能被多个条目引用）。</summary>
@@ -1230,4 +1695,11 @@ public sealed class LaunchOptions
     public Account? Account { get; init; }
     public string? ServerAddress { get; init; }
     public string? QuickPlayWorld { get; init; }
+
+    /// <summary>
+    /// 干跑：把版本解析、文件校验、参数拼装完整走一遍，但不 spawn java。
+    /// 只给自检 / 排查用（--launch-probe），正常启动必须为 false。
+    /// 干跑不下载缺失文件、不装 Java、不写 natives，进度上报的是真实检查结果。
+    /// </summary>
+    public bool DryRun { get; init; }
 }

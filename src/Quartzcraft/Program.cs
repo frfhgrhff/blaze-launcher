@@ -10,6 +10,15 @@ public static class Program
     public static void Main(string[] args)
     {
         RemoveDownloadMark();
+
+        // 开发自检入口：--launch-probe <日志文件> [实例名]
+        // 干跑一遍启动流程（解析 + 文件校验，不 spawn java），把真实进度写成日志。见 Services/LaunchProbe.cs。
+        if (args.Contains("--launch-probe"))
+        {
+            Environment.ExitCode = Services.LaunchProbe.RunAsync(args).GetAwaiter().GetResult();
+            return;
+        }
+
         var headless = args.Contains("--headless") || Environment.GetEnvironmentVariable("QC_SMOKE") == "1";
         var passthrough = args.Where(a => a != "--headless").ToArray();
         BuildAvaloniaApp(headless).StartWithClassicDesktopLifetime(passthrough);
