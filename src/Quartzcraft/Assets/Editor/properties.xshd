@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="Properties" extensions=".properties" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="Key" foreground="DarkBlue" />
+  <Color name="Number" foreground="DarkCyan" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Escape" foreground="DarkMagenta" />
+  <Color name="Section" foreground="DarkSlateGray" fontWeight="bold" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet>
+    <Span color="Comment" begin="^[ \t]*[#!]" />
+    <Rule color="Section">^[ \t]*\[[^\]]+\]</Rule>
+    <Rule color="Key">^[ \t]*[^#!\s=:\[\]]+</Rule>
+    <Rule color="Keyword">^[ \t]*(include|include_once)\b</Rule>
+    <Rule color="Escape">\\u[0-9A-Fa-f]{4}|\\.</Rule>
+    <Rule color="Number">\b[-+]?\d+(\.\d+)?\b</Rule>
+    <Rule color="Punctuation">[=:]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

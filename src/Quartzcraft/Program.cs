@@ -12,7 +12,19 @@ public static class Program
         RemoveDownloadMark();
         var headless = args.Contains("--headless") || Environment.GetEnvironmentVariable("QC_SMOKE") == "1";
         var passthrough = args.Where(a => a != "--headless").ToArray();
-        BuildAvaloniaApp(headless).StartWithClassicDesktopLifetime(passthrough);
+
+        var builder = BuildAvaloniaApp(headless);
+
+        // 文件编辑器的独立入口：--editor-selftest <out> / --editor-shot <png>。
+        // 它们不需要接线侧栏导航，自己开一个窗口装 FileEditorPage，跑完就关掉程序。
+        if (Views.Pages.FileEditorPage.ParseDevArgs(args) is { } devRequest)
+        {
+            builder = builder.AfterSetup(appBuilder => Avalonia.Threading.Dispatcher.UIThread.Post(
+                () => _ = Views.Pages.FileEditorPage.RunDevAsync(devRequest),
+                Avalonia.Threading.DispatcherPriority.Background));
+        }
+
+        builder.StartWithClassicDesktopLifetime(passthrough);
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
