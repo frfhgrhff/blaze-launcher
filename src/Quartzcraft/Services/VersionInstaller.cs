@@ -55,6 +55,7 @@ public sealed class VersionInstaller
 
     public async Task<string> InstallVanillaAsync(InstallRequest request, Action<string>? log = null, CancellationToken ct = default)
     {
+        var totalSw = System.Diagnostics.Stopwatch.StartNew();
         log?.Invoke("获取版本清单…");
         var manifest = await _app.Game.LoadManifestAsync(false, ct);
         var entry = manifest.Versions?.FirstOrDefault(v => v.Id == request.McVersion)
@@ -68,18 +69,24 @@ public sealed class VersionInstaller
         await File.WriteAllTextAsync(Path.Combine(dir, entry.Id + ".json"), jsonText, ct);
 
         // 下载客户端 jar
+        string? clientSha = null;
+        long clientSize = 0;
+        var jarPath = Path.Combine(dir, entry.Id + ".jar");
         using var doc = System.Text.Json.JsonDocument.Parse(jsonText);
         if (doc.RootElement.TryGetProperty("downloads", out var downloads) && downloads.TryGetProperty("client", out var client))
         {
             var url = client.GetProperty("url").GetString()!;
-            var sha = client.TryGetProperty("sha1", out var s) ? s.GetString() : null;
-            var jarPath = Path.Combine(dir, entry.Id + ".jar");
-            if (!File.Exists(jarPath) || (sha is not null && !await DownloadService.VerifySha1Async(jarPath, sha, ct)))
+            clientSha = client.TryGetProperty("sha1", out var s) ? s.GetString() : null;
+            clientSize = client.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var size) ? size : 0;
+            var needJar = !File.Exists(jarPath)
+                          || (clientSize > 0 && new FileInfo(jarPath).Length != clientSize)
+                          || (clientSha is not null && !await DownloadService.VerifySha1Async(jarPath, clientSha, ct));
+            if (needJar)
             {
                 log?.Invoke($"下载 {entry.Id}.jar…");
                 await _app.Downloads.DownloadSingleAsync(_app.Download, new DownloadItem
                 {
-                    Url = url, Dest = jarPath, DisplayName = entry.Id + ".jar", Sha1 = sha,
+                    Url = url, Dest = jarPath, DisplayName = entry.Id + ".jar", Sha1 = clientSha, ExpectedSize = clientSize > 0 ? clientSize : null,
                 }, $"下载 {entry.Id} 客户端");
             }
         }
@@ -90,16 +97,199 @@ public sealed class VersionInstaller
             var instance = new McInstance { Name = entry.Id, GameDir = request.GameDir };
             var resolved = await _app.Game.ResolveAsync(instance, ct);
             log?.Invoke("校验游戏文件…");
-            await _app.Launch.EnsureGameFilesAsync(instance, resolved, request.GameDir, ct);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            await EnsureFilesFastAsync(request.GameDir, resolved, jarPath, clientSha, clientSize, log, ct);
+            log?.Invoke($"文件补全完成，用时 {sw.Elapsed.TotalSeconds:F1}s");
         }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             log?.Invoke($"文件校验失败：{ex.Message}");
             Log.Warn("Install", $"游戏文件预校验失败：{ex.Message}");
         }
 
-        log?.Invoke("安装完成");
+        log?.Invoke($"安装完成，总用时 {totalSw.Elapsed.TotalSeconds:F1}s");
         return await CreateNamedVariantAsync(request, entry.Id, log, ct);
+    }
+
+    /// <summary>
+    /// 版本文件补全（libraries + 资源对象 + 客户端 jar）。
+    ///
+    /// 与旧的串行补全相比：
+    ///   * libraries / assets 各作为「一个任务」并发下发，32 路并发，不再每 500 个文件 await 一轮；
+    ///   * 已存在的文件先按大小筛掉（毫秒级 stat），大小对得上就不开连接，更不做全量哈希；
+    ///   * 单个大文件（客户端 jar）走分片并发，小文件走单流，由 FastHttp 自动判断；
+    ///   * 补全失败会明确抛出并计数，不会静默吞掉。
+    /// </summary>
+    private async Task EnsureFilesFastAsync(string gameDir, ResolvedVersion resolved, string? clientJarPath,
+        string? clientSha, long clientSize, Action<string>? log, CancellationToken ct)
+    {
+        // 1.6 之前的 legacy 资源需要生成 virtual 目录，交给原实现处理
+        if (resolved.AssetIndex?.Id is "legacy" or "pre-1.6" or "pre_1.6")
+        {
+            var inst = new McInstance { Name = resolved.Id, GameDir = gameDir };
+            await _app.Launch.EnsureGameFilesAsync(inst, resolved, gameDir, ct);
+            return;
+        }
+
+        var task = _app.Download.CreateTask($"补全游戏文件：{resolved.Id}");
+        task.MaxConcurrency = 32;
+
+        if (clientJarPath is not null &&
+            (!File.Exists(clientJarPath) || (clientSize > 0 && new FileInfo(clientJarPath).Length != clientSize)))
+        {
+            var info = resolved.ClientDownloads is not null && resolved.ClientDownloads.TryGetValue("client", out var c) ? c : null;
+            if (info?.Url is { Length: > 0 })
+                task.Items.Add(new DownloadItem
+                {
+                    Url = info.Url, Dest = clientJarPath, DisplayName = Path.GetFileName(clientJarPath),
+                    Sha1 = clientSha, ExpectedSize = clientSize > 0 ? clientSize : null,
+                });
+        }
+
+        if (resolved.AssetIndex is { Id.Length: > 0, Url.Length: > 0 } index)
+        {
+            var indexDest = Path.Combine(gameDir, "assets", "indexes", index.Id + ".json");
+            if (!File.Exists(indexDest))
+                task.Items.Add(new DownloadItem
+                {
+                    Url = index.Url!, Dest = indexDest, DisplayName = $"资源索引 {index.Id}", Sha1 = index.Sha1,
+                    ExpectedSize = index.Size > 0 ? index.Size : null,
+                });
+        }
+
+        var libsMissing = 0;
+        var libsSkipped = 0;
+        foreach (var lib in resolved.Libraries)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!TryLibraryDownload(gameDir, lib, out var path, out var url, out var sha, out var size)) continue;
+            if (File.Exists(path))
+            {
+                // 快速跳过：大小能对上就认为完整，不在安装阶段做全量 SHA1（几千个小文件会拖慢几十秒）
+                var len = 0L;
+                try { len = new FileInfo(path).Length; } catch { }
+                if (size <= 0 || len == size) { libsSkipped++; continue; }
+            }
+            if (string.IsNullOrEmpty(url)) continue;
+            task.Items.Add(new DownloadItem
+            {
+                Url = url, Dest = path, DisplayName = "libraries/" + Path.GetFileName(path),
+                Sha1 = sha, ExpectedSize = size > 0 ? size : null,
+            });
+            libsMissing++;
+        }
+
+        if (task.Items.Count > 0)
+        {
+            LaunchService.DedupeByDest(task);
+            Log.Info("Install", $"补全 {task.Items.Count} 个文件（库缺失 {libsMissing}，已跳过 {libsSkipped}），32 路并发");
+            await _app.Downloads.RunWithRetryAsync(_app.Download, task, retries: 2, log);
+            if (task.State == DownloadState.Failed)
+                throw new IOException(task.Error ?? "部分文件下载失败");
+        }
+        else
+        {
+            Log.Info("Install", $"版本文件已齐全，跳过 {libsSkipped} 个库文件");
+        }
+
+        // 资源对象：一次性并发下发，缺多少下多少
+        if (resolved.AssetIndex?.Id is { Length: > 0 } indexId)
+        {
+            var indexFile = Path.Combine(gameDir, "assets", "indexes", indexId + ".json");
+            if (!File.Exists(indexFile)) return;
+
+            var missing = await CollectMissingAssetsAsync(indexFile, gameDir, ct);
+            if (missing.Count == 0)
+            {
+                log?.Invoke("游戏资源已齐全，跳过下载");
+                return;
+            }
+
+            log?.Invoke($"下载 {missing.Count} 个游戏资源…");
+            var at = _app.Download.CreateTask($"下载游戏资源（{missing.Count} 个）");
+            at.MaxConcurrency = 32;
+            foreach (var m in missing)
+                at.Items.Add(new DownloadItem
+                {
+                    Url = $"https://resources.download.minecraft.net/{m.Hash[..2]}/{m.Hash}",
+                    Dest = Path.Combine(gameDir, "assets", "objects", m.Hash[..2], m.Hash),
+                    DisplayName = m.Hash[..8], Sha1 = m.Hash, ExpectedSize = m.Size,
+                });
+
+            await _app.Downloads.RunWithRetryAsync(_app.Download, at, retries: 2, log);
+            var failed = at.Items.Count(i => i.State is DownloadState.Failed or DownloadState.Cancelled);
+            if (failed > 0)
+                throw new IOException($"{failed} 个游戏资源文件下载失败，可在「设置 → 下载」换源后重试");
+        }
+    }
+
+    private sealed record MissingAsset(string Hash, long Size);
+
+    private static async Task<List<MissingAsset>> CollectMissingAssetsAsync(string indexFile, string gameDir, CancellationToken ct)
+    {
+        AssetIndexFile? index;
+        try
+        {
+            await using var fs = File.OpenRead(indexFile);
+            index = await System.Text.Json.JsonSerializer.DeserializeAsync<AssetIndexFile>(fs, Json.Options, ct);
+        }
+        catch { return new(); }
+        if (index?.Objects is null) return new();
+
+        var objectsDir = Path.Combine(gameDir, "assets", "objects");
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var missing = new List<MissingAsset>();
+        foreach (var (_, obj) in index.Objects)
+        {
+            if (obj.Hash.Length < 2) continue;
+            if (!seen.Add(obj.Hash)) continue;      // 多个别名指向同一个对象，只下一次
+            var dest = Path.Combine(objectsDir, obj.Hash[..2], obj.Hash);
+            if (File.Exists(dest))
+            {
+                try { if (new FileInfo(dest).Length == obj.Size) continue; } catch { }
+            }
+            missing.Add(new MissingAsset(obj.Hash, obj.Size));
+        }
+        return missing;
+    }
+
+    /// <summary>库条目 → 本地路径与下载信息（含 natives 分类器）。</summary>
+    private static bool TryLibraryDownload(string gameDir, MinecraftLibrary lib, out string path,
+        out string? url, out string? sha, out long size)
+    {
+        path = ""; url = null; sha = null; size = 0;
+
+        string? local;
+        if (lib.Downloads?.Artifact?.Path is { Length: > 0 } p)
+            local = Path.Combine(gameDir, "libraries", p.Replace('/', Path.DirectorySeparatorChar));
+        else if (lib.Downloads?.Classifiers is not null && lib.Natives is not null &&
+                 lib.Natives.TryGetValue(GameService.PlatformName, out var key) &&
+                 lib.Downloads.Classifiers.TryGetValue(key, out var nativeCls) && nativeCls.Path is { Length: > 0 })
+            local = Path.Combine(gameDir, "libraries", nativeCls.Path.Replace('/', Path.DirectorySeparatorChar));
+        else
+        {
+            var parts = lib.Name.Split(':');
+            if (parts.Length < 3) return false;
+            var classifier = parts.Length > 3 ? parts[3] : null;
+            var ext = parts.Length > 4 ? parts[4] : "jar";
+            var file = classifier is null ? $"{parts[1]}-{parts[2]}.{ext}" : $"{parts[1]}-{parts[2]}-{classifier}.{ext}";
+            local = Path.Combine(gameDir, "libraries", parts[0].Replace('.', '/'), parts[1], parts[2], file);
+        }
+        if (string.IsNullOrEmpty(local)) return false;
+        path = local;
+
+        if (lib.Natives is not null && lib.Downloads?.Classifiers is not null &&
+            lib.Natives.TryGetValue(GameService.PlatformName, out var nk) &&
+            lib.Downloads.Classifiers.TryGetValue(nk, out var cls))
+        {
+            url = cls.Url; sha = cls.Sha1; size = cls.Size;
+            return !string.IsNullOrEmpty(url);
+        }
+        var art = lib.Downloads?.Artifact;
+        if (art is null) return false;
+        url = art.Url; sha = art.Sha1; size = art.Size;
+        return !string.IsNullOrEmpty(url);
     }
 
     /// <summary>

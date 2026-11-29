@@ -23,6 +23,9 @@ public sealed class DownloadItem : ObservableObject
     private DownloadState _state = DownloadState.Waiting;
     private string? _error;
     private double _speed;
+    private int _segments;
+    private int _connections;
+    private string? _mirror;
 
     public string Id { get; } = Guid.NewGuid().ToString("N");
     public string Url { get; set; } = "";
@@ -41,6 +44,15 @@ public sealed class DownloadItem : ObservableObject
     public string? Error { get => _error; set { _error = value; OnPropertyChanged(); } }
     public double Percent => Total > 0 ? Math.Clamp(Received * 100.0 / Total, 0, 100) : 0;
 
+    /// <summary>当前还在跑的分段数（单流下载为 1）。</summary>
+    public int Segments { get => _segments; set { if (_segments == value) return; _segments = value; OnPropertyChanged(); } }
+
+    /// <summary>当前实际使用的连接数。</summary>
+    public int Connections { get => _connections; set { if (_connections == value) return; _connections = value; OnPropertyChanged(); } }
+
+    /// <summary>镜像竞速后实际在用的主机名。</summary>
+    public string? Mirror { get => _mirror; set { if (_mirror == value) return; _mirror = value; OnPropertyChanged(); } }
+
     public override string ToString() => $"{DisplayName} ({State})";
 }
 
@@ -56,6 +68,7 @@ public sealed class DownloadTask : ObservableObject
     private string _current = "";
     private DateTime _started = DateTime.Now;
     private string? _error;
+    private readonly List<double> _speedHistory = new();
 
     public string Id { get; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
@@ -67,6 +80,9 @@ public sealed class DownloadTask : ObservableObject
     public CancellationToken PauseToken => _pauseCts.Token;
     public DateTime CreatedAt { get; } = DateTime.Now;
 
+    /// <summary>本任务同时下载的文件数上限；0/未设时用设置里的全局线程数。</summary>
+    public int MaxConcurrency { get; set; }
+
     public long Received { get => _received; set { _received = value; OnPropertyChanged(); } }
     public long Total { get => _total; set { _total = value; OnPropertyChanged(); OnPropertyChanged(nameof(Percent)); } }
     public double Speed { get => _speed; set { _speed = value; OnPropertyChanged(); } }
@@ -74,11 +90,44 @@ public sealed class DownloadTask : ObservableObject
     public string Current { get => _current; set { _current = value; OnPropertyChanged(); } }
     public string? Error { get => _error; set { _error = value; OnPropertyChanged(); } }
     public DateTime Started { get => _started; set { _started = value; OnPropertyChanged(); } }
+    public DateTime? FinishedAt { get; set; }
 
     public double Percent => Total > 0 ? Math.Clamp(Received * 100.0 / Total, 0, 100) : (State == DownloadState.Completed ? 100 : 0);
     public int CompletedCount => Items.Count(i => i.State == DownloadState.Completed);
     public bool IsFinished => State is DownloadState.Completed or DownloadState.Failed or DownloadState.Cancelled;
     public TimeSpan Eta => Speed > 1024 && Total > Received ? TimeSpan.FromSeconds((Total - Received) / Speed) : TimeSpan.Zero;
+
+    /// <summary>当前活跃连接数（各文件分片连接之和）。</summary>
+    public int ActiveConnections => Items.Where(i => i.State == DownloadState.Running).Sum(i => i.Connections);
+
+    /// <summary>当前活跃分段数。</summary>
+    public int ActiveSegments => Items.Where(i => i.State == DownloadState.Running).Sum(i => i.Segments);
+
+    /// <summary>本次任务的平均速度（字节/秒），用于任务列表里给出实测值。</summary>
+    public double AverageSpeed
+    {
+        get
+        {
+            var end = FinishedAt ?? DateTime.Now;
+            var seconds = Math.Max(0.001, (end - Started).TotalSeconds);
+            return Received / seconds;
+        }
+    }
+
+    /// <summary>把当前速度（MB/s）记入曲线，最多保留 120 个采样点（约 30 秒）。</summary>
+    public void PushSpeed(double bytesPerSecond)
+    {
+        lock (_speedHistory)
+        {
+            _speedHistory.Add(Math.Max(0, bytesPerSecond) / 1024.0 / 1024.0);
+            if (_speedHistory.Count > 120) _speedHistory.RemoveRange(0, _speedHistory.Count - 120);
+        }
+    }
+
+    public double[] SpeedSnapshot()
+    {
+        lock (_speedHistory) return _speedHistory.ToArray();
+    }
     public string StateText => State switch
     {
         DownloadState.Waiting => "等待中",
@@ -129,13 +178,13 @@ public sealed class DownloadTask : ObservableObject
 
 public sealed class DownloadService
 {
-    private static readonly HttpClient SharedHttp = CreateHttpClient();
+    private static readonly HttpClient SharedHttp = FastHttp.Http;
     private readonly string _source;
     private int _threads;
 
     /// <summary>单个连接多久没收到数据就判定为停滞（镜像站常见）。</summary>
     private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(45);
-    private readonly double _speedLimit;
+    private double _speedLimitMb;
 
     /// <summary>并发下载线程数。设置页拖滑杆会实时改这里，不用重启启动器。</summary>
     public int Threads
@@ -144,36 +193,38 @@ public sealed class DownloadService
         set => _threads = Math.Clamp(value, 1, 256);
     }
 
+    /// <summary>
+    /// 全局限速（MB/s，0 = 不限）。令牌桶是进程级共享的，
+    /// 16 条分片连接加起来也只能拿到这个额度，不会被并发绕过。
+    /// </summary>
+    public double SpeedLimitMb
+    {
+        get => _speedLimitMb;
+        set
+        {
+            _speedLimitMb = Math.Max(0, value);
+            FastHttp.Limiter.SetLimit(_speedLimitMb);
+        }
+    }
+
     public DownloadService(string source = "auto", int threads = 85, double speedLimitMb = 0)
     {
         _source = source;
         Threads = threads;
-        _speedLimit = speedLimitMb;
+        SpeedLimitMb = speedLimitMb;
     }
 
     public static HttpClient Http => SharedHttp;
-
-    [SuppressMessage("Reliability", "CA2000", Justification = "SocketsHttpHandler 的所有权交给 HttpClient，由它的 Dispose 释放。")]
-    private static HttpClient CreateHttpClient()
-    {
-        var handler = new SocketsHttpHandler
-        {
-            AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(20),
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
-            MaxConnectionsPerServer = 256,
-            AllowAutoRedirect = true,
-        };
-        var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.UserAgent.Clear();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("QuartzcraftLauncher/1.0 (C# Avalonia)");
-        return client;
-    }
 
     public DownloadTask CreateTask(string name, string? detail = null) => new() { Name = name, Detail = detail };
 
     // ------------------------------------------------------------------ 镜像处理
 
+    /// <summary>
+    /// 展开候选源：官方 + 国内镜像（BMCLAPI / MCIM 文件 CDN）。
+    /// "auto" 把镜像一起放进来，由分片引擎探测竞速选最快的；
+    /// 单流兜底仍按「官方 → 镜像」顺序依次尝试。
+    /// </summary>
     public IEnumerable<string> ExpandUrls(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) yield break;
@@ -181,29 +232,17 @@ public sealed class DownloadService
         try
         {
             var uri = new Uri(url);
-            if (_source == "mirror" || _source == "auto")
+            var mirrored = _source is "auto" or "mirror" or "thirdparty" ? MirrorUrl(uri) : null;
+            if (mirrored is not null && _source is "mirror" or "thirdparty")
             {
-                // Mojang 资源走国内镜像（仅在启用镜像时）
-                if (uri.Host is "libraries.minecraft.net" or "resources.download.minecraft.net" or "piston-data.mojang.com" or "launcher.mojang.com" or "piston-meta.mojang.com")
-                {
-                    var mirrored = _source == "mirror" ? MirrorUrl(uri) : null;
-                    if (mirrored is null && _source == "auto")
-                    {
-                        list.Add(url);
-                    }
-                    else if (mirrored is not null && _source == "mirror")
-                    {
-                        list.Add(mirrored);
-                        list.Add(url);
-                    }
-                    else
-                    {
-                        list.Add(url);
-                    }
-                }
-                else list.Add(url);
+                list.Add(mirrored);
+                list.Add(url);
             }
-            else list.Add(url);
+            else
+            {
+                list.Add(url);
+                if (mirrored is not null) list.Add(mirrored);
+            }
         }
         catch
         {
@@ -212,7 +251,7 @@ public sealed class DownloadService
         foreach (var u in list) if (!string.IsNullOrWhiteSpace(u)) yield return u;
     }
 
-    private static string MirrorUrl(Uri uri)
+    private static string? MirrorUrl(Uri uri)
     {
         if (uri.Host == "libraries.minecraft.net")
             return $"https://bmclapi2.bangbang93.com/maven{uri.PathAndQuery}";
@@ -220,7 +259,14 @@ public sealed class DownloadService
             return $"https://bmclapi2.bangbang93.com/assets{uri.PathAndQuery}";
         if (uri.Host.StartsWith("piston-", StringComparison.Ordinal) || uri.Host == "launcher.mojang.com")
             return $"https://bmclapi2.bangbang93.com{uri.PathAndQuery}";
-        return null!;
+        // Modrinth CDN：MCIM 提供同构文件路径（/data/{项目}/versions/{版本}/{文件名}）
+        if (uri.Host is "cdn.modrinth.com" or "cdn-raw.modrinth.com")
+        {
+            var seg = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (seg.Length >= 5 && seg[0] == "data" && seg[2] == "versions")
+                return $"https://mod.mcimirror.top/data/{seg[1]}/versions/{seg[3]}/{seg[4]}";
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ 单文件下载
@@ -287,6 +333,35 @@ public sealed class DownloadService
         var partial = item.Dest + ".qcpart";
         Exception? last = null;
 
+        // ---- 1) 分片并发 + 镜像竞速（大文件才走；小文件/不支持 Range 返回 NotApplicable）
+        try
+        {
+            var outcome = await FastHttp.TrySegmentedDownloadAsync(item, urls, onProgress, ct);
+            if (outcome == SegmentedOutcome.Completed)
+            {
+                if (await FinishPartAsync(item, partial, ct)) return;
+                last = new IOException("文件大小或校验值不符");
+            }
+            else if (outcome == SegmentedOutcome.Failed)
+            {
+                // 分段全挂：预分配的空洞文件不能当单流残片用，清掉从头下
+                FastHttp.CleanPart(partial);
+                last = new IOException("分片下载失败");
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            item.State = DownloadState.Cancelled;
+            throw;
+        }
+        catch (Exception ex)
+        {
+            last = ex;
+            FastHttp.CleanPart(partial);
+            Log.Warn("Download", $"{Path.GetFileName(item.Dest)} 分片下载异常：{ex.Message}");
+        }
+
+        // ---- 2) 兜底：按镜像顺序单流下载（有界重试）
         foreach (var url in urls)
         {
             try
@@ -294,27 +369,9 @@ public sealed class DownloadService
                 item.State = DownloadState.Running;
                 var ok = await TryDownloadWithRetryAsync(url, item, partial, onProgress, ct);
                 if (!ok) continue;
-                // 大小先对一遍：有些源会「正常结束」但只给了半个文件，
-                // 没带 SHA1 的条目就会把残缺文件当成功写进去。
-                if (item.ExpectedSize is > 0 && new FileInfo(partial).Length != item.ExpectedSize)
-                {
-                    var actual = new FileInfo(partial).Length;
-                    last = new IOException($"文件大小不符（期望 {item.ExpectedSize}，实际 {actual}）");
-                    Log.Warn("Download", $"{Path.GetFileName(item.Dest)} 大小不符，换下一个源");
-                    File.Delete(partial);
-                    continue;
-                }
-                if (!string.IsNullOrEmpty(item.Sha1) && !await VerifySha1Async(partial, item.Sha1, ct))
-                {
-                    Log.Warn("Download", $"SHA1 校验失败，重试：{Path.GetFileName(item.Dest)}");
-                    last = new IOException("文件校验失败");
-                    File.Delete(partial);
-                    continue;
-                }
-                if (File.Exists(item.Dest)) File.Delete(item.Dest);
-                File.Move(partial, item.Dest);
-                item.State = DownloadState.Completed;
-                return;
+                if (await FinishPartAsync(item, partial, ct)) return;
+                last = new IOException("文件大小或校验值不符");
+                Log.Warn("Download", $"{Path.GetFileName(item.Dest)} 校验未通过，换下一个源");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -331,6 +388,38 @@ public sealed class DownloadService
         item.State = DownloadState.Failed;
         item.Error = last?.Message ?? "所有下载源均不可用";
         throw new IOException($"下载失败：{item.DisplayName}（{item.Error}）", last);
+    }
+
+    /// <summary>校验 .qcpart 并转正；校验不过会把它连同分段状态一起删掉。</summary>
+    private static async Task<bool> FinishPartAsync(DownloadItem item, string partial, CancellationToken ct)
+    {
+        if (!File.Exists(partial)) return false;
+
+        // 大小先对一遍：有些源会「正常结束」但只给了半个文件，
+        // 没带 SHA1 的条目就会把残缺文件当成功写进去。
+        if (item.ExpectedSize is > 0 && new FileInfo(partial).Length != item.ExpectedSize)
+        {
+            var actual = new FileInfo(partial).Length;
+            Log.Warn("Download", $"{Path.GetFileName(item.Dest)} 大小不符（期望 {item.ExpectedSize}，实际 {actual}），换源");
+            FastHttp.CleanPart(partial);
+            return false;
+        }
+        if (!string.IsNullOrEmpty(item.Sha1) && !await VerifySha1Async(partial, item.Sha1, ct))
+        {
+            Log.Warn("Download", $"SHA1 校验失败，换源：{Path.GetFileName(item.Dest)}");
+            FastHttp.CleanPart(partial);
+            return false;
+        }
+        if (File.Exists(item.Dest)) File.Delete(item.Dest);
+        File.Move(partial, item.Dest);
+        try { var side = FastHttp.SidecarPath(partial); if (File.Exists(side)) File.Delete(side); } catch { }
+        item.State = DownloadState.Completed;
+        item.Segments = 0;
+        item.Connections = 0;
+        item.Speed = 0;
+        item.Received = new FileInfo(item.Dest).Length;
+        item.Total = item.Received;
+        return true;
     }
 
     /// <summary>目标文件被别的进程占用（例如同时开了两个启动器）时，短暂等待后重试。</summary>
@@ -405,13 +494,18 @@ public sealed class DownloadService
         }
         item.Total = total;
         await using var input = await response.Content.ReadAsStreamAsync(ct);
-        await using var output = new FileStream(partial, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous);
+        // 1MB 缓冲：小包直写磁盘会把 IOPS 打满（机械盘尤其明显），攒大块再落盘。
+        await using var output = new FileStream(partial, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, FileOptions.Asynchronous);
 
-        var buffer = new byte[1 << 16];
+        var buffer = new byte[256 * 1024];
         long received = existing;
         item.Received = received;
+        item.Segments = 1;
+        item.Connections = 1;
+        item.Mirror ??= new Uri(url).Host;
         var sw = Stopwatch.StartNew();
         var lastReport = 0L;
+        var speedWindow = new SpeedWindow(1.0);
 
         // 停滞看门狗：镜像站经常连上之后不发数据，没有这个会在界面上「假死」很久。
         using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -430,20 +524,15 @@ public sealed class DownloadService
                 throw new IOException($"连接停滞超过 {StallTimeout.TotalSeconds:F0} 秒（已下载 {received} 字节），已切换下载源");
             }
             if (n == 0) break;
+            // 全局限速：单流也走同一个令牌桶，否则并发一开限速就形同虚设
+            await FastHttp.Limiter.AcquireAsync(n, ct);
             await output.WriteAsync(buffer.AsMemory(0, n), ct);
             received += n;
             item.Received = received;
-            if (_speedLimit > 0)
-            {
-                var expectedMs = (received - existing) / (_speedLimit * 1024 * 1024) * 1000.0;
-                if (sw.Elapsed.TotalMilliseconds < expectedMs)
-                    await Task.Delay(TimeSpan.FromMilliseconds(expectedMs - sw.Elapsed.TotalMilliseconds), ct);
-            }
             if (sw.ElapsedMilliseconds - lastReport > 200)
             {
                 lastReport = sw.ElapsedMilliseconds;
-                var speed = (received - existing) / Math.Max(sw.Elapsed.TotalSeconds, 0.001);
-                item.Speed = speed;
+                item.Speed = speedWindow.Sample(received);
                 await onProgress(received, total);
             }
         }
@@ -492,22 +581,33 @@ public sealed class DownloadService
         if (task.Total <= 0) task.Total = task.Items.Count;
 
         var failed = new List<DownloadItem>();
-        using var sem = new SemaphoreSlim(_threads);
+        var concurrency = Math.Clamp(task.MaxConcurrency > 0 ? task.MaxConcurrency : _threads, 1, 256);
+        using var sem = new SemaphoreSlim(concurrency);
         var stopwatch = Stopwatch.StartNew();
         using var pumpCts = new CancellationTokenSource();
 
+        // DNS / TLS 预热：正式开工前先把各主机名的连接握好，第一个文件不用再等 1~3 秒
+        FastHttp.Prewarm(task.Items.Select(i => i.Url));
+
         var pump = Task.Run(async () =>
         {
+            var speed = new SpeedWindow(1.0);
             while (!pumpCts.IsCancellationRequested)
             {
-                task.Received = task.Items.Sum(i => i.Received);
+                var received = task.Items.Sum(i => i.Received);
+                task.Received = received;
                 var total = task.Items.Sum(i => i.Total > 0 ? i.Total : (i.ExpectedSize ?? 0));
                 if (total > 0) task.Total = total;
-                task.Speed = task.Items.Sum(i => i.Speed);
+
+                // 最近 1 秒的字节差：各连接自报速度会有相位差，加起来会跳；
+                // 统一由任务口径采样，曲线和 ETA 才可信。
+                task.Speed = speed.Sample(received);
+                task.PushSpeed(task.Speed);
+
                 var running = task.Items.FirstOrDefault(i => i.State == DownloadState.Running);
                 if (running is not null) task.Current = running.DisplayName;
                 task.Notify();
-                try { await Task.Delay(250, pumpCts.Token); } catch { break; }
+                try { await Task.Delay(200, pumpCts.Token); } catch { break; }
             }
         });
 
@@ -559,11 +659,14 @@ public sealed class DownloadService
                 : ct.IsCancellationRequested ? DownloadState.Cancelled
                 : DownloadState.Completed;
             if (failed.Count > 0) task.Error = $"{failed.Count} 个文件下载失败";
-            Log.Info("Download", $"任务「{task.Name}」完成：{task.CompletedCount}/{task.Items.Count}，用时 {stopwatch.Elapsed:mm\\:ss}");
+            task.FinishedAt = DateTime.Now;
+            Log.Info("Download", $"任务「{task.Name}」完成：{task.CompletedCount}/{task.Items.Count}，" +
+                                 $"用时 {stopwatch.Elapsed:mm\\:ss}，平均 {task.AverageSpeed / 1024 / 1024:F2} MB/s");
         }
         catch (OperationCanceledException)
         {
             task.State = DownloadState.Cancelled;
+            task.FinishedAt = DateTime.Now;
         }
         finally
         {
@@ -572,6 +675,69 @@ public sealed class DownloadService
             task.Speed = 0;
             task.Notify();
         }
+    }
+
+    // ------------------------------------------------------------------ 通用下载器辅助
+
+    /// <summary>直链探测结果：推导出来的文件名 + 服务器声明的字节数（未知为 0）。</summary>
+    public sealed record RemoteFile(string Name, long Size);
+
+    /// <summary>
+    /// 给「链接下载」用：一次 HEAD 同时拿到文件名与大小。
+    ///
+    /// 文件名优先取 Content-Disposition，其次 URL 最后一段（已解码），再不行按主机名兜底。
+    /// 大小拿到后写进 DownloadItem.ExpectedSize，后面的分片判定就少一次往返，
+    /// 进度条也不会先显示「0 / 0」再跳。
+    /// </summary>
+    public static async Task<RemoteFile> InspectAsync(string url, CancellationToken ct = default)
+    {
+        string? name = null;
+        long size = 0;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Head, url);
+            req.Headers.ExpectContinue = false;
+            using var resp = await SharedHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (resp.IsSuccessStatusCode)
+            {
+                size = resp.Content.Headers.ContentLength ?? 0;
+                var cd = resp.Content.Headers.ContentDisposition;
+                name = cd?.FileNameStar ?? cd?.FileName;
+                if (!string.IsNullOrEmpty(name)) name = name!.Trim('"', ' ');
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { }
+
+        if (string.IsNullOrWhiteSpace(name)) name = NameFromUrl(url);
+        return new RemoteFile(SanitizeFileName(name!), size);
+    }
+
+    /// <summary>从 URL 抠文件名：/a/b/iris-fabric-1.8.14.jar → iris-fabric-1.8.14.jar。</summary>
+    public static string NameFromUrl(string url)
+    {
+        try
+        {
+            var uri = new Uri(url);
+            var last = uri.AbsolutePath.TrimEnd('/').Split('/').LastOrDefault();
+            if (!string.IsNullOrWhiteSpace(last) && last.Contains('.'))
+                return Uri.UnescapeDataString(last);
+            return (string.IsNullOrWhiteSpace(uri.Host) ? "download" : uri.Host) + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".bin";
+        }
+        catch
+        {
+            return "download-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".bin";
+        }
+    }
+
+    public static string SanitizeFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var chars = name.Select(c => invalid.Contains(c) ? '_' : c).ToArray();
+        var clean = new string(chars).Trim().Trim('.');
+        if (clean.Length == 0) clean = "download.bin";
+        if (clean.Length > 160) clean = clean[..160];
+        return clean;
     }
 
     /// <summary>下载到内存（用于小文件，如版本清单）。</summary>
@@ -584,11 +750,16 @@ public sealed class DownloadService
             {
                 try
                 {
-                    using var resp = await SharedHttp.GetAsync(u, ct);
+                    // 共享 HttpClient 没有整体超时（大文件要能一直下），JSON 这种小请求单独设上限，
+                    // 免得不回包的镜像把安装流程永远挂住。
+                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    attempt.CancelAfter(TimeSpan.FromSeconds(30));
+                    using var resp = await SharedHttp.GetAsync(u, attempt.Token);
                     resp.EnsureSuccessStatusCode();
-                    return await resp.Content.ReadAsStringAsync(ct);
+                    return await resp.Content.ReadAsStringAsync(attempt.Token);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
                 {
                     last = ex;
                     await Task.Delay(400 * (i + 1), ct);
@@ -607,11 +778,14 @@ public sealed class DownloadService
             {
                 try
                 {
-                    using var resp = await SharedHttp.GetAsync(u, ct);
+                    using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    attempt.CancelAfter(TimeSpan.FromSeconds(30));
+                    using var resp = await SharedHttp.GetAsync(u, attempt.Token);
                     resp.EnsureSuccessStatusCode();
-                    return await resp.Content.ReadAsByteArrayAsync(ct);
+                    return await resp.Content.ReadAsByteArrayAsync(attempt.Token);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
                 {
                     last = ex;
                     await Task.Delay(400 * (i + 1), ct);

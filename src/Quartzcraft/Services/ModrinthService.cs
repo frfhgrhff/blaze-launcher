@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -16,15 +16,24 @@ namespace Quartzcraft.Services;
 /// <summary>Modrinth 资源搜索与安装（公开 API，无需 Key）。用于「探索」页。</summary>
 public sealed class ModrinthService
 {
-    private static readonly HttpClient Http = CreateClient();
+    /// <summary>
+    /// JSON 接口复用下载用的 HttpClient：同一个连接池、同一套 IPv4 优先的拨号逻辑。
+    /// 以前这里单独 new HttpClient，默认会先试 IPv6，在没有 IPv6 路由的网络上
+    /// 一次 API 就要卡满 45 秒超时，安装第一步就直接失败。
+    /// </summary>
+    private static readonly HttpClient Http = DownloadService.Http;
 
-    private static HttpClient CreateClient()
+    /// <summary>
+    /// JSON 请求单独限时 30 秒：共享 HttpClient 是「无限超时」的（大文件下载要靠它），
+    /// API 调用必须自己掐表，否则一个不回包的节点会把安装流程永远挂住。
+    /// </summary>
+    private static async Task<string> GetJsonAsync(string url, CancellationToken ct)
     {
-        // 只用于 JSON 接口。25 秒在走代理时太紧，一次抖动就会让「探索」页整页空掉。
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
-        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Quartzcraft/1.0.1 (Minecraft launcher; +https://modrinth.com)");
-        client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
-        return client;
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        attempt.CancelAfter(TimeSpan.FromSeconds(30));
+        using var resp = await Http.GetAsync(url, attempt.Token);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(attempt.Token);
     }
 
     public sealed class Hit
@@ -38,6 +47,9 @@ public sealed class ModrinthService
         public long Downloads { get; set; }
         public string ProjectType { get; set; } = "mod";
         public List<string> Categories { get; set; } = new();
+
+        /// <summary>资源声明支持的游戏版本（搜索接口的 versions 字段，按适配度排序）。</summary>
+        public List<string> Versions { get; set; } = new();
     }
 
     public static string TypeName(string projectType) => projectType switch
@@ -85,7 +97,7 @@ public sealed class ModrinthService
                   $"&index={index}" +
                   $"&facets={Uri.EscapeDataString(facetsJson)}";
 
-        var json = await Http.GetStringAsync(url, ct);
+        var json = await GetJsonAsync(url, ct);
         using var doc = JsonDocument.Parse(json);
         var result = new List<Hit>();
         if (!doc.RootElement.TryGetProperty("hits", out var hits)) return result;
@@ -105,6 +117,8 @@ public sealed class ModrinthService
             if (item.TryGetProperty("downloads", out var dl) && dl.TryGetInt64(out var n)) hit.Downloads = n;
             if (item.TryGetProperty("categories", out var cats) && cats.ValueKind == JsonValueKind.Array)
                 hit.Categories = cats.EnumerateArray().Select(c => c.GetString() ?? "").Where(c => c.Length > 0).ToList();
+            if (item.TryGetProperty("versions", out var vers) && vers.ValueKind == JsonValueKind.Array)
+                hit.Versions = vers.EnumerateArray().Select(c => c.GetString() ?? "").Where(c => c.Length > 0).ToList();
             if (hit.Id.Length > 0) result.Add(hit);
         }
         return result;
@@ -196,7 +210,7 @@ public sealed class ModrinthService
         Action<string>? log, CancellationToken ct)
     {
         string json;
-        try { json = await Http.GetStringAsync(url, ct); }
+        try { json = await GetJsonAsync(url, ct); }
         catch (HttpRequestException ex)
         {
             log?.Invoke("查询失败：" + ex.Message);

@@ -44,19 +44,25 @@ public sealed class DownloadCenter
     }
     public double OverallSpeed => Running.Sum(t => t.Speed);
 
-    /// <summary>创建并执行一个任务，返回同一个 DownloadTask 供调用方等待。</summary>
-    public async Task<DownloadTask> RunAsync(DownloadService svc, DownloadTask task)
+    /// <summary>
+    /// 创建并执行一个任务，返回同一个 DownloadTask 供调用方等待。
+    /// register = false 用于「只重试失败项」的二次执行：不再往任务列表里插一条重复记录。
+    /// </summary>
+    public async Task<DownloadTask> RunAsync(DownloadService svc, DownloadTask task, bool register = true)
     {
-        lock (_gate)
+        if (register)
         {
-            task.State = DownloadState.Running;
-            for (var i = task.Items.Count - 1; i >= 0; i--)
-                if (task.Items[i].State == DownloadState.Completed) task.Items.RemoveAt(i);
-            _tasks.Insert(0, task);
-            while (_tasks.Count > 40) _tasks.RemoveAt(_tasks.Count - 1);
+            lock (_gate)
+            {
+                task.State = DownloadState.Running;
+                for (var i = task.Items.Count - 1; i >= 0; i--)
+                    if (task.Items[i].State == DownloadState.Completed) task.Items.RemoveAt(i);
+                _tasks.Insert(0, task);
+                while (_tasks.Count > 40) _tasks.RemoveAt(_tasks.Count - 1);
+            }
+            task.ProgressChangedInternal += t => Progress?.Invoke(t);
+            TaskAdded?.Invoke(task);
         }
-        task.ProgressChangedInternal += t => Progress?.Invoke(t);
-        TaskAdded?.Invoke(task);
 
         try
         {
@@ -64,8 +70,44 @@ public sealed class DownloadCenter
         }
         finally
         {
-            TaskCompleted?.Invoke(task);
-            Progress?.Invoke(task);
+            if (register)
+            {
+                TaskCompleted?.Invoke(task);
+                Progress?.Invoke(task);
+            }
+        }
+        return task;
+    }
+
+    /// <summary>
+    /// 跑完一个任务；若有失败项，按指数退避（1s、2s）只重试失败的那几个文件。
+    ///
+    /// 版本安装里 libraries / assets 动辄上千个小文件，一两个 403/超时就让整批失败太脆；
+    /// 全量重跑又会把已经下好的再走一遍，所以这里只挑失败的条目重排队。
+    /// </summary>
+    public async Task<DownloadTask> RunWithRetryAsync(DownloadService svc, DownloadTask task, int retries = 2,
+        Action<string>? log = null)
+    {
+        await RunAsync(svc, task);
+        for (var attempt = 1; attempt <= retries; attempt++)
+        {
+            var failed = task.Items.Where(i => i.State is DownloadState.Failed or DownloadState.Cancelled).ToList();
+            if (failed.Count == 0) break;
+            if (task.Cts.IsCancellationRequested) break;
+
+            var wait = TimeSpan.FromSeconds(Math.Pow(2, attempt - 1));
+            log?.Invoke($"{failed.Count} 个文件下载失败，{wait.TotalSeconds:0} 秒后重试（第 {attempt}/{retries} 次）");
+            Log.Warn("Download", $"任务「{task.Name}」{failed.Count} 个文件失败，第 {attempt} 次重试：{task.Error}");
+            try { await Task.Delay(wait, task.Cts.Token); }
+            catch (OperationCanceledException) { break; }
+
+            foreach (var item in failed)
+            {
+                item.Error = null;
+                item.State = DownloadState.Waiting;
+            }
+            task.Error = null;
+            await RunAsync(svc, task, register: false);
         }
         return task;
     }
