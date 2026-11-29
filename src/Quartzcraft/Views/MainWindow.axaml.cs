@@ -772,6 +772,9 @@ public partial class MainWindow : Window
             var selfIndex = Array.IndexOf(args, "--selftest");
             if (selfIndex >= 0 && selfIndex + 1 < args.Length)
                 _ = RunSelfTestAsync(args[selfIndex + 1]);
+            var projIndex = Array.IndexOf(args, "--projtest");
+            if (projIndex >= 0 && projIndex + 1 < args.Length)
+                _ = RunProjectionTestAsync(args[projIndex + 1]);
             var serverIndex = Array.IndexOf(args, "--servertest");
             if (serverIndex >= 0 && serverIndex + 1 < args.Length)
                 _ = RunServerTestAsync(args[serverIndex + 1]);
@@ -1119,6 +1122,25 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log.Error("SelfTest", "自检中断", ex);
+        }
+        finally
+        {
+            Close();
+        }
+    }
+
+    /// <summary>开发用：只跑投影预览专项自检（空列 / 分层 / 取景 / 格式升级），结束后自动退出。</summary>
+    public async Task RunProjectionTestAsync(string dir)
+    {
+        await Task.Delay(800);      // 等主窗口真正显示，避免在构造期关窗触发生命周期空引用
+        try
+        {
+            var path = Services.Projection.ProjectionSelfTest.Run(dir);
+            Log.Info("SelfTest", "投影预览自检报告：" + path);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("SelfTest", "投影预览自检中断", ex);
         }
         finally
         {

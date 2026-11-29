@@ -3,11 +3,64 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Text;
 using Quartzcraft.Core;
 
 namespace Quartzcraft.Services.Projection;
 
 public enum ProjectionFormat { Litematica, Sponge, Structure, Mcedit, Unknown }
+
+/// <summary>
+/// 本程序自己的投影格式版本（和外部 Sponge / Litematica 的版本号分开算）。
+///
+/// v1：早期版本，写成 Sponge v1/v2（方块数据在平铺的 BlockData 里）。
+/// v2：当前版本，写成 Sponge v3（方块数据挪进 Blocks 复合标签），
+///     并保留 Metadata / DataVersion，旧版读进来都走「升级到 v2」这条路。
+/// </summary>
+public static class ProjectionFormatVersion
+{
+    /// <summary>当前最新格式版本。</summary>
+    public const int Current = 2;
+    /// <summary>能识别的最老格式版本。</summary>
+    public const int Oldest = 1;
+
+    /// <summary>判断一份投影属于哪个「本程序格式版本」。</summary>
+    public static int Detect(Projection proj) => proj.Format switch
+    {
+        // Sponge v3 的方块数据在 Blocks 复合标签里，就是本程序的 v2
+        ProjectionFormat.Sponge when proj.FormatVersion >= 3 => 2,
+        // Sponge v1/v2、Litematica、结构方块、MCEdit 都按 v1 处理，可升级
+        _ => 1,
+    };
+
+    /// <summary>本程序版本 → 落盘时用的 Sponge 版本。</summary>
+    public static int WireVersion(int appVersion) => appVersion >= Current ? 3 : 2;
+
+    /// <summary>给人看的版本描述，例如「Blaze 投影 v2（Sponge v3）」。</summary>
+    public static string Describe(Projection proj)
+    {
+        var app = Detect(proj);
+        var wire = proj.Format switch
+        {
+            ProjectionFormat.Sponge => $"Sponge v{proj.FormatVersion}",
+            ProjectionFormat.Litematica => $"Litematica v{proj.FormatVersion}",
+            ProjectionFormat.Structure => "结构方块 v1",
+            ProjectionFormat.Mcedit => "MCEdit",
+            _ => "未知格式",
+        };
+        return $"Blaze 投影 v{app}（{wire}）";
+    }
+
+    /// <summary>外部格式名 + 版本，例如「Sponge v3」。</summary>
+    public static string FormatName(ProjectionFormat format) => format switch
+    {
+        ProjectionFormat.Litematica => "Litematica",
+        ProjectionFormat.Sponge => "Sponge",
+        ProjectionFormat.Structure => "结构方块",
+        ProjectionFormat.Mcedit => "MCEdit",
+        _ => "未知",
+    };
+}
 
 /// <summary>
 /// 一份投影文件解析后的结果。
@@ -28,6 +81,12 @@ public sealed class Projection
 
     /// <summary>原文件的数据版本（写回 .schem 时用；拿不到就按 1.21 估一个）。</summary>
     public int DataVersion { get; set; } = 3955;
+
+    /// <summary>源文件的格式版本：Sponge 1/2/3、Litematica 5/6、MCEdit（无版本记 0）。</summary>
+    public int FormatVersion { get; set; }
+
+    /// <summary>读文件时遇到、但没映射出来的方块（名字 → 出现次数）。用来出转换报告，绝不静默丢。</summary>
+    public Dictionary<string, int> Unsupported { get; } = new(StringComparer.Ordinal);
 
     /// <summary>0 表示空气，其余为 <see cref="Palette"/> 下标 + 1。</summary>
     public ushort[] Blocks { get; set; } = Array.Empty<ushort>();
@@ -60,6 +119,54 @@ public sealed class Projection
         arr[^1] = name;
         Palette = arr;
         return Palette.Length - 1;
+    }
+
+    /// <summary>该列最高一个非空气方块所在的 Y；整列是空气返回 -1。</summary>
+    public int ColumnTop(int x, int z)
+    {
+        if (x < 0 || z < 0 || x >= SizeX || z >= SizeZ) return -1;
+        for (var y = SizeY - 1; y >= 0; y--)
+            if (Blocks[(y * SizeZ + z) * SizeX + x] != 0) return y;
+        return -1;
+    }
+
+    /// <summary>该列实际有多少个非空气方块（柱子高度不能统一按包围盒算）。</summary>
+    public int ColumnBlocks(int x, int z)
+    {
+        if (x < 0 || z < 0 || x >= SizeX || z >= SizeZ) return 0;
+        var n = 0;
+        for (var y = 0; y < SizeY; y++)
+            if (Blocks[(y * SizeZ + z) * SizeX + x] != 0) n++;
+        return n;
+    }
+
+    /// <summary>
+    /// 该列的实际「实心高度」（1/16 格）。整方块算 16，半砖算 8，雪层按层数算，
+    /// 这样即使做「实心柱」视图，柱子也不会比真实方块高。
+    /// </summary>
+    public int ColumnFill16(int x, int z)
+    {
+        if (x < 0 || z < 0 || x >= SizeX || z >= SizeZ) return 0;
+        var h = 0;
+        for (var y = 0; y < SizeY; y++)
+        {
+            var v = Blocks[(y * SizeZ + z) * SizeX + x];
+            if (v == 0) continue;
+            var name = v - 1 < Palette.Length ? Palette[v - 1] : "minecraft:stone";
+            h += BlockShape.MaxHeight16(name);
+        }
+        return h;
+    }
+
+    /// <summary>该列有方块、且最高点在这个 Y 范围内 → true（分层查看用）。</summary>
+    public bool ColumnHasBlockIn(int x, int z, int yFrom, int yTo)
+    {
+        if (x < 0 || z < 0 || x >= SizeX || z >= SizeZ) return false;
+        var from = Math.Max(0, yFrom);
+        var to = Math.Min(SizeY - 1, yTo);
+        for (var y = from; y <= to; y++)
+            if (Blocks[(y * SizeZ + z) * SizeX + x] != 0) return true;
+        return false;
     }
 
     public void RebuildCounts()
@@ -112,7 +219,9 @@ public static class ProjectionLoader
 
         if (Environment.GetEnvironmentVariable("QC_PROJ_DEBUG") == "1")
         {
-            Core.Log.Info("Proj", $"palette {proj.Palette.Length} 种 / {proj.NonAirCount} 方块");
+            Core.Log.Info("Proj", $"格式 {format} v{proj.FormatVersion} / 调色板 {proj.Palette.Length} 种 / {proj.NonAirCount} 方块");
+            if (proj.Unsupported.Count > 0)
+                Core.Log.Info("Proj", "未识别：" + string.Join("、", proj.Unsupported.Select(kv => $"{kv.Key}×{kv.Value}")));
             foreach (var kv in proj.Counts.OrderByDescending(kv => kv.Value))
                 Core.Log.Info("Proj", $"  {kv.Value,6}  {kv.Key}");
         }
@@ -140,6 +249,8 @@ public static class ProjectionLoader
     private static ProjectionFormat Detect(NbtCompound root, string path)
     {
         if (root["Regions"] is NbtCompound) return ProjectionFormat.Litematica;
+        // Sponge v3：方块数据挪进了 Blocks 复合标签（Palette + Data）
+        if (root["Blocks"] is NbtCompound) return ProjectionFormat.Sponge;
         if (root["BlockData"] is NbtByteArray || root["Blocks"] is NbtByteArray && root["Palette"] is NbtCompound) return ProjectionFormat.Sponge;
         if (root["palette"] is NbtList && root["blocks"] is NbtList) return ProjectionFormat.Structure;
         if (root["Blocks"] is NbtByteArray) return ProjectionFormat.Mcedit;
@@ -149,6 +260,7 @@ public static class ProjectionLoader
         {
             ".litematic" => ProjectionFormat.Litematica,
             ".schem" => ProjectionFormat.Sponge,
+            ".schematic" => ProjectionFormat.Mcedit,
             _ => ProjectionFormat.Unknown,
         };
     }
@@ -189,10 +301,7 @@ public static class ProjectionLoader
             if (paletteList is not null)
             {
                 for (var i = 0; i < paletteList.Items.Count; i++)
-                {
-                    var entry = paletteList.Items[i] as NbtCompound;
-                    palette[i] = entry is not null && entry.TryGetString("Name", out var n) ? n : "minecraft:air";
-                }
+                    palette[i] = StateName(paletteList.Items[i] as NbtCompound);
             }
             else palette[0] = "minecraft:air";
 
@@ -278,7 +387,33 @@ public static class ProjectionLoader
         var meta = root.GetCompound("Metadata");
         if (meta.TryGetString("Name", out var metaName) && !string.IsNullOrWhiteSpace(metaName)) proj.Name = metaName;
         if (meta.TryGetString("Author", out var author)) proj.Author = author;
+        root.TryGetInt("Version", out var liteVersion);
+        proj.FormatVersion = liteVersion;
+        root.TryGetInt("MinecraftDataVersion", out var dataVersion);
+        if (dataVersion > 0) proj.DataVersion = dataVersion;
         return proj;
+    }
+
+    /// <summary>
+    /// 把调色板里的 {Name, Properties} 还原成 "minecraft:oak_stairs[facing=east,half=bottom]"。
+    /// 不带上属性的话，所有楼梯都会朝北、所有半砖都会落在下半 —— 形状就全错了。
+    /// </summary>
+    private static string StateName(NbtCompound? entry)
+    {
+        if (entry is null || !entry.TryGetString("Name", out var n) || string.IsNullOrWhiteSpace(n))
+            return "minecraft:air";
+        if (entry["Properties"] is not NbtCompound props || props.Children.Count == 0) return n;
+
+        var sb = new StringBuilder(n).Append('[');
+        var first = true;
+        foreach (var (key, tag) in props.Children)
+        {
+            if (tag is not NbtString s) continue;
+            if (!first) sb.Append(',');
+            sb.Append(key).Append('=').Append(s.Value);
+            first = false;
+        }
+        return sb.Append(']').ToString();
     }
 
     // ------------------------------------------------------------ Sponge .schem
@@ -290,7 +425,10 @@ public static class ProjectionLoader
         root.TryGetInt("Length", out var l);
         if (w <= 0 || h <= 0 || l <= 0) throw new InvalidDataException("投影尺寸不合法");
 
-        var paletteCompound = root.GetCompound("Palette");
+        // v3 把方块数据放进了 Blocks 复合标签；v1 没有 Version 字段
+        var blocksTag = root["Blocks"] as NbtCompound;
+        var paletteCompound = (blocksTag?["Palette"] as NbtCompound) ?? root.GetCompound("Palette");
+
         var byId = new Dictionary<int, string>();
         var names = new List<string>();
         var ids = new Dictionary<string, ushort>(StringComparer.Ordinal);
@@ -307,11 +445,17 @@ public static class ProjectionLoader
             if (num.Value > maxId) maxId = num.Value;
         }
 
-        var data = (root["BlockData"] as NbtByteArray)?.Value;
-        if (data is null) data = (root["Blocks"] as NbtByteArray)?.Value;
+        var data = (blocksTag?["Data"] as NbtByteArray)?.Value
+                   ?? (root["BlockData"] as NbtByteArray)?.Value
+                   ?? (root["Blocks"] as NbtByteArray)?.Value;
         if (data is null) throw new InvalidDataException("投影里没有方块数据");
 
         var proj = new Projection { SizeX = w, SizeY = h, SizeZ = l };
+        if (blocksTag is not null) proj.FormatVersion = 3;
+        else if (root.TryGetInt("Version", out var ver)) proj.FormatVersion = ver;
+        else proj.FormatVersion = 1;
+        root.TryGetInt("DataVersion", out var dataVersion);
+        if (dataVersion > 0) proj.DataVersion = dataVersion;
         if ((long)w * h * l > MaxVolume) throw new InvalidDataException($"投影太大（{w}×{h}×{l}）");
         proj.Blocks = new ushort[(long)w * h * l];
 
@@ -362,15 +506,16 @@ public static class ProjectionLoader
         var ids = new Dictionary<string, ushort>(StringComparer.Ordinal);
         for (var i = 0; i < palette.Length; i++)
         {
-            var entry = paletteList!.Items[i] as NbtCompound;
-            palette[i] = entry is not null && entry.TryGetString("Name", out var n) ? n : "minecraft:air";
+            palette[i] = StateName(paletteList!.Items[i] as NbtCompound);
             if (palette[i] is "minecraft:air" or "minecraft:cave_air" or "minecraft:void_air") continue;
             if (ids.ContainsKey(palette[i])) continue;
             names.Add(palette[i]);
             ids[palette[i]] = (ushort)names.Count;
         }
 
-        var proj = new Projection { SizeX = w, SizeY = h, SizeZ = l };
+        var proj = new Projection { SizeX = w, SizeY = h, SizeZ = l, FormatVersion = 1 };
+        root.TryGetInt("DataVersion", out var dataVersion);
+        if (dataVersion > 0) proj.DataVersion = dataVersion;
         if ((long)w * h * l > MaxVolume) throw new InvalidDataException($"结构太大（{w}×{h}×{l}）");
         proj.Blocks = new ushort[(long)w * h * l];
 
@@ -426,13 +571,15 @@ public static class ProjectionLoader
         var blocks = (root["Blocks"] as NbtByteArray)?.Value;
         if (blocks is null) throw new InvalidDataException("投影里没有方块数据");
         var add = (root["AddBlocks"] as NbtByteArray)?.Value;
+        var meta = (root["Data"] as NbtByteArray)?.Value;
 
-        var proj = new Projection { SizeX = w, SizeY = h, SizeZ = l };
+        var proj = new Projection { SizeX = w, SizeY = h, SizeZ = l, FormatVersion = 0 };
         if ((long)w * h * l > MaxVolume) throw new InvalidDataException($"投影太大（{w}×{h}×{l}）");
         proj.Blocks = new ushort[(long)w * h * l];
 
         var names = new List<string>();
         var ids = new Dictionary<string, ushort>(StringComparer.Ordinal);
+        var unknown = new Dictionary<int, int>();
 
         ushort Intern(string name)
         {
@@ -452,11 +599,110 @@ public static class ProjectionLoader
                 blockId |= (i % 2 == 0 ? (extra & 0x0F) : (extra >> 4) & 0x0F) << 8;
             }
             if (blockId == 0) continue;
-            var name = LegacyIds.TryGetValue(blockId, out var n) ? n : "minecraft:stone";
+
+            var data = meta is not null && i < meta.Length ? meta[i] & 0x0F : 0;
+            var name = LegacyState(blockId, data);
+            if (name is null)
+            {
+                // 不认识的数字 ID：留成可辨认的名字并记进报告，绝不悄悄当成石头
+                name = $"minecraft:unknown_legacy_{blockId}";
+                unknown[blockId] = unknown.TryGetValue(blockId, out var n) ? n + 1 : 1;
+            }
             proj.Blocks[i] = Intern(name);
         }
 
         proj.Palette = names.ToArray();
+        foreach (var (id, count) in unknown)
+            proj.Unsupported[$"minecraft:unknown_legacy_{id}（旧版数字 ID {id}，元数据 {0}）"] = count;
         return proj;
+    }
+
+    private static readonly Dictionary<int, string> LegacyStairs = new()
+    {
+        [53] = "minecraft:oak_stairs", [67] = "minecraft:cobblestone_stairs",
+        [108] = "minecraft:brick_stairs", [109] = "minecraft:stone_brick_stairs",
+        [114] = "minecraft:nether_brick_stairs", [128] = "minecraft:sandstone_stairs",
+        [134] = "minecraft:spruce_stairs", [135] = "minecraft:birch_stairs",
+        [136] = "minecraft:jungle_stairs", [156] = "minecraft:quartz_stairs",
+        [163] = "minecraft:acacia_stairs", [164] = "minecraft:dark_oak_stairs",
+        [180] = "minecraft:red_sandstone_stairs", [203] = "minecraft:purpur_stairs",
+    };
+
+    private static readonly Dictionary<int, string> LegacySlabs = new()
+    {
+        [44] = "minecraft:stone_slab", [126] = "minecraft:oak_slab",
+        [182] = "minecraft:red_sandstone_slab", [205] = "minecraft:purpur_slab",
+    };
+
+    private static readonly Dictionary<int, string> LegacyDoors = new()
+    {
+        [64] = "minecraft:oak_door", [71] = "minecraft:iron_door",
+        [193] = "minecraft:spruce_door", [194] = "minecraft:birch_door",
+        [195] = "minecraft:jungle_door", [196] = "minecraft:acacia_door",
+        [197] = "minecraft:dark_oak_door",
+    };
+
+    /// <summary>旧版（1.12 及以前）数字 ID + 元数据 → 现代方块状态。认不出来返回 null。</summary>
+    private static string? LegacyState(int id, int data)
+    {
+        if (LegacyStairs.TryGetValue(id, out var stairs))
+        {
+            var facing = (data & 3) switch { 0 => "east", 1 => "west", 2 => "south", _ => "north" };
+            var half = (data & 4) != 0 ? "top" : "bottom";
+            return $"{stairs}[facing={facing},half={half},shape=straight,waterlogged=false]";
+        }
+        if (LegacySlabs.TryGetValue(id, out var slab))
+        {
+            if (id == 126) slab = "minecraft:oak_slab";
+            var type = data is 8 or 9 ? "top" : data == 0 ? "bottom" : "double";
+            return $"{slab}[type={type},waterlogged=false]";
+        }
+        if (LegacyDoors.TryGetValue(id, out var door))
+        {
+            var facing = (data & 3) switch { 0 => "east", 1 => "south", 2 => "west", _ => "north" };
+            var half = (data & 8) != 0 ? "upper" : "lower";
+            var open = (data & 4) != 0 ? "true" : "false";
+            return $"{door}[facing={facing},half={half},hinge=left,open={open},powered=false]";
+        }
+
+        switch (id)
+        {
+            case 96: // 活板门
+            {
+                var facing = (data & 3) switch { 0 => "north", 1 => "south", 2 => "west", _ => "east" };
+                var half = (data & 8) != 0 ? "top" : "bottom";
+                var open = (data & 4) != 0 ? "true" : "false";
+                return $"minecraft:oak_trapdoor[facing={facing},half={half},open={open},powered=false,waterlogged=false]";
+            }
+            case 85: return "minecraft:oak_fence[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 188: return "minecraft:spruce_fence[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 189: return "minecraft:birch_fence[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 190: return "minecraft:jungle_fence[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 191: return "minecraft:dark_oak_fence[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 192: return "minecraft:acacia_fence[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 113: return "minecraft:nether_brick_fence[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 139: return "minecraft:cobblestone_wall[east=false,north=false,south=false,up=true,west=false,waterlogged=false]";
+            case 102: return "minecraft:glass_pane[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 101: return "minecraft:iron_bars[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 160: return "minecraft:white_stained_glass_pane[east=false,north=false,south=false,west=false,waterlogged=false]";
+            case 17: // 原木（树皮方向）
+            {
+                var axis = data == 4 ? "x" : data == 8 ? "z" : "y";
+                return $"minecraft:oak_log[axis={axis}]";
+            }
+            case 35: // 羊毛颜色
+            {
+                string[] colors = { "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+                    "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black" };
+                return $"minecraft:{colors[Math.Clamp(data, 0, 15)]}_wool";
+            }
+            case 18: // 树叶种类
+            {
+                string[] kinds = { "oak", "spruce", "birch", "jungle" };
+                return $"minecraft:{kinds[Math.Clamp(data & 3, 0, 3)]}_leaves[distance=7,persistent=true,waterlogged=false]";
+            }
+        }
+
+        return LegacyIds.TryGetValue(id, out var n) ? n : null;
     }
 }

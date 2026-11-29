@@ -6,12 +6,16 @@ using Quartzcraft.Core;
 namespace Quartzcraft.Services.Projection;
 
 /// <summary>
-/// 把（可能被编辑过的）投影写回 Sponge v2 格式的 .schem 文件。
-/// litematica 的私有区域结构太复杂，编辑版统一落成所有主流工具都认的 .schem。
+/// 把（可能被编辑过的）投影写回 Sponge 格式的 .schem 文件。
+///
+/// 默认写 v2（Litematica / WorldEdit / 结构方块都能读），
+/// 需要「升级」到最新规范时写 v3（方块数据挪进 Blocks 复合标签）。
 /// </summary>
 public static class SchemWriter
 {
-    public static void Write(Projection proj, string path)
+    public const int LatestVersion = 3;
+
+    public static void Write(Projection proj, string path, int version = 2)
     {
         // 调色板：名称 -> 下标。写文件时空气也要占一个号。
         var palette = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -38,7 +42,7 @@ public static class SchemWriter
                 }
 
         var root = new NbtCompound { Name = "Schematic" };
-        root.SetInt("Version", 2);
+        root.SetInt("Version", Math.Clamp(version, 1, LatestVersion));
         root.SetInt("DataVersion", proj.DataVersion);
         var meta = new NbtCompound { Name = "Metadata" };
         meta.SetString("Name", proj.Name);
@@ -47,10 +51,25 @@ public static class SchemWriter
         root.Children["Width"] = new NbtShort { Name = "Width", Value = (short)proj.SizeX };
         root.Children["Height"] = new NbtShort { Name = "Height", Value = (short)proj.SizeY };
         root.Children["Length"] = new NbtShort { Name = "Length", Value = (short)proj.SizeZ };
-        root.SetInt("Offset", 0);
-        root.SetInt("PaletteMax", palette.Count);
-        root.Children["Palette"] = paletteNbt;
-        root.Children["BlockData"] = new NbtByteArray { Name = "BlockData", Value = ms.ToArray() };
+
+        if (version >= 3)
+        {
+            // Sponge v3：数据版本 3，方块在 Blocks 复合标签里，Offset 变成了 int[3]
+            var blocks = new NbtCompound { Name = "Blocks" };
+            blocks.Children["Palette"] = paletteNbt;
+            blocks.Children["Data"] = new NbtByteArray { Name = "Data", Value = ms.ToArray() };
+            blocks.Children["BlockEntities"] = new NbtList { Name = "BlockEntities", ItemType = NbtType.Compound };
+            root.Children["Blocks"] = blocks;
+            root.Children["Offset"] = new NbtIntArray { Name = "Offset", Value = new[] { 0, 0, 0 } };
+            root.Children["Entities"] = new NbtList { Name = "Entities", ItemType = NbtType.Compound };
+        }
+        else
+        {
+            root.SetInt("Offset", 0);
+            root.SetInt("PaletteMax", palette.Count);
+            root.Children["Palette"] = paletteNbt;
+            root.Children["BlockData"] = new NbtByteArray { Name = "BlockData", Value = ms.ToArray() };
+        }
 
         NbtIO.WriteFile(path, root, gzip: true);
     }
