@@ -22,3 +22,6 @@ Thumbs.db
 ## Local test output
 _shot*.png
 _shots/
+# 本地验收用的临时数据目录（启动器数据 / 测试用游戏目录 / 截图）
+_qc*/
+_shots*/

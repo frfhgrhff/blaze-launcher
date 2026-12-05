@@ -20,8 +20,11 @@ public sealed class HomePage : PageBase
 {
     private readonly StackPanel _root = new() { Spacing = 16 };
     private readonly StackPanel _statsHost = new();
+    /// <summary>启动结果卡片（失败 / 取消）的固定位置：刷新首页时只重建内容，不重建容器。</summary>
+    private readonly StackPanel _bannerHost = new() { Spacing = 10 };
     private McInstance? _selected;
     private ScrollViewer _scroll = null!;
+    private LaunchOutcome? _lastOutcome;
 
     public HomePage(AppServices app, MainWindow shell) : base(app, shell)
     {
@@ -39,6 +42,19 @@ public sealed class HomePage : PageBase
         Content = outer;
 
         App.Java.Updated += OnJavaUpdated;
+
+        // 启动进度：交给窗口级的独立视图渲染到启动浮层（首页可能被重建，视图只挂一份），
+        // 首页自己只负责「失败后留在界面上」的那张卡。
+        LaunchProgressView.Attach(app, shell);
+        App.Launch.LaunchFinished += OnLaunchFinished;
+    }
+
+    public override void OnNavigatedAway()
+    {
+        // 页面会被回收：结果订阅要解绑，否则旧页面被事件一直拖住。
+        App.Launch.LaunchFinished -= OnLaunchFinished;
+        App.Java.Updated -= OnJavaUpdated;
+        base.OnNavigatedAway();
     }
 
     private Control BuildHeader()
@@ -114,6 +130,8 @@ public sealed class HomePage : PageBase
     private async Task ReloadAsync()
     {
         _root.Children.Clear();
+        _root.Children.Add(_bannerHost);
+        RefreshLaunchBanner();
         var instances = await App.Instances.ScanAsync();
         _selected ??= App.Instances.FindByName(App.Settings.SelectedInstance ?? "") ?? instances.FirstOrDefault();
 
@@ -152,6 +170,81 @@ public sealed class HomePage : PageBase
             _statsHost.Children.Clear();
             _statsHost.Children.Add(BuildStats(App.Instances.Instances));
         });
+    }
+
+    // ---------------------------------------------------------------- 启动结果
+
+    /// <summary>
+    /// 启动结束：失败留一张卡片在首页顶部，写明卡在哪个阶段、原因、用时；成功/取消则清掉旧卡片。
+    /// 卡片不会自己消失，直到下一次启动或用户点「忽略」。
+    /// </summary>
+    private void OnLaunchFinished(LaunchOutcome outcome)
+    {
+        // 取消是用户自己的选择，不必留一张红卡片；只在失败时保留阶段与原因。
+        _lastOutcome = outcome.Success || outcome.Cancelled ? null : outcome;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (IsVisible) RefreshLaunchBanner();
+        });
+    }
+
+    private void RefreshLaunchBanner()
+    {
+        _bannerHost.Children.Clear();
+        if (_lastOutcome is { } outcome && !outcome.Success)
+            _bannerHost.Children.Add(BuildLaunchBanner(outcome));
+    }
+
+    private Control BuildLaunchBanner(LaunchOutcome outcome)
+    {
+        var body = new StackPanel { Spacing = 7 };
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
+        head.Children.Add(Ui.Icon(Ico.Warn, 16, "DangerBrush"));
+        head.Children.Add(new TextBlock
+        {
+            Text = "上次启动失败",
+            FontSize = 13.5,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        body.Children.Add(head);
+
+        var count = outcome.Total > 0 ? $" · {outcome.Done:N0} / {outcome.Total:N0}" : "";
+        body.Children.Add(new TextBlock
+        {
+            Text = $"卡在 阶段 {outcome.StageIndex}/{outcome.StageCount} · {outcome.StageName}{count} · 用时 {outcome.Elapsed.TotalSeconds:0.0}s",
+            FontSize = 12,
+            Foreground = Ui.Res("TextSecondaryBrush"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        body.Children.Add(new TextBlock
+        {
+            Text = outcome.Detail,
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (!string.IsNullOrWhiteSpace(outcome.Error))
+            body.Children.Add(new TextBlock
+            {
+                Text = outcome.Error,
+                FontSize = 11.5,
+                Foreground = Ui.Res("DangerBrush"),
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        actions.Children.Add(Ui.Button("查看日志", _ => global::Quartzcraft.App.OpenUrl(Paths.LogsDir),
+            icon: Ui.Icon(Ico.Folder, 14)));
+        actions.Children.Add(Ui.Button("忽略", _ =>
+        {
+            _lastOutcome = null;
+            RefreshLaunchBanner();
+        }));
+        body.Children.Add(actions);
+
+        return Ui.Card(body);
     }
 
     /// <summary>目录体检没通过时把原因摊开说，别让用户只看到「安装失败」四个字。</summary>
