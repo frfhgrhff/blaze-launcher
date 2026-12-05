@@ -98,6 +98,9 @@ public sealed class AppServices
         try { Skins.Initialize(CurrentGameDir); } catch (Exception ex) { Core.Log.Warn("Skin", ex.Message); }
 
         Warmup();
+
+        // 开发入口：--assistant-shot <png>（不接线侧栏也能单独截图自测）
+        Views.Pages.AssistantPage.ScheduleDevShotFromArgs();
     }
 
     /// <summary>
