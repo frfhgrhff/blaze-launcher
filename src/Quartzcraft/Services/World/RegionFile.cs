@@ -216,6 +216,18 @@ public sealed class RegionFile
         _timestamps[index] = timestamp;
     }
 
+    /// <summary>
+    /// 写入一份未压缩的区块 NBT。统一用 zlib（类型 2）压缩，和原版存档一致。
+    /// 粘贴 / 局部重新生成时需要改写 NBT，走这个入口，避免调用方自己碰压缩格式。
+    /// </summary>
+    public void PutNbt(int index, byte[] nbt, uint timestamp)
+    {
+        using var ms = new MemoryStream(nbt.Length + 512);
+        using (var zlib = new ZLibStream(ms, CompressionLevel.Optimal, leaveOpen: true))
+            zlib.Write(nbt, 0, nbt.Length);
+        Put(index, CompressionZlib, ms.ToArray(), timestamp);
+    }
+
     /// <summary>时间戳（Unix 秒）。</summary>
     public uint TimestampOf(int index) => _timestamps.TryGetValue(index, out var ts) ? ts : 0;
 

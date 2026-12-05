@@ -11,7 +11,8 @@ namespace Quartzcraft.Services.World;
 /// 一个世界的区块总表 + 区块级编辑。
 ///
 /// 这一层的定位是「MCA Selector 的读写内核」：把 region 目录读成一张
-/// 坐标 → 区块摘要的表，支持按区块删除 / 保留 / 复制粘贴，并且带一键撤销。
+/// 坐标 → 区块摘要的表，支持按区块重新生成 / 复制 / 剪切 / 粘贴（可限定 Y 段），
+/// 每次写盘前把受影响的 .mca 备份到存档目录下，并且带一键撤销。
 ///
 /// 首次扫描要解压并解析每个区块的 NBT，几万个区块会慢到没法用，
 /// 所以结果按 region 文件缓存（文件名带长度 + 修改时间，文件一变缓存自动失效）。
@@ -21,7 +22,17 @@ public sealed class ChunkMap
 {
     private const string CacheMagic = "QCC1";
 
+    /// <summary>一次复制最多读进内存的原始 NBT 字节数，防止误选超大区域把内存吃光。</summary>
+    private const long MaxClipboardBytes = 512L * 1024 * 1024;
+
     public string RegionDir { get; }
+
+    /// <summary>存档根目录（level.dat 所在目录）。备份按「存档/backups/时间戳/维度/」落盘。</summary>
+    public string WorldDir { get; }
+
+    /// <summary>最近一次写入前的备份目录；没有备份时为 null。</summary>
+    public string? LastBackupDir { get; private set; }
+
     /// <summary>缓存键：世界路径 + 维度，避免不同存档互相污染。</summary>
     private readonly string _cacheDir;
 
@@ -38,11 +49,33 @@ public sealed class ChunkMap
     public bool CanUndo => _undo.Count > 0;
     public int UndoDepth => _undo.Count;
 
-    private ChunkMap(string regionDir)
+    private ChunkMap(string regionDir, string? worldDir)
     {
         RegionDir = regionDir;
+        WorldDir = string.IsNullOrEmpty(worldDir) ? GuessWorldDir(regionDir) : Path.GetFullPath(worldDir);
         var key = HashPath(Path.GetFullPath(regionDir));
         _cacheDir = Path.Combine(Paths.CacheDir, "chunkmap", key);
+    }
+
+    /// <summary>
+    /// 没传存档根目录时，从 region 路径反推：
+    /// 主世界是 &lt;world&gt;/region，下界/末地是 &lt;world&gt;/DIM-1|DIM1/region。
+    /// </summary>
+    private static string GuessWorldDir(string regionDir)
+    {
+        try
+        {
+            var full = Path.GetFullPath(regionDir);
+            var parent = Directory.GetParent(full);
+            if (parent is null) return full;
+            if (parent.Name is "DIM-1" or "DIM1" or "dim-1" or "dim1")
+                return parent.Parent?.FullName ?? full;
+            return parent.FullName;
+        }
+        catch
+        {
+            return regionDir;
+        }
     }
 
     public static string DimRegionDir(string worldDir, int dim) => dim switch
@@ -56,8 +89,15 @@ public sealed class ChunkMap
     /// 扫描整个维度。progress 回调给界面显示「正在解析第 n / m 个区域」。
     /// </summary>
     public static ChunkMap Load(string regionDir, Action<int, int>? progress = null)
+        => Load(regionDir, null, progress);
+
+    /// <summary>
+    /// 扫描整个维度，并记住存档根目录（写档前备份要用）。
+    /// worldDir 传 null 时自动从 regionDir 反推。
+    /// </summary>
+    public static ChunkMap Load(string regionDir, string? worldDir, Action<int, int>? progress = null)
     {
-        var map = new ChunkMap(regionDir);
+        var map = new ChunkMap(regionDir, worldDir);
         map.Scan(progress);
         return map;
     }
@@ -171,6 +211,9 @@ public sealed class ChunkMap
             }
         }
 
+        var backupDir = BackupRegions(byRegion.Keys, out var backupError);
+        if (backupDir is null) return new EditResult(0, 0, backupError);
+
         var removed = 0;
         var regionsTouched = 0;
         try
@@ -211,8 +254,417 @@ public sealed class ChunkMap
         foreach (var chunk in targets)
             _chunks.Remove(chunk);
 
-        return new EditResult(removed, regionsTouched, null);
+        return new EditResult(removed, regionsTouched, null, backupDir);
     }
+
+    // ------------------------------------------------------------------ 真实区块编辑（Y 段 / 剪贴板）
+
+    /// <summary>
+    /// 重新生成：删掉选中区块，下次进游戏按种子重新生成。
+    /// Y 段不是整列（-64..319）时，只把范围内的 section 清成空气，范围外原样保留。
+    /// 写盘前一定会先备份受影响的 .mca，备份失败就不写。
+    /// </summary>
+    public EditResult Regenerate(IReadOnlyCollection<(int X, int Z)> chunks, int yMin, int yMax)
+    {
+        var targets = Existing(chunks);
+        if (targets.Count == 0) return new EditResult(0, 0, "选区里没有已生成的区块");
+
+        var byRegion = GroupByRegion(targets);
+        foreach (var key in byRegion.Keys)
+        {
+            if (!_regions.ContainsKey(key))
+                return new EditResult(0, 0, "对应区域文件不在内存里，请先刷新");
+        }
+
+        var snapshot = PrepareWrite(byRegion.Keys, out var backupDir, out var error);
+        if (snapshot is null) return new EditResult(0, 0, error);
+
+        var full = ChunkNbt.CoversFullHeight(yMin, yMax);
+        var removed = new List<(int X, int Z)>();
+        var refreshed = new List<(int X, int Z)>();
+
+        try
+        {
+            foreach (var (key, list) in byRegion)
+            {
+                var region = _regions[key];
+                foreach (var chunk in list)
+                {
+                    var index = RegionFile.IndexOf(chunk.X, chunk.Z);
+                    if (!region.HasChunk(index)) continue;
+
+                    if (full)
+                    {
+                        if (region.Remove(index)) removed.Add(chunk);
+                    }
+                    else
+                    {
+                        var nbt = region.ReadNbt(index);
+                        if (nbt is null)
+                        {
+                            SkippedChunks++;
+                            continue;
+                        }
+                        region.PutNbt(index, ChunkNbt.ClearSections(nbt, yMin, yMax), region.TimestampOf(index));
+                        refreshed.Add(chunk);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            RestoreSnapshot(snapshot);
+            try { Scan(); } catch { /* 回滚后刷新失败也不能吞掉原始错误 */ }
+            return new EditResult(0, 0, "重新生成失败，已回滚：" + ex.Message, backupDir);
+        }
+
+        return CommitEdit(byRegion.Keys, snapshot, backupDir, removed, refreshed);
+    }
+
+    /// <summary>把选中区块的真实 NBT 读进内存剪贴板（只读，不改存档）。</summary>
+    public ChunkClipboard CopyChunks(IReadOnlyCollection<(int X, int Z)> chunks, int yMin, int yMax,
+        string sourceLabel = "")
+    {
+        var targets = Existing(chunks);
+        if (targets.Count == 0)
+            return new ChunkClipboard { Error = "选区里没有已生成的区块" };
+
+        var minX = targets.Min(c => c.X);
+        var minZ = targets.Min(c => c.Z);
+        var maxX = targets.Max(c => c.X);
+        var maxZ = targets.Max(c => c.Z);
+        var (alignedMin, alignedMax) = ChunkNbt.Align(yMin, yMax);
+        var full = ChunkNbt.CoversFullHeight(yMin, yMax);
+
+        var result = new Dictionary<(int DX, int DZ), byte[]>();
+        long bytes = 0;
+        var skipped = 0;
+
+        foreach (var chunk in targets)
+        {
+            var key = (chunk.X >> 5, chunk.Z >> 5);
+            if (!_regions.TryGetValue(key, out var region)) { skipped++; continue; }
+            var index = RegionFile.IndexOf(chunk.X, chunk.Z);
+            var nbt = region.ReadNbt(index);
+            if (nbt is null) { skipped++; continue; }
+
+            var data = full ? nbt : ChunkNbt.Slice(nbt, alignedMin, alignedMax);
+            bytes += data.Length;
+            if (bytes > MaxClipboardBytes)
+            {
+                return new ChunkClipboard
+                {
+                    Error = $"选区太大：剪贴板超过 {MaxClipboardBytes / (1024 * 1024)} MB，请缩小范围",
+                };
+            }
+
+            result[(chunk.X - minX, chunk.Z - minZ)] = data;
+        }
+
+        if (result.Count == 0)
+            return new ChunkClipboard { Error = "选区里的区块都读取失败，没有可复制的内容" };
+
+        if (skipped > 0) SkippedChunks += skipped;
+        return new ChunkClipboard
+        {
+            MinChunkX = minX,
+            MinChunkZ = minZ,
+            SizeX = maxX - minX + 1,
+            SizeZ = maxZ - minZ + 1,
+            YMin = alignedMin,
+            YMax = alignedMax,
+            FullHeight = full,
+            SourceLabel = sourceLabel,
+            Chunks = result,
+        };
+    }
+
+    /// <summary>
+    /// 粘贴：以目标区块为左上角，把剪贴板里的区块写回去。
+    /// 整列剪贴板整块覆盖；部分 Y 段剪贴板只替换目标区块对应 section，其余方块不动。
+    /// </summary>
+    public EditResult Paste(ChunkClipboard clipboard, int targetChunkX, int targetChunkZ)
+    {
+        if (!clipboard.Ok) return new EditResult(0, 0, clipboard.Error ?? "剪贴板是空的");
+
+        var slots = new List<((int X, int Z) Target, (int DX, int DZ) Relative)>();
+        var regionKeys = new HashSet<(int X, int Z)>();
+        foreach (var (relative, _) in clipboard.Chunks)
+        {
+            var x = targetChunkX + relative.DX;
+            var z = targetChunkZ + relative.DZ;
+            slots.Add(((x, z), relative));
+            regionKeys.Add((x >> 5, z >> 5));
+        }
+
+        foreach (var key in regionKeys)
+        {
+            if (!EnsureRegion(key, out var ensureError))
+                return new EditResult(0, 0, ensureError);
+        }
+
+        var snapshot = PrepareWrite(regionKeys, out var backupDir, out var error);
+        if (snapshot is null) return new EditResult(0, 0, error);
+
+        var refreshed = new List<(int X, int Z)>();
+        var stamp = UnixNow();
+        try
+        {
+            foreach (var (target, relative) in slots)
+            {
+                var region = _regions[(target.X >> 5, target.Z >> 5)];
+                var index = RegionFile.IndexOf(target.X, target.Z);
+                var source = clipboard.Chunks[relative];
+
+                byte[] merged;
+                if (clipboard.FullHeight)
+                {
+                    merged = ChunkNbt.WithPosition(source, target.X, target.Z);
+                }
+                else
+                {
+                    var destination = region.HasChunk(index) ? region.ReadNbt(index) : null;
+                    merged = ChunkNbt.Merge(destination, source, clipboard.YMin, clipboard.YMax,
+                        target.X, target.Z);
+                }
+
+                region.PutNbt(index, merged, stamp);
+                refreshed.Add(target);
+            }
+        }
+        catch (Exception ex)
+        {
+            RestoreSnapshot(snapshot);
+            try { Scan(); } catch { }
+            return new EditResult(0, 0, "粘贴失败，已回滚：" + ex.Message, backupDir);
+        }
+
+        var result = CommitEdit(regionKeys, snapshot, backupDir, new List<(int X, int Z)>(), refreshed);
+        return result with { Removed = refreshed.Count };
+    }
+
+    private List<(int X, int Z)> Existing(IReadOnlyCollection<(int X, int Z)> chunks) =>
+        chunks.Distinct().Where(c => _chunks.ContainsKey(c)).ToList();
+
+    private Dictionary<(int X, int Z), List<(int X, int Z)>> GroupByRegion(
+        IReadOnlyCollection<(int X, int Z)> chunks)
+    {
+        var byRegion = new Dictionary<(int X, int Z), List<(int X, int Z)>>();
+        foreach (var chunk in chunks)
+        {
+            var key = (chunk.X >> 5, chunk.Z >> 5);
+            if (!byRegion.TryGetValue(key, out var list))
+                byRegion[key] = list = new List<(int X, int Z)>();
+            list.Add(chunk);
+        }
+        return byRegion;
+    }
+
+    private bool EnsureRegion((int X, int Z) key, out string? error)
+    {
+        error = null;
+        if (_regions.ContainsKey(key)) return true;
+
+        var path = Path.Combine(RegionDir, $"r.{key.X}.{key.Z}.mca");
+        try
+        {
+            Directory.CreateDirectory(RegionDir);
+            if (File.Exists(path))
+            {
+                var opened = RegionFile.Open(path);
+                if (opened is null)
+                {
+                    error = $"无法读取区域文件 {Path.GetFileName(path)}";
+                    return false;
+                }
+                _regions[key] = opened;
+            }
+            else
+            {
+                _regions[key] = RegionFile.Create(path);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"创建区域文件 {Path.GetFileName(path)} 失败：{ex.Message}";
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 写入前的统一准备：检查可写 → 保存撤销快照 → 备份 .mca。
+    /// 只要备份失败就返回 null，调用方必须直接报错，不允许「没备份也写」。
+    /// </summary>
+    private Dictionary<string, byte[]?>? PrepareWrite(
+        IEnumerable<(int X, int Z)> regionKeys, out string? backupDir, out string? error)
+    {
+        backupDir = null;
+        error = null;
+        var keys = regionKeys.Distinct().ToList();
+
+        foreach (var key in keys)
+        {
+            if (!_regions.TryGetValue(key, out var region))
+            {
+                error = "对应区域文件不在内存里，请先刷新";
+                return null;
+            }
+            if (region.HasExternalChunks)
+            {
+                error = $"{Path.GetFileName(region.FilePath)} 含外部 .mcc 区块，为安全起见不写入";
+                return null;
+            }
+        }
+
+        var snapshot = new Dictionary<string, byte[]?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in keys)
+        {
+            var path = _regions[key].FilePath;
+            try
+            {
+                snapshot[path] = File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            catch (Exception ex)
+            {
+                error = $"读取 {Path.GetFileName(path)} 失败：{ex.Message}";
+                return null;
+            }
+        }
+
+        backupDir = BackupRegions(keys, out error);
+        return backupDir is null ? null : snapshot;
+    }
+
+    private string? BackupRegions(IReadOnlyCollection<(int X, int Z)> keys, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrEmpty(WorldDir))
+        {
+            error = "无法确定存档目录，没有备份就不写入";
+            return null;
+        }
+
+        var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+        var relative = Path.GetRelativePath(WorldDir, RegionDir);
+        if (string.IsNullOrEmpty(relative) || relative.StartsWith("..", StringComparison.Ordinal))
+            relative = Path.GetFileName(RegionDir);
+        var root = Path.Combine(WorldDir, "backups", stamp);
+        var targetDir = Path.Combine(root, relative);
+
+        try
+        {
+            Directory.CreateDirectory(targetDir);
+            foreach (var key in keys)
+            {
+                var path = _regions[key].FilePath;
+                if (!File.Exists(path)) continue;
+                var dest = Path.Combine(targetDir, Path.GetFileName(path));
+                File.Copy(path, dest, overwrite: true);
+                var sourceInfo = new FileInfo(path);
+                var destInfo = new FileInfo(dest);
+                if (!destInfo.Exists || destInfo.Length != sourceInfo.Length)
+                {
+                    error = $"备份 {Path.GetFileName(path)} 校验失败";
+                    return null;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            error = "备份失败：" + ex.Message;
+            return null;
+        }
+
+        LastBackupDir = root;
+        return root;
+    }
+
+    private EditResult CommitEdit(IReadOnlyCollection<(int X, int Z)> regionKeys,
+        Dictionary<string, byte[]?> snapshot, string? backupDir,
+        List<(int X, int Z)> removed, List<(int X, int Z)> refreshed)
+    {
+        var touched = 0;
+        try
+        {
+            foreach (var key in regionKeys.Distinct())
+            {
+                _regions[key].Save();
+                touched++;
+            }
+        }
+        catch (Exception ex)
+        {
+            RestoreSnapshot(snapshot);
+            try { Scan(); } catch { }
+            return new EditResult(0, 0, "写入失败，已回滚：" + ex.Message, backupDir);
+        }
+
+        _undo.Add(snapshot);
+        foreach (var chunk in removed) _chunks.Remove(chunk);
+        foreach (var chunk in refreshed) RefreshChunk(chunk);
+
+        return new EditResult(removed.Count, touched, null, backupDir);
+    }
+
+    private void RefreshChunk((int X, int Z) chunk)
+    {
+        var key = (chunk.X >> 5, chunk.Z >> 5);
+        if (!_regions.TryGetValue(key, out var region))
+        {
+            _chunks.Remove(chunk);
+            return;
+        }
+
+        var index = RegionFile.IndexOf(chunk.X, chunk.Z);
+        if (!region.HasChunk(index))
+        {
+            _chunks.Remove(chunk);
+            return;
+        }
+
+        var nbt = region.ReadNbt(index);
+        if (nbt is null)
+        {
+            _chunks.Remove(chunk);
+            SkippedChunks++;
+            return;
+        }
+
+        try
+        {
+            _chunks[chunk] = ChunkSnapshot.Parse(nbt, chunk.X, chunk.Z);
+        }
+        catch
+        {
+            _chunks.Remove(chunk);
+            SkippedChunks++;
+        }
+    }
+
+    private static void RestoreSnapshot(Dictionary<string, byte[]?> snapshot)
+    {
+        foreach (var (path, bytes) in snapshot)
+        {
+            try
+            {
+                if (bytes is null)
+                {
+                    if (File.Exists(path)) File.Delete(path);
+                }
+                else
+                {
+                    File.WriteAllBytes(path, bytes);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("ChunkEdit", $"回滚 {Path.GetFileName(path)} 失败：{ex.Message}");
+            }
+        }
+    }
+
+    private static uint UnixNow() => (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
     /// <summary>撤销上一次编辑：把当时保存的文件字节写回去。</summary>
     public string? Undo()
@@ -392,7 +844,7 @@ public sealed class ChunkMap
     }
 }
 
-public readonly record struct EditResult(int Removed, int RegionsTouched, string? Error)
+public readonly record struct EditResult(int Removed, int RegionsTouched, string? Error, string? BackupPath = null)
 {
     public bool Ok => Error is null;
 }
