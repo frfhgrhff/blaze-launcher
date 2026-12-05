@@ -421,6 +421,19 @@ public sealed class LaunchService
             return new LaunchResult { Success = true, LaunchedInstance = instance.Name, Warnings = warnings };
         }
 
+        // 启动前把界面语言写进实例的 options.txt：启动器选什么语言，进游戏就是什么语言。
+        // 写失败只记日志、不拦启动（游戏会沿用上一次的语言）。
+        try
+        {
+            var mcLanguage = GameLanguage.Map(_app.Settings.Language);
+            if (GameLanguage.ApplyToGameDir(instance.ContentRoot, _app.Settings.Language, out var langChanged) && langChanged)
+                Log.Info("Launch", $"游戏语言已同步为 {mcLanguage}（{GameLanguage.OptionsPath(instance.ContentRoot)}）");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Launch", "同步游戏语言失败：" + ex.Message);
+        }
+
         // ---------------------------------------------------------------- 阶段 8/9
         //
         // 真正开进程之前再确认一次：①用户是否取消了启动（浮层的「取消」必须立刻生效，
