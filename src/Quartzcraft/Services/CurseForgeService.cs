@@ -157,8 +157,18 @@ public sealed class CurseForgeService
         }
     }
 
+    /// <summary>加载器名 → CurseForge 的 modLoaderType（1=Forge 4=Fabric 5=Quilt 6=NeoForge）。</summary>
+    public static int? LoaderType(string? loader) => loader?.Trim().ToLowerInvariant() switch
+    {
+        "forge" => 1,
+        "fabric" => 4,
+        "quilt" => 5,
+        "neoforge" => 6,
+        _ => null,
+    };
+
     public async Task<List<Hit>> SearchAsync(string query, string projectType, string? gameVersion, int limit = 24,
-        int offset = 0, string sort = "popular", string? key = null, CancellationToken ct = default)
+        int offset = 0, string sort = "popular", string? loader = null, string? key = null, CancellationToken ct = default)
     {
         var classId = ClassIdOf(projectType);
         // sortField: 2=人气 3=最近更新 4=名称 6=总下载
@@ -174,6 +184,10 @@ public sealed class CurseForgeService
                   $"&sortField={sortField}&sortOrder=desc" +
                   $"&pageSize={Math.Clamp(limit, 1, 50)}&index={Math.Max(0, offset)}";
         if (!string.IsNullOrWhiteSpace(gameVersion)) url += $"&gameVersion={Uri.EscapeDataString(gameVersion!)}";
+        // 加载器过滤只对模组 / 整合包有意义，地图和投影带上会直接搜空
+        var loaderType = LoaderType(loader);
+        if (loaderType is not null && projectType is "mod" or "modpack")
+            url += $"&modLoaderType={loaderType}";
 
         // 社区镜像拼一页 20 条要 5~18 秒（它得回源抓每个项目），所以结果落盘缓存，
         // 翻回来、切分类、重开启动器都不用再等一次。

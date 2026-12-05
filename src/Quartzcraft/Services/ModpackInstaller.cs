@@ -142,6 +142,7 @@ public sealed class ModpackInstaller
             if (root.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Array)
             {
                 var task = _app.Download.CreateTask($"安装整合包：{packName}", $"{files.GetArrayLength()} 个文件");
+                task.MaxConcurrency = 32;
                 foreach (var file in files.EnumerateArray())
                 {
                     ct.ThrowIfCancellationRequested();
@@ -175,7 +176,7 @@ public sealed class ModpackInstaller
                 if (task.Items.Count > 0)
                 {
                     log?.Invoke($"下载 {task.Items.Count} 个整合包文件…");
-                    await _app.Downloads.RunAsync(_app.Download, task);
+                    await _app.Downloads.RunWithRetryAsync(_app.Download, task, retries: 2, log);
                     if (task.State == DownloadState.Failed)
                         log?.Invoke($"有文件下载失败：{task.Error}（可到下载面板重试）");
                 }
@@ -267,6 +268,7 @@ public sealed class ModpackInstaller
 
                 var cf = new CurseForgeService();
                 var task = _app.Download.CreateTask($"安装整合包：{packName}", "从 CurseForge 拉取模组");
+                task.MaxConcurrency = 32;
                 var missing = 0;
                 foreach (var file in files.EnumerateArray())
                 {
@@ -290,7 +292,7 @@ public sealed class ModpackInstaller
                 if (task.Items.Count > 0)
                 {
                     log?.Invoke($"下载 {task.Items.Count} 个模组…");
-                    await _app.Downloads.RunAsync(_app.Download, task);
+                    await _app.Downloads.RunWithRetryAsync(_app.Download, task, retries: 2, log);
                 }
                 if (missing > 0) log?.Invoke($"有 {missing} 个模组作者关闭了第三方下载，需要手动补");
             }

@@ -43,7 +43,8 @@ public sealed class DownloadPage : PageBase
 
     private sealed record Entry(
         string Source, string Id, string Slug, string Title, string Author,
-        string Description, string? IconUrl, long Downloads, string Kind);
+        string Description, string? IconUrl, long Downloads, string Kind,
+        List<string>? Versions = null, List<string>? Loaders = null, string? IncompatReason = null);
 
     private readonly StackPanel _kindRow = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
     private readonly TextBox _search = new() { Watermark = "搜索，例如 sodium、create、冒险地图…", MinHeight = 34 };
@@ -53,10 +54,43 @@ public sealed class DownloadPage : PageBase
     private readonly ScrollViewer _scroll;
     private readonly ProgressBar _busy = new() { IsIndeterminate = true, Height = 3, IsVisible = false };
 
+    // ---- 按实例筛选
+    private readonly ComboBox _instanceBox = new() { MinHeight = 34, Width = 220, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _onlyBtn = new() { Classes = { "sm" }, Padding = new Thickness(10, 5), BorderThickness = new Thickness(0) };
+    private readonly Button _allBtn = new() { Classes = { "sm" }, Padding = new Thickness(10, 5), BorderThickness = new Thickness(0) };
+    private readonly TextBlock _filterHint = new()
+    {
+        FontSize = 11.5,
+        Foreground = Ui.Res("TextMutedBrush"),
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(0, 2, 0, 0),
+    };
+    private readonly List<McInstance> _instanceChoices = new();
+    private bool _onlyCompatible = true;
+    private string? _filterInstanceName;
+    private bool _syncingInstanceBox;
+    private bool _hookedInstances;
+
+    // ---- 页面容器与链接下载
+    private readonly Border _filterBar;
+    private readonly Border _linkHost;
+    private readonly TextBox _linkUrls = new() { AcceptsReturn = true, MinHeight = 64, Watermark = "每行一个 http/https 直链，例如 https://cdn.modrinth.com/data/…/xxx.jar" };
+    private readonly TextBox _linkName = new() { Watermark = "文件名（可选，留空自动推导）", MinHeight = 32 };
+    private readonly TextBox _linkDir = new() { MinHeight = 32 };
+    private Button _linkStart = null!;
+    private Button _linkPause = null!;
+    private Button _linkCancel = null!;
+    private readonly TextBlock _linkStatus = new() { FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap };
+    private readonly ProgressBar _linkBar = new() { Minimum = 0, Maximum = 100, Height = 6, Value = 0 };
+    private DownloadTask? _linkTask;
+    private Avalonia.Threading.DispatcherTimer? _linkTimer;
+
     private KindDef _kind = Kinds[0];
     private string _sort = "downloads";
     private int _offset;
     private bool _loading;
+    /// <summary>每次 ReloadAsync 自增；发出去的旧请求回来时凭它判断自己是否已经过期。</summary>
+    private int _loadGen;
     private bool _hasMore = true;
     private bool _favoritesOnly;
     private CancellationTokenSource? _cts;
@@ -81,8 +115,26 @@ public sealed class DownloadPage : PageBase
             Content = CartContent(),
         };
         _cartButton.Click += (_, _) => ShowCart();
-        Grid.SetColumn(_cartButton, 1);
-        header.Children.Add(_cartButton);
+
+        var linkToggle = new Button
+        {
+            Classes = { "ghost" },
+            Padding = new Thickness(13, 7),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = HeaderIconText(Ico.Link, "链接下载"),
+        };
+        linkToggle.Click += (_, _) =>
+        {
+            _linkHost.IsVisible = !_linkHost.IsVisible;
+            if (_linkHost.IsVisible) _linkUrls.Focus();
+        };
+
+        var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
+        headerActions.Children.Add(_cartButton);
+        headerActions.Children.Add(linkToggle);
+        Grid.SetColumn(headerActions, 1);
+        header.Children.Add(headerActions);
 
         // 搜索 + 排序
         var sortBox = new ComboBox
@@ -106,9 +158,12 @@ public sealed class DownloadPage : PageBase
 
         BuildKindRow();
 
-        var toolbar = new StackPanel { Spacing = 9, Margin = new Thickness(0, 12, 0, 10) };
+        var toolbar = new StackPanel { Spacing = 9, Margin = new Thickness(0, 10, 0, 10) };
         toolbar.Children.Add(searchRow);
         toolbar.Children.Add(_kindRow);
+
+        _linkHost = BuildLinkPanel();
+        _filterBar = BuildFilterBar();
 
         _scroll = new ScrollViewer
         {
@@ -132,6 +187,10 @@ public sealed class DownloadPage : PageBase
         var root = new DockPanel { Margin = new Thickness(22, 8, 22, 14) };
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
+        DockPanel.SetDock(_filterBar, Dock.Top);
+        root.Children.Add(_filterBar);
+        DockPanel.SetDock(_linkHost, Dock.Top);
+        root.Children.Add(_linkHost);
         DockPanel.SetDock(toolbar, Dock.Top);
         root.Children.Add(toolbar);
         DockPanel.SetDock(_busy, Dock.Top);
@@ -150,7 +209,454 @@ public sealed class DownloadPage : PageBase
             if (string.IsNullOrWhiteSpace(_search.Text)) await ReloadAsync();
         };
 
+        RefreshInstanceChoices();
+        UpdateFilterBar();
+        _linkDir.Text = DefaultDownloadDir();
+
         App.Cart.Changed += OnCartChanged;
+    }
+
+    private static Control HeaderIconText(string icon, string text)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        panel.Children.Add(Ui.Icon(icon, 15, "TextSecondaryBrush"));
+        panel.Children.Add(new TextBlock { Text = text, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
+        return panel;
+    }
+
+    // ------------------------------------------------------------ 按实例筛选
+
+    /// <summary>过滤条：实例下拉 + 「只看兼容 / 全部版本」分段按钮 + 当前条件摘要。</summary>
+    private Border BuildFilterBar()
+    {
+        var stack = new StackPanel { Spacing = 4 };
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        row.Children.Add(Ui.Icon(Ico.Layers, 15, "AccentBrush"));
+        row.Children.Add(new TextBlock
+        {
+            Text = "按实例筛选",
+            FontSize = 12.5,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        row.Children.Add(_instanceBox);
+
+        var segmented = new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            Background = Ui.Res("PanelBrush"),
+            Padding = new Thickness(2),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var segRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        _onlyBtn.Content = "只看兼容";
+        _allBtn.Content = "全部版本";
+        _onlyBtn.Click += async (_, _) => await SetOnlyCompatibleAsync(true);
+        _allBtn.Click += async (_, _) => await SetOnlyCompatibleAsync(false);
+        segRow.Children.Add(_onlyBtn);
+        segRow.Children.Add(_allBtn);
+        segmented.Child = segRow;
+        row.Children.Add(segmented);
+
+        stack.Children.Add(row);
+        stack.Children.Add(_filterHint);
+
+        _instanceBox.SelectionChanged += (_, _) =>
+        {
+            if (_syncingInstanceBox) return;
+            OnInstanceChanged();
+        };
+
+        return new Border
+        {
+            Background = Ui.Res("Panel2Brush"),
+            BorderBrush = Ui.Res("BorderBrushSoft"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 8),
+            Margin = new Thickness(0, 10, 0, 0),
+            Child = stack,
+        };
+    }
+
+    /// <summary>当前过滤目标：优先用户在下拉里选的实例，其次设置里的选中实例，最后第一个。</summary>
+    private ResourceTarget? Target => CurrentInstance is { } inst ? ResourceTarget.FromInstance(inst) : null;
+
+    private void RefreshInstanceChoices()
+    {
+        var all = App.Instances.Instances;
+        _syncingInstanceBox = true;
+        try
+        {
+            _instanceChoices.Clear();
+            _instanceChoices.AddRange(all);
+            _instanceBox.ItemsSource = all.Select(i => $"{i.DisplayName ?? i.Name} · {ResourceTarget.FromInstance(i).Condition}").ToList();
+
+            var wanted = _filterInstanceName ?? App.Settings.SelectedInstance;
+            var idx = wanted is null ? -1 : all.FindIndex(i => i.Name == wanted);
+            if (idx < 0) idx = all.Count > 0 ? 0 : -1;
+            _instanceBox.SelectedIndex = idx;
+            _filterInstanceName = idx >= 0 ? all[idx].Name : null;
+        }
+        finally
+        {
+            _syncingInstanceBox = false;
+        }
+    }
+
+    private void OnInstanceChanged()
+    {
+        if (_instanceBox.SelectedIndex < 0 || _instanceBox.SelectedIndex >= _instanceChoices.Count) return;
+        var instance = _instanceChoices[_instanceBox.SelectedIndex];
+        _filterInstanceName = instance.Name;
+        if (App.Settings.SelectedInstance != instance.Name)
+        {
+            App.Settings.SelectedInstance = instance.Name;
+            try { App.Settings.Save(); } catch { }
+        }
+        UpdateFilterBar();
+        _ = ReloadAsync();
+    }
+
+    private async Task SetOnlyCompatibleAsync(bool only)
+    {
+        if (_onlyCompatible == only) return;
+        _onlyCompatible = only;
+        UpdateFilterBar();
+        await ReloadAsync();
+    }
+
+    private void UpdateFilterBar()
+    {
+        _onlyBtn.Background = _onlyCompatible ? Ui.Res("AccentBrushSoft") : Brushes.Transparent;
+        _allBtn.Background = _onlyCompatible ? Brushes.Transparent : Ui.Res("AccentBrushSoft");
+        _onlyBtn.Foreground = _onlyCompatible ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush");
+        _allBtn.Foreground = _onlyCompatible ? Ui.Res("TextSecondaryBrush") : Ui.Res("AccentBrush");
+
+        var target = Target;
+        if (_instanceChoices.Count == 0)
+            _filterHint.Text = "还没有实例：先装一个游戏版本，才能按实例筛版本。";
+        else if (target is null || target.McVersion.Length == 0)
+            _filterHint.Text = "这个实例没识别出 MC 版本，暂不按版本过滤。";
+        else
+            _filterHint.Text = $"当前条件：实例 {target.Display} · {target.Condition} · " +
+                               (_onlyCompatible
+                                   ? "只看兼容（服务端用 game_versions / loaders 过滤）"
+                                   : "全部版本（不兼容的会标出原因）");
+    }
+
+    private void HookInstances()
+    {
+        if (_hookedInstances) return;
+        _hookedInstances = true;
+        App.Instances.Changed += OnInstancesChanged;
+    }
+
+    private void UnhookInstances()
+    {
+        if (!_hookedInstances) return;
+        _hookedInstances = false;
+        App.Instances.Changed -= OnInstancesChanged;
+    }
+
+    private void OnInstancesChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+    {
+        var before = Target?.Condition;
+        RefreshInstanceChoices();
+        UpdateFilterBar();
+        // 启动时实例扫描是后台跑的：扫完若过滤条件变了，当前这份列表已经不适用了
+        if (before != Target?.Condition && _list.Children.Count > 0 && !_favoritesOnly) _ = ReloadAsync();
+    });
+
+    // ------------------------------------------------------------ 链接下载
+
+    private Border BuildLinkPanel()
+    {
+        var stack = new StackPanel { Spacing = 8 };
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        head.Children.Add(Ui.Icon(Ico.Link, 16, "AccentBrush"));
+        head.Children.Add(new TextBlock
+        {
+            Text = "链接下载",
+            FontSize = 13.5,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        head.Children.Add(new TextBlock
+        {
+            Text = "任意 http/https 直链 · 多线程分片 · 暂停续传 · 支持一次粘贴多条",
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        stack.Children.Add(head);
+        stack.Children.Add(_linkUrls);
+
+        var dirRow = new Grid { ColumnDefinitions = new ColumnDefinitions("2*,3*,Auto") };
+        dirRow.Children.Add(_linkName);
+        _linkDir.Margin = new Thickness(6, 0, 0, 0);
+        Grid.SetColumn(_linkDir, 1);
+        dirRow.Children.Add(_linkDir);
+        var browse = new Button { Content = "选择目录", Classes = { "sm" }, Padding = new Thickness(10, 5), Margin = new Thickness(6, 0, 0, 0) };
+        browse.Click += async (_, _) =>
+        {
+            var picked = await Core.FilePicker.PickFolderAsync(Shell, "选择保存目录");
+            if (!string.IsNullOrWhiteSpace(picked)) _linkDir.Text = picked;
+        };
+        Grid.SetColumn(browse, 2);
+        dirRow.Children.Add(browse);
+        stack.Children.Add(dirRow);
+
+        _linkStart = new Button { Content = "开始下载", Classes = { "primary" }, Padding = new Thickness(14, 6) };
+        _linkStart.Click += async (_, _) => await StartLinkDownloadAsync();
+        _linkPause = new Button { Content = "暂停", Classes = { "sm" }, Padding = new Thickness(12, 5), IsEnabled = false };
+        _linkPause.Click += (_, _) => ToggleLinkPause();
+        _linkCancel = new Button { Content = "取消", Classes = { "sm" }, Padding = new Thickness(12, 5), IsEnabled = false };
+        _linkCancel.Click += (_, _) => CancelLinkDownload();
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        actions.Children.Add(_linkStart);
+        actions.Children.Add(_linkPause);
+        actions.Children.Add(_linkCancel);
+
+        var actionRow = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        actionRow.Children.Add(actions);
+        _linkStatus.Margin = new Thickness(10, 0, 0, 0);
+        _linkStatus.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_linkStatus, 1);
+        actionRow.Children.Add(_linkStatus);
+        stack.Children.Add(actionRow);
+        stack.Children.Add(_linkBar);
+
+        return new Border
+        {
+            IsVisible = false,
+            Background = Ui.Res("Panel2Brush"),
+            BorderBrush = Ui.Res("BorderBrushSoft"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 12),
+            Margin = new Thickness(0, 10, 0, 0),
+            Child = stack,
+        };
+    }
+
+    private string DefaultDownloadDir()
+    {
+        try
+        {
+            var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            if (Directory.Exists(downloads)) return downloads;
+        }
+        catch { }
+        var instance = CurrentInstance;
+        if (instance is not null)
+        {
+            try { if (Directory.Exists(instance.ContentRoot)) return instance.ContentRoot; } catch { }
+        }
+        return Core.Paths.DataDir;
+    }
+
+    private static bool IsHttp(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
+    private async Task StartLinkDownloadAsync()
+    {
+        if (_linkTask is { } busy && busy.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused)
+        {
+            Toast.Show(this, "上一个链接下载还没结束，先暂停或取消它", ToastKind.Warning, 4000);
+            return;
+        }
+
+        var raw = (_linkUrls.Text ?? "")
+            .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Trim())
+            .Where(s => s.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var urls = raw.Where(IsHttp).ToList();
+        if (urls.Count == 0)
+        {
+            Toast.Show(this, "先粘贴至少一个 http/https 直链（每行一个）", ToastKind.Warning, 5000);
+            return;
+        }
+        if (urls.Count != raw.Count)
+            Toast.Show(this, $"已跳过 {raw.Count - urls.Count} 条不是 http/https 的链接", ToastKind.Warning, 5000);
+
+        var dir = (_linkDir.Text ?? "").Trim();
+        if (dir.Length == 0) dir = DefaultDownloadDir();
+        try { Directory.CreateDirectory(dir); }
+        catch (Exception ex)
+        {
+            Toast.Show(this, "保存目录不可用：" + ex.Message, ToastKind.Error, 6000);
+            return;
+        }
+
+        var manualName = (_linkName.Text ?? "").Trim();
+        _linkStart.IsEnabled = false;
+        _linkStatus.Text = "正在解析文件名/大小…";
+
+        try
+        {
+            // HEAD 一次拿到文件名与大小：后面的分片判定不用再探一遍，进度条也能立刻显示总量
+            var probed = await Task.WhenAll(urls.Select(async u => (Url: u, Info: await DownloadService.InspectAsync(u))));
+
+            var task = App.Download.CreateTask("链接下载", $"{urls.Count} 个文件");
+            task.MaxConcurrency = Math.Clamp(urls.Count, 1, 4);
+
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (url, info) in probed)
+            {
+                // 只有单个链接时才让「文件名」输入框生效，多链接按各自 URL 推导
+                var name = urls.Count == 1 && manualName.Length > 0
+                    ? DownloadService.SanitizeFileName(manualName)
+                    : info.Name;
+                name = MakeUnique(name, used);
+                task.Items.Add(new DownloadItem
+                {
+                    Url = url,
+                    Dest = Path.Combine(dir, name),
+                    DisplayName = name,
+                    ExpectedSize = info.Size > 0 ? info.Size : null,
+                    Category = "链接下载",
+                });
+            }
+
+            _linkTask = task;
+            _linkPause.Content = "暂停";
+            _linkPause.IsEnabled = true;
+            _linkCancel.IsEnabled = true;
+            StartLinkTimer();
+            _ = RunLinkTaskAsync(task);
+            Toast.Show(this, $"已加入 {urls.Count} 个链接 → {dir}", ToastKind.Info, 4000);
+        }
+        catch (Exception ex)
+        {
+            _linkStart.IsEnabled = true;
+            _linkStatus.Text = "启动失败：" + ex.Message;
+            Toast.Show(this, "启动失败：" + ex.Message, ToastKind.Error, 6000);
+        }
+    }
+
+    private async Task RunLinkTaskAsync(DownloadTask task)
+    {
+        try
+        {
+            await App.Downloads.RunAsync(App.Download, task);
+        }
+        catch (Exception ex)
+        {
+            Core.Log.Warn("Download", "链接下载失败：" + ex.Message);
+        }
+        finally
+        {
+            StopLinkTimer();
+            RefreshLinkStatus();
+            _linkStart.IsEnabled = true;
+            _linkPause.IsEnabled = false;
+            _linkCancel.IsEnabled = false;
+            _linkPause.Content = "暂停";
+        }
+    }
+
+    private void StartLinkTimer()
+    {
+        StopLinkTimer();
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        timer.Tick += (_, _) => RefreshLinkStatus();
+        _linkTimer = timer;
+        timer.Start();
+    }
+
+    private void StopLinkTimer()
+    {
+        try { _linkTimer?.Stop(); } catch { }
+        _linkTimer = null;
+    }
+
+    private void RefreshLinkStatus()
+    {
+        var task = _linkTask;
+        if (task is null) return;
+
+        _linkBar.Value = task.Percent;
+        _linkPause.Content = task.State == DownloadState.Paused ? "继续" : "暂停";
+        _linkPause.IsEnabled = task.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused;
+        _linkCancel.IsEnabled = !task.IsFinished;
+
+        var parts = new List<string>();
+        if (task.State == DownloadState.Completed)
+        {
+            var elapsed = (task.FinishedAt ?? DateTime.Now) - task.Started;
+            parts.Add($"完成：{task.CompletedCount}/{task.Items.Count} 个");
+            parts.Add(FmtBytes(task.Received));
+            parts.Add($"用时 {elapsed.TotalSeconds:F1}s");
+        }
+        else if (task.State == DownloadState.Failed)
+        {
+            parts.Add($"失败：{task.Error ?? "未知错误"}");
+            parts.Add($"{task.CompletedCount}/{task.Items.Count} 个已完成");
+        }
+        else if (task.State == DownloadState.Cancelled)
+        {
+            parts.Add("已取消");
+            parts.Add($"{task.CompletedCount}/{task.Items.Count} 个已完成");
+        }
+        else
+        {
+            if (task.State == DownloadState.Paused) parts.Add("已暂停");
+            parts.Add($"{task.CompletedCount}/{task.Items.Count} 个");
+            parts.Add($"{FmtBytes(task.Received)}/{FmtBytes(task.Total)}（{task.Percent:F0}%）");
+            parts.Add($"{task.Speed / 1024 / 1024:F2} MB/s");
+            if (task.Eta > TimeSpan.Zero) parts.Add($"剩余 {FmtEta(task.Eta)}");
+            // 分片与连接数是「真的在并发」的直接证据，放在界面上比藏在设置里有说服力
+            if (task.ActiveSegments > 0) parts.Add($"分片 {task.ActiveSegments}");
+            if (task.ActiveConnections > 0) parts.Add($"连接 {task.ActiveConnections}");
+        }
+        _linkStatus.Text = string.Join(" · ", parts);
+    }
+
+    private void ToggleLinkPause()
+    {
+        if (_linkTask is null) return;
+        if (_linkTask.State == DownloadState.Paused) App.Downloads.Resume(_linkTask);
+        else App.Downloads.Pause(_linkTask);
+        RefreshLinkStatus();
+    }
+
+    private void CancelLinkDownload()
+    {
+        if (_linkTask is null) return;
+        App.Downloads.Cancel(_linkTask);
+        RefreshLinkStatus();
+    }
+
+    private static string MakeUnique(string name, HashSet<string> used)
+    {
+        var baseName = Path.GetFileNameWithoutExtension(name);
+        var ext = Path.GetExtension(name);
+        var candidate = name;
+        var i = 2;
+        while (!used.Add(candidate)) candidate = $"{baseName} ({i++}){ext}";
+        return candidate;
+    }
+
+    /// <summary>字节数 → 12.3 MB。进度文案里到处用，抽一个免得每处自己算。</summary>
+    private static string FmtBytes(long bytes)
+    {
+        if (bytes <= 0) return "0 B";
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F0} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / 1024.0 / 1024:F1} MB";
+        return $"{bytes / 1024.0 / 1024 / 1024:F2} GB";
+    }
+
+    private static string FmtEta(TimeSpan eta)
+    {
+        if (eta <= TimeSpan.Zero) return "—";
+        return eta.TotalHours >= 1 ? $"{(int)eta.TotalHours}h{eta.Minutes:00}m" : $"{(int)eta.TotalMinutes:00}:{eta.Seconds:00}";
     }
 
     private void OnCartChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -239,11 +745,17 @@ public sealed class DownloadPage : PageBase
 
     public override async Task LoadAsync()
     {
-        if (_list.Children.Count == 0) await ReloadAsync();
+        HookInstances();
+        var before = Target?.Condition;
+        RefreshInstanceChoices();
+        UpdateFilterBar();
+        // 实例变了（在实例库切换、导入新版本）就按新条件重查，否则沿用上次的列表
+        if (_list.Children.Count == 0 || before != Target?.Condition) await ReloadAsync();
     }
 
     public override void OnNavigatedAway()
     {
+        UnhookInstances();
         _cts?.Cancel();
     }
 
@@ -252,9 +764,11 @@ public sealed class DownloadPage : PageBase
         _cts?.Cancel();
         _cts?.Dispose();          // 旧源不释放，挂在它上面的续期注册会一直留着
         _cts = new CancellationTokenSource();
+        _loadGen++;               // 让还在飞的旧请求作废，别把旧数据写回列表
 
         _offset = 0;
         _hasMore = true;
+        _loading = false;         // 旧请求被取消后不会再有机会复位它
         _list.Children.Clear();
 
         if (_favoritesOnly)
@@ -303,6 +817,7 @@ public sealed class DownloadPage : PageBase
     {
         if (_favoritesOnly) return;
         if (_loading || !_hasMore) return;
+        var gen = _loadGen;
         _loading = true;
         _busy.IsVisible = true;
 
@@ -326,6 +841,7 @@ public sealed class DownloadPage : PageBase
         try
         {
             var entries = await FetchAsync(keyword, _offset, PageSize, ct);
+            if (gen != _loadGen) return;   // 期间用户切了实例/分类：结果作废，别覆盖新列表
             Core.Log.Debug("Download", $"{_kind.Key} 取到 {entries.Count} 条，用时 {watch.ElapsedMilliseconds} ms");
             if (skeleton)
             {
@@ -366,15 +882,20 @@ public sealed class DownloadPage : PageBase
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
+            if (gen != _loadGen) return;
             if (skeleton) { _list.Children.Clear(); skeleton = false; }
             _status.Text = "加载失败：" + ex.Message;
             _hasMore = false;
         }
         finally
         {
-            if (skeleton) _list.Children.Clear();
-            _loading = false;
-            _busy.IsVisible = false;
+            // 过期请求不能复位新请求的状态，否则 _busy 会提前消失、下一屏加载被误判为「已在加载」
+            if (gen == _loadGen)
+            {
+                if (skeleton) _list.Children.Clear();
+                _loading = false;
+                _busy.IsVisible = false;
+            }
         }
     }
 
@@ -425,30 +946,62 @@ public sealed class DownloadPage : PageBase
 
     private async Task<List<Entry>> FetchAsync(string keyword, int offset, int limit, CancellationToken ct)
     {
-        var gameVersion = TargetInstance?.VersionId;
+        var target = Target;
+        var loader = target?.Loaders.FirstOrDefault();
+        var gameVersion = target?.McVersion;
+
+        // 「只看兼容」时把版本 / 加载器交给服务端过滤（Modrinth 的 game_versions / loaders），
+        // 「全部版本」则放开过滤，改由 ResourceFilter 在本地标出「为什么不兼容」。
+        var filterVersion = _onlyCompatible && !string.IsNullOrEmpty(gameVersion) ? gameVersion : null;
+        var filterLoader = _onlyCompatible ? loader : null;
 
         if (!_kind.CurseForge)
         {
-            var hits = await App.Modrinth.SearchAsync(keyword, _kind.Key, null, null, limit, offset, _sort, ct);
-            return hits.Select(h => new Entry("modrinth", h.Id, h.Slug, h.Title, h.Author,
-                h.Description, h.IconUrl, h.Downloads, _kind.Key)).ToList();
+            var hits = await App.Modrinth.SearchAsync(keyword, _kind.Key, filterLoader, filterVersion, limit, offset, _sort, ct);
+            return hits.Select(h => ToEntry(h, target)).ToList();
         }
 
-        var cfHits = await App.CurseForge.SearchAsync(keyword, _kind.Key, null, limit, offset, _sort, null, ct);
+        // 地图 / 投影在 CurseForge 上基本不标游戏版本，带上版本过滤会一条都搜不到
+        var cfVersion = _kind.Key is "world" or "schematic" ? null : filterVersion;
+        var cfHits = await App.CurseForge.SearchAsync(keyword, _kind.Key, cfVersion, limit, offset, _sort, filterLoader, null, ct);
         return cfHits.Select(h => new Entry("curseforge", h.Id.ToString(), "", h.Title, h.Author,
             h.Description, h.IconUrl, h.Downloads, _kind.Key)).ToList();
     }
 
-    private static Control EmptyHint(string keyword) => new TextBlock
+    /// <summary>把 Modrinth 的搜索命中转成列表行，并算出「不兼容 + 原因」。</summary>
+    private Entry ToEntry(ModrinthService.Hit h, ResourceTarget? target)
     {
-        Text = string.IsNullOrEmpty(keyword)
-            ? "这一栏暂时没取到数据，可能是网络问题，稍后再试一次。"
-            : $"没找到和「{keyword}」相关的内容。",
-        FontSize = 12.5,
-        Foreground = Ui.Res("TextMutedBrush"),
-        TextWrapping = TextWrapping.Wrap,
-        Margin = new Thickness(4, 30, 4, 4),
-    };
+        var loaders = ResourceFilter.PickLoaders(h.Categories);
+        var verdict = target is null
+            ? Compatibility.Compatible
+            : ResourceFilter.Judge(target, h.Versions, loaders, h.ProjectType);
+        return new Entry("modrinth", h.Id, h.Slug, h.Title, h.Author, h.Description, h.IconUrl,
+            h.Downloads, _kind.Key, h.Versions, loaders, verdict.Reason);
+    }
+
+    private Control EmptyHint(string keyword)
+    {
+        if (_onlyCompatible && Target is { McVersion.Length: > 0 } target)
+        {
+            return Ui.EmptyState(
+                Ico.Search,
+                string.IsNullOrEmpty(keyword) ? "这个实例下没有搜到资源" : $"「{keyword}」没有适配 {target.Condition} 的结果",
+                "可以切到「全部版本」看看——不兼容的资源会标出它需要什么版本。",
+                "看全部版本",
+                btn => { _ = SetOnlyCompatibleAsync(false); });
+        }
+
+        return new TextBlock
+        {
+            Text = string.IsNullOrEmpty(keyword)
+                ? "这一栏暂时没取到数据，可能是网络问题，稍后再试一次。"
+                : $"没找到和「{keyword}」相关的内容。",
+            FontSize = 12.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(4, 30, 4, 4),
+        };
+    }
 
     private Control EntryRow(Entry e)
     {
@@ -500,6 +1053,36 @@ public sealed class DownloadPage : PageBase
             FontSize = 10.5,
             Foreground = Ui.Res("TextSecondaryBrush"),
         });
+
+        // 不兼容时把原因写清楚：「需要 1.20.1，当前 1.21.11」比一个红点有用得多
+        if (!string.IsNullOrEmpty(e.IncompatReason))
+        {
+            var badge = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 3, 0, 0) };
+            badge.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = Ui.Res("WarningBrush"),
+                Padding = new Thickness(6, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = "不兼容",
+                    FontSize = 10,
+                    FontWeight = FontWeight.SemiBold,
+                    Foreground = Ui.Res("TextPrimaryBrush"),
+                },
+            });
+            badge.Children.Add(new TextBlock
+            {
+                Text = e.IncompatReason,
+                FontSize = 10.5,
+                Foreground = Ui.Res("WarningBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 460,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            texts.Children.Add(badge);
+        }
         Grid.SetColumn(texts, 1);
         grid.Children.Add(texts);
 
@@ -639,14 +1222,18 @@ public sealed class DownloadPage : PageBase
         finally { IconGate.Release(); }
     }
 
-    private McInstance? TargetInstance
+    private McInstance? CurrentInstance
     {
         get
         {
             var all = App.Instances.Instances;
-            return all.FirstOrDefault(i => i.Name == App.Settings.SelectedInstance) ?? all.FirstOrDefault();
+            if (all.Count == 0) return null;
+            var name = _filterInstanceName ?? App.Settings.SelectedInstance;
+            return all.FirstOrDefault(i => i.Name == name) ?? all[0];
         }
     }
+
+    private McInstance? TargetInstance => CurrentInstance;
 
     private async Task<bool> InstallOneAsync(Entry e)
     {

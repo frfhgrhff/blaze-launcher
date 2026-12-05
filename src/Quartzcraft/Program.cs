@@ -9,10 +9,64 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        // 无界面自检 / 实测入口：不初始化 Avalonia，跑完直接退出（结果同时落盘到 %TEMP%\qc-bench.txt）。
+        if (RunHeadlessTool(args)) return;
+
         RemoveDownloadMark();
         var headless = args.Contains("--headless") || Environment.GetEnvironmentVariable("QC_SMOKE") == "1";
         var passthrough = args.Where(a => a != "--headless").ToArray();
         BuildAvaloniaApp(headless).StartWithClassicDesktopLifetime(passthrough);
+    }
+
+    /// <summary>处理 --filter-selftest / --dlbench / --install-bench，返回 true 表示已经处理完。</summary>
+    private static bool RunHeadlessTool(string[] args)
+    {
+        if (args.Contains("--filter-selftest"))
+        {
+            Environment.Exit(Services.DownloadBench.FilterSelfTest());
+            return true;
+        }
+
+        if (args.Contains("--filter-live"))
+        {
+            var idx = Array.IndexOf(args, "--filter-live");
+            var version = idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : "1.21.11";
+            var loader = idx >= 0 && idx + 2 < args.Length ? args[idx + 2] : "fabric";
+            Environment.Exit(Services.DownloadBench.RunFilterLiveAsync(version, loader).GetAwaiter().GetResult());
+            return true;
+        }
+
+        if (args.Contains("--dlbench"))
+        {
+            var runs = 3;
+            var idx = Array.IndexOf(args, "--dlbench");
+            if (idx >= 0 && idx + 1 < args.Length && int.TryParse(args[idx + 1], out var n) && n > 0) runs = n;
+            Environment.Exit(Services.DownloadBench.RunDownloadBenchAsync(runs).GetAwaiter().GetResult());
+            return true;
+        }
+
+        if (args.Contains("--pause-bench"))
+        {
+            Environment.Exit(Services.DownloadBench.RunPauseBenchAsync().GetAwaiter().GetResult());
+            return true;
+        }
+
+        if (args.Contains("--install-bench"))
+        {
+            var idx = Array.IndexOf(args, "--install-bench");
+            if (idx < 0 || idx + 2 >= args.Length)
+            {
+                Console.WriteLine("用法：--install-bench <MC 版本> <游戏目录>");
+                Environment.Exit(2);
+                return true;
+            }
+            var version = args[idx + 1];
+            var gameDir = args[idx + 2];
+            Environment.Exit(Services.DownloadBench.RunInstallBenchAsync(version, gameDir).GetAwaiter().GetResult());
+            return true;
+        }
+
+        return false;
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
