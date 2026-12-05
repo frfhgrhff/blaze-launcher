@@ -80,16 +80,7 @@ public sealed class AssistantService
 
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
         request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
-        var provider = GetProvider(settings.AssistantProvider);
-        if (!string.IsNullOrWhiteSpace(settings.AssistantApiKey))
-            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + settings.AssistantApiKey.Trim());
-        if (provider.Key is "openrouter")
-        {
-            request.Headers.TryAddWithoutValidation("HTTP-Referer", "https://github.com/blaze-launcher");
-            request.Headers.TryAddWithoutValidation("X-Title", "Blaze Launcher");
-        }
-        if (provider.Key == "gemini" && !string.IsNullOrWhiteSpace(settings.AssistantApiKey))
-            request.Headers.TryAddWithoutValidation("x-goog-api-key", settings.AssistantApiKey.Trim());
+        ApplyHeaders(request, settings);
 
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         var text = await response.Content.ReadAsStringAsync(ct);
@@ -110,6 +101,119 @@ public sealed class AssistantService
             throw new IOException("返回内容解析失败：" + ex.Message + "\n" + Trim(text, 300));
         }
         throw new IOException("接口没有返回文本内容：" + Trim(text, 300));
+    }
+
+    /// <summary>
+    /// 流式对话（SSE）：边收边把增量交给 <paramref name="onDelta"/>，页面据此逐字气泡。
+    /// 接口不支持流式（没有给出任何增量）时，自动回退成一次性的 <see cref="ChatAsync"/>。
+    /// 网络细节与 <see cref="ChatAsync"/> 完全共用，避免弹窗 / 整页各维护一套。
+    /// </summary>
+    public async Task<string> ChatStreamAsync(
+        Settings settings,
+        IReadOnlyList<ChatTurn> turns,
+        Action<string> onDelta,
+        CancellationToken ct = default)
+    {
+        var url = ResolveBaseUrl(settings);
+        var body = new JsonObject
+        {
+            ["model"] = ResolveModel(settings),
+            ["temperature"] = 0.6,
+            ["max_tokens"] = 900,
+            ["stream"] = true,
+            ["messages"] = new JsonArray(turns.Select(t => (JsonNode)new JsonObject
+            {
+                ["role"] = t.Role,
+                ["content"] = t.Content,
+            }).ToArray()),
+        };
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        ApplyHeaders(request, settings);
+
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await response.Content.ReadAsStringAsync(ct);
+            throw new IOException($"接口返回 {(int)response.StatusCode}：{Trim(error, 300)}");
+        }
+
+        var builder = new StringBuilder();
+        var gotDelta = false;
+
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+
+        while (await reader.ReadLineAsync(ct) is { } raw)
+        {
+            var line = raw.Trim();
+            if (line.Length == 0) continue;
+            if (line.StartsWith(':')) continue; // SSE 注释行
+
+            // 标准 SSE：data: {...}，结束标记 data: [DONE]
+            if (line.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                var payload = line[5..].Trim();
+                if (payload == "[DONE]") break;
+                if (payload.Length == 0) continue;
+                if (TryReadDelta(payload, out var delta))
+                {
+                    builder.Append(delta);
+                    gotDelta = true;
+                    onDelta(delta);
+                }
+                continue;
+            }
+
+            // 少数兼容接口忽略 stream，直接回整段 JSON
+            if (TryReadDelta(line, out var whole))
+            {
+                builder.Append(whole);
+                gotDelta = true;
+                onDelta(whole);
+            }
+        }
+
+        // 一个增量都没拿到：说明服务端不支持流式，退回一次性请求。
+        if (!gotDelta) return await ChatAsync(settings, turns, ct);
+
+        return builder.ToString().Trim();
+    }
+
+    /// <summary>从一段 JSON 里取增量文本；兼容 delta / message 两种形状。</summary>
+    private static bool TryReadDelta(string json, out string delta)
+    {
+        delta = "";
+        try
+        {
+            var node = JsonNode.Parse(json);
+            var text = node?["choices"]?[0]?["delta"]?["content"]?.GetValue<string>()
+                       ?? node?["choices"]?[0]?["message"]?["content"]?.GetValue<string>()
+                       ?? node?["choices"]?[0]?["text"]?.GetValue<string>();
+            if (string.IsNullOrEmpty(text)) return false;
+            delta = text;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>各家的鉴权 / 附加头：弹窗、整页、设置里的连通性测试共用。</summary>
+    private static void ApplyHeaders(HttpRequestMessage request, Settings settings)
+    {
+        var provider = GetProvider(settings.AssistantProvider);
+        if (!string.IsNullOrWhiteSpace(settings.AssistantApiKey))
+            request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + settings.AssistantApiKey.Trim());
+        if (provider.Key is "openrouter")
+        {
+            request.Headers.TryAddWithoutValidation("HTTP-Referer", "https://github.com/blaze-launcher");
+            request.Headers.TryAddWithoutValidation("X-Title", "Blaze Launcher");
+        }
+        if (provider.Key == "gemini" && !string.IsNullOrWhiteSpace(settings.AssistantApiKey))
+            request.Headers.TryAddWithoutValidation("x-goog-api-key", settings.AssistantApiKey.Trim());
     }
 
     /// <summary>连通性测试：发一句极短的问候，返回耗时与回复。</summary>
