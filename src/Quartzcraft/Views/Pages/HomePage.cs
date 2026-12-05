@@ -12,34 +12,61 @@ using Avalonia.Media.Imaging;
 using Quartzcraft.Core;
 using Quartzcraft.Models;
 using Quartzcraft.Services;
+using Quartzcraft.Views.Home;
 
 namespace Quartzcraft.Views.Pages;
 
-/// <summary>首页：当前实例大卡、固定 / 最近游玩、账号与快速入口。</summary>
+/// <summary>首页：最近游玩、当前实例大卡、账号与快速入口、游戏日历。</summary>
 public sealed class HomePage : PageBase
 {
-    private readonly StackPanel _root = new() { Spacing = 16 };
-    private readonly StackPanel _statsHost = new();
+    /// <summary>页面根内容。用固定顺序的宿主容器拼装，刷新时只换内容，不改变区块顺序。</summary>
+    private readonly StackPanel _content = new() { Spacing = 16, HorizontalAlignment = HorizontalAlignment.Stretch };
+
+    private readonly StackPanel _headerHost = new();
+    private readonly StackPanel _recentHost = new();
     /// <summary>启动结果卡片（失败 / 取消）的固定位置：刷新首页时只重建内容，不重建容器。</summary>
     private readonly StackPanel _bannerHost = new() { Spacing = 10 };
+    private readonly StackPanel _heroHost = new();
+    private readonly StackPanel _healthHost = new();
+    private readonly StackPanel _statsHost = new();
+    private readonly StackPanel _shotHost = new();
+    private readonly StackPanel _calendarHost = new();
+    private readonly HomeRecentPanel _recentPanel;
+    private readonly HomeCalendarPanel _calendarPanel;
     private McInstance? _selected;
-    private ScrollViewer _scroll = null!;
     private LaunchOutcome? _lastOutcome;
 
     public HomePage(AppServices app, MainWindow shell) : base(app, shell)
     {
-        var outer = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
-        outer.Children.Add(BuildHeader());
-        _scroll = new ScrollViewer
+        _recentPanel = new HomeRecentPanel(app, shell, () => _ = ReloadAsync());
+        _calendarPanel = new HomeCalendarPanel(app);
+
+        // 顺序固定：标题 → 最近游玩（钉在首页顶部）→ 启动失败卡片 → 实例大卡 → 其余区块。
+        // 最近游玩用常驻宿主，刷新只重建宿主内部，所以不会被其它区块挤走。
+        _recentHost.Children.Add(_recentPanel);
+        _calendarHost.Children.Add(_calendarPanel);
+
+        _content.Children.Add(_headerHost);
+        _content.Children.Add(_recentHost);
+        _content.Children.Add(_bannerHost);
+        _content.Children.Add(_heroHost);
+        _content.Children.Add(_healthHost);
+        _content.Children.Add(_statsHost);
+        _content.Children.Add(_shotHost);
+        _content.Children.Add(_calendarHost);
+
+        // 根节点就是滚动容器：内容再长也只在自己这一栏里滚，不会挤压左右两栏。
+        // 横向禁用滚动 + Stretch，宽度永远等于页面可用宽度，不写死任何超过父容器的尺寸。
+        Content = new ScrollViewer
         {
-            Content = _root,
+            Content = _content,
             Padding = new Thickness(28, 4, 28, 28),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
         };
-        outer.Children.Add(_scroll);
-        Grid.SetRow(_scroll, 1);
-        Content = outer;
 
         App.Java.Updated += OnJavaUpdated;
 
@@ -129,36 +156,30 @@ public sealed class HomePage : PageBase
 
     private async Task ReloadAsync()
     {
-        _root.Children.Clear();
-        _root.Children.Add(_bannerHost);
         RefreshLaunchBanner();
         var instances = await App.Instances.ScanAsync();
         _selected ??= App.Instances.FindByName(App.Settings.SelectedInstance ?? "") ?? instances.FirstOrDefault();
 
-        _root.Children.Add(BuildHero(_selected));
-        if (App.FirstRun.Problems.Count > 0) _root.Children.Add(BuildHealthCard());
+        _headerHost.Children.Clear();
+        _headerHost.Children.Add(BuildHeader());
 
-        // 固定到首页 / 最近游玩
-        var pinned = App.Recent.Pinned.ToList();
-        var recent = App.Recent.Recent.ToList();
-        if (pinned.Count > 0)
-        {
-            _root.Children.Add(SectionHeader("固定到首页"));
-            _root.Children.Add(BuildRecentRow(pinned));
-        }
-        if (recent.Count > 0)
-        {
-            _root.Children.Add(SectionHeader("最近游玩"));
-            _root.Children.Add(BuildRecentRow(recent.Take(6).ToList()));
-        }
+        // 最近游玩常驻顶部：只刷新内容，位置永远在标题下方第一块。
+        _recentPanel.Refresh();
+
+        _heroHost.Children.Clear();
+        _heroHost.Children.Add(BuildHero(_selected));
+
+        _healthHost.Children.Clear();
+        if (App.FirstRun.Problems.Count > 0) _healthHost.Children.Add(BuildHealthCard());
 
         _statsHost.Children.Clear();
         _statsHost.Children.Add(BuildStats(instances));
-        _root.Children.Add(_statsHost);
 
-        _root.Children.Add(await BuildScreenshotCenterAsync(instances));
+        _shotHost.Children.Clear();
+        _shotHost.Children.Add(await BuildScreenshotCenterAsync(instances));
 
-        _root.Children.Add(BuildCalendar());
+        // 游戏日历按 PlayLog 的真实记录重建（当月热力图 + 当天明细）。
+        _calendarPanel.Refresh();
     }
 
     /// <summary>Java 是后台探测的，探测完成后单独刷新统计卡，避免「Java 运行时 0」一直挂着。</summary>
@@ -289,25 +310,13 @@ public sealed class HomePage : PageBase
         return Ui.Card(body);
     }
 
-    private Control SectionHeader(string title, string? hint = null)
-    {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(2, 8, 2, 0) };
-        grid.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeight.SemiBold });
-        if (!string.IsNullOrWhiteSpace(hint))
-        {
-            var h = new TextBlock { Text = hint, FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(h, 1);
-            grid.Children.Add(h);
-        }
-        return grid;
-    }
-
     // ---------------------------------------------------------------- Hero
 
     private Control BuildHero(McInstance? instance)
     {
-        // 右栏给快速入口，固定 300px 就够；剩下的全给主卡。
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,300") };
+        // 主卡独占整行，快速入口放到卡片下方做三等分：不再固定 300px 右栏，
+        // 窄窗口（基准 1240 的可用宽度）下也不会把标题和按钮挤出去。
+        var stack = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         var card = new Border
         {
             Classes = { "card" },
@@ -315,6 +324,7 @@ public sealed class HomePage : PageBase
             CornerRadius = new CornerRadius(11),
             MinHeight = 200,
             ClipToBounds = true,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         // 列定义必须大写 Auto：写成 "auto" 不被解析，第二列会按 0 宽处理。
         // 封面设成 Auto 而不是固定宽度，让文字栏能拿到尽量多的剩余空间。
@@ -437,13 +447,9 @@ public sealed class HomePage : PageBase
         inner.Children.Add(art);
         card.Child = inner;
 
-        var right = BuildQuickActions();
-        Grid.SetColumn(right, 1);
-        right.Margin = new Thickness(16, 0, 0, 0);
-
-        grid.Children.Add(card);
-        grid.Children.Add(right);
-        return grid;
+        stack.Children.Add(card);
+        stack.Children.Add(BuildQuickActions());
+        return stack;
     }
 
     [SuppressMessage("Reliability", "CA2000", Justification = "位图所有权移交给 Image/Border 控件，由控件负责释放，外部再 Dispose 会打断绘制。")]
@@ -470,11 +476,26 @@ public sealed class HomePage : PageBase
 
     private Control BuildQuickActions()
     {
-        var panel = new StackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Stretch };
-        panel.Children.Add(QuickAction(Ico.Install, "安装版本", () => Shell.OnAddGame(null, new Avalonia.Interactivity.RoutedEventArgs())));
-        panel.Children.Add(QuickAction(Ico.Server, "本地服务器", () => Shell.Navigate(NavKey.Server)));
-        panel.Children.Add(QuickAction(Ico.Users, "陶瓦联机", () => Shell.Navigate(NavKey.Link)));
-        return panel;
+        // 三等分星号列：宽度跟着父容器走，卡片自身不写死宽度。
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*,*"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var items = new (string Icon, string Title, Action OnClick)[]
+        {
+            (Ico.Install, "安装版本", () => Shell.OnAddGame(null, new Avalonia.Interactivity.RoutedEventArgs())),
+            (Ico.Server, "本地服务器", () => Shell.Navigate(NavKey.Server)),
+            (Ico.Users, "陶瓦联机", () => Shell.Navigate(NavKey.Link)),
+        };
+        for (var i = 0; i < items.Length; i++)
+        {
+            var card = QuickAction(items[i].Icon, items[i].Title, items[i].OnClick);
+            card.Margin = new Thickness(0, 0, i == items.Length - 1 ? 0 : 12, 0);
+            Grid.SetColumn(card, i);
+            grid.Children.Add(card);
+        }
+        return grid;
     }
 
     private Control QuickAction(string icon, string title, Action onClick)
@@ -496,91 +517,6 @@ public sealed class HomePage : PageBase
         border.PointerPressed += (_, _) => onClick();
         border.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
         return border;
-    }
-
-    // ---------------------------------------------------------------- 最近游玩
-
-    private Control BuildRecentRow(List<RecentEntry> entries)
-    {
-        var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var entry in entries)
-            wrap.Children.Add(BuildRecentCard(entry));
-        return wrap;
-    }
-
-    private Control BuildRecentCard(RecentEntry entry)
-    {
-        var card = new Border
-        {
-            Classes = { "card", "hovercard" },
-            Width = 236,
-            Margin = new Thickness(0, 0, 12, 12),
-            Padding = new Thickness(14),
-        };
-        var stack = new StackPanel { Spacing = 8 };
-        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("auto,*,auto") };
-        var icon = entry.Kind switch { "world" => Ico.Globe, "server" => Ico.Globe, _ => Ico.Cube };
-        top.Children.Add(new Border
-        {
-            Width = 34,
-            Height = 34,
-            CornerRadius = new CornerRadius(8),
-            Background = Ui.Res("Panel2Brush"),
-            Child = Ui.Icon(icon, 16, "TextSecondaryBrush"),
-        });
-        stack.Children.Add(top);
-
-        stack.Children.Add(new TextBlock { Text = Ui.Ellipsis(entry.Title, 18), FontSize = 13.5, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-        stack.Children.Add(new TextBlock
-        {
-            Text = $"{entry.KindLabel} · {Ui.Ellipsis(entry.Subtitle ?? "", 22)}",
-            FontSize = 11.5,
-            Foreground = Ui.Res("TextMutedBrush"),
-        });
-
-        var actions = new Grid { ColumnDefinitions = new ColumnDefinitions("*,auto") };
-        var play = new Button
-        {
-            Classes = { "sm" },
-            Padding = new Thickness(10, 5),
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children = { Ui.Icon(Ico.Play, 12, "TextPrimaryBrush"), new TextBlock { Text = "进入", FontSize = 12 } },
-            },
-        };
-        play.Click += async (_, _) => await PlayRecentAsync(entry);
-        actions.Children.Add(play);
-
-        var pin = new Button { Classes = { "icon" }, Width = 28, Height = 28, Content = Ui.Icon(Ico.Heart, 15, entry.Pinned ? "AccentBrush" : "TextMutedBrush") };
-        ToolTip.SetTip(pin, entry.Pinned ? "取消固定" : "固定到首页");
-        pin.Click += (_, _) =>
-        {
-            App.Recent.TogglePin(entry);
-            _ = ReloadAsync();
-        };
-        Grid.SetColumn(pin, 1);
-        actions.Children.Add(pin);
-        stack.Children.Add(actions);
-
-        card.Child = stack;
-        return card;
-    }
-
-    private async Task PlayRecentAsync(RecentEntry entry)
-    {
-        var instance = App.Instances.FindByName(entry.Instance);
-        if (instance is null)
-        {
-            await ReloadAsync();
-            return;
-        }
-        await Shell.LaunchAsync(instance, new LaunchOptions
-        {
-            QuickPlayWorld = entry.Kind == "world" ? entry.Target : null,
-            ServerAddress = entry.Kind == "server" ? entry.Target : null,
-        });
     }
 
     // ---------------------------------------------------------------- 截图中心
@@ -660,179 +596,6 @@ public sealed class HomePage : PageBase
         ToolTip.SetTip(card, $"{shot.FileName}\n{shot.InstanceName} · {shot.WorldText}\n{shot.TakenAt:yyyy年M月d日 HH:mm}");
         return card;
     }
-
-    // ---------------------------------------------------------------- 游戏日历
-
-    private static readonly string[] WeekNames = { "一", "二", "三", "四", "五", "六", "日" };
-
-    /// <summary>一格 = 一天，颜色深浅 = 当天玩得多久。最后一行固定是本周，向右是过去。</summary>
-    private static IBrush DayBrush(int level, Color accent)
-    {
-        if (level <= 0) return Ui.Res("Panel2Brush");
-        var a = level switch { 1 => 0.26, 2 => 0.46, 3 => 0.70, _ => 1.0 };
-        return new SolidColorBrush(Color.FromArgb((byte)Math.Round(a * 255), accent.R, accent.G, accent.B));
-    }
-
-    private static int LevelOf(int minutes) => minutes switch
-    {
-        <= 0 => 0,
-        <= 30 => 1,
-        <= 90 => 2,
-        <= 180 => 3,
-        _ => 4,
-    };
-
-    private Control BuildCalendar()
-    {
-        var log = App.Plays;
-        var accent = (Ui.Res("AccentBrush") as ISolidColorBrush)?.Color ?? Color.Parse("#4ADE80");
-
-        var body = new StackPanel { Spacing = 12 };
-
-        // 头部：标题 + 三个小指标
-        var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var titleStack = new StackPanel { Spacing = 3 };
-        titleStack.Children.Add(new TextBlock { Text = "游戏日历", FontSize = 13, FontWeight = FontWeight.SemiBold });
-        head.Children.Add(titleStack);
-
-        var stats = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var (label, value) in new (string, string)[]
-                 {
-                     ("累计", $"{log.TotalDays} 天"),
-                     ("连续", $"{log.CurrentStreak()} 天"),
-                     ("近 30 天", $"{log.PlayedInLast(30)} 天"),
-                 })
-        {
-            var one = new StackPanel { Spacing = 1 };
-            one.Children.Add(new TextBlock { Text = value, FontSize = 15, FontWeight = FontWeight.Bold, HorizontalAlignment = HorizontalAlignment.Right });
-            one.Children.Add(new TextBlock { Text = label, FontSize = 10.5, Foreground = Ui.Res("TextMutedBrush"), HorizontalAlignment = HorizontalAlignment.Right });
-            stats.Children.Add(one);
-        }
-        Grid.SetColumn(stats, 1);
-        head.Children.Add(stats);
-        body.Children.Add(head);
-
-        if (log.TotalDays == 0)
-        {
-            body.Children.Add(new TextBlock
-            {
-                Text = "还没有游玩记录",
-                FontSize = 12,
-                Foreground = Ui.Res("TextMutedBrush"),
-                Margin = new Thickness(0, 2, 0, 2),
-            });
-            return Ui.Card(body);
-        }
-
-        // 网格：列 = 周，行 = 周一…周日
-        const int weeks = 26;
-        const double cell = 14;
-        const double gap = 3;
-        var today = DateTime.Today;
-        // 找到本周周一，再往前退 (weeks-1) 周作为第一列的周一
-        var thisMonday = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
-        var firstMonday = thisMonday.AddDays(-7 * (weeks - 1));
-
-        var grid = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitions("Auto,Auto"),
-            RowDefinitions = new RowDefinitions("Auto,Auto"),
-        };
-
-        // 星期标签列（和日期格子同一行，才能逐行对齐）
-        var dayLabels = new StackPanel { Spacing = gap, Margin = new Thickness(0, 0, 8, 0) };
-        foreach (var name in WeekNames)
-        {
-            dayLabels.Children.Add(new TextBlock
-            {
-                Text = name,
-                FontSize = 10,
-                Height = cell,
-                Width = 14,
-                Foreground = Ui.Res("TextMutedBrush"),
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            });
-        }
-        Grid.SetRow(dayLabels, 1);
-        grid.Children.Add(dayLabels);
-
-        // 月份标签行 + 日期格子
-        var monthRow = new Canvas { Height = 14, Width = weeks * (cell + gap) };
-        var cells = new Canvas { Width = weeks * (cell + gap), Height = 7 * (cell + gap) };
-        var lastMonth = -1;
-        var lastLabelCol = -9;
-        for (var w = 0; w < weeks; w++)
-        {
-            var monday = firstMonday.AddDays(w * 7);
-            // 月份一变就贴标签，但至少隔 3 列，否则"5月""6月"会挤在一起
-            if (monday.Month != lastMonth && w - lastLabelCol >= 3)
-            {
-                lastMonth = monday.Month;
-                lastLabelCol = w;
-                var label = new TextBlock { Text = $"{monday.Month}月", FontSize = 10, Foreground = Ui.Res("TextMutedBrush") };
-                Canvas.SetLeft(label, w * (cell + gap));
-                monthRow.Children.Add(label);
-            }
-            for (var d = 0; d < 7; d++)
-            {
-                var day = monday.AddDays(d);
-                var minutes = log.MinutesOn(day);
-                var level = LevelOf(minutes);
-                var isToday = day == today;
-                var isFuture = day > today;
-
-                var box = new Border
-                {
-                    Width = cell,
-                    Height = cell,
-                    CornerRadius = new CornerRadius(4),
-                    Background = isFuture ? Brushes.Transparent : DayBrush(level, accent),
-                    BorderThickness = new Thickness(isToday ? 1.4 : 0),
-                    BorderBrush = isToday ? Ui.Res("TextPrimaryBrush") : Brushes.Transparent,
-                    Opacity = isFuture ? 0.25 : 1,
-                };
-                if (!isFuture)
-                {
-                    box.BorderThickness = new Thickness(isFuture ? 0 : 0.8);
-                    box.BorderBrush = level == 0
-                        ? Ui.Res("BorderBrushSoft")
-                        : new SolidColorBrush(Color.FromArgb(40, accent.R, accent.G, accent.B));
-                }
-                ToolTip.SetTip(box, isFuture
-                    ? $"{day:M月d日} 还没到"
-                    : minutes > 0 ? $"{day:yyyy年M月d日} 游玩了 {minutes} 分钟" : $"{day:M月d日} 没有游玩");
-                Canvas.SetLeft(box, w * (cell + gap));
-                Canvas.SetTop(box, d * (cell + gap));
-                cells.Children.Add(box);
-            }
-        }
-        Grid.SetColumn(monthRow, 1);
-        grid.Children.Add(monthRow);
-        Grid.SetColumn(cells, 1);
-        Grid.SetRow(cells, 1);
-        grid.Children.Add(cells);
-        body.Children.Add(grid);
-
-        // 图例
-        var legend = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, HorizontalAlignment = HorizontalAlignment.Right };
-        legend.Children.Add(new TextBlock { Text = "少", FontSize = 10, Foreground = Ui.Res("TextMutedBrush"), VerticalAlignment = VerticalAlignment.Center });
-        for (var i = 0; i <= 4; i++)
-            legend.Children.Add(new Border
-            {
-                Width = 11,
-                Height = 11,
-                CornerRadius = new CornerRadius(3),
-                Background = DayBrush(i, accent),
-                BorderThickness = new Thickness(i == 0 ? 0.8 : 0),
-                BorderBrush = Ui.Res("BorderBrushSoft"),
-            });
-        legend.Children.Add(new TextBlock { Text = "多", FontSize = 10, Foreground = Ui.Res("TextMutedBrush"), VerticalAlignment = VerticalAlignment.Center });
-        body.Children.Add(legend);
-
-        return Ui.Card(body);
-    }
-
 
     // ---------------------------------------------------------------- 统计
 
