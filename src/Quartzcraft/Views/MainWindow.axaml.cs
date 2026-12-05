@@ -1467,11 +1467,28 @@ public partial class MainWindow : Window
 
         var row = new Border
         {
-            Child = stack,
             Padding = new Thickness(3, 4),
             CornerRadius = new CornerRadius(6),
             Background = Brushes.Transparent,
         };
+
+        // 每条新闻前面一枚小图标：快照/发布用方块，其它用文章类图标。
+        // 只有文字时右栏像一堵墙，加了图标后每一类内容一眼能分出来。
+        var badge = new Border
+        {
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(6),
+            Background = Ui.Res("AccentBrushSoft"),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 2, 8, 0),
+            Child = Ui.Icon(NewsIcon(item), 12, "AccentBrush"),
+        };
+        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+        body.Children.Add(badge);
+        Grid.SetColumn(stack, 1);
+        body.Children.Add(stack);
+        row.Child = body;
         row.PointerEntered += (_, _) => row.Background = Ui.Res("HoverBrush");
         row.PointerExited += (_, _) => row.Background = Brushes.Transparent;
         if (!string.IsNullOrWhiteSpace(item.Link))
@@ -1484,6 +1501,19 @@ public partial class MainWindow : Window
     }
 
     // ------------------------------------------------------ 右栏：账号
+
+    /// <summary>新闻分类 → 图标。快照/版本类用命令方块，其余用星火/礼盒，避免一整列全是文字。</summary>
+    private static string NewsIcon(NewsItem item)
+    {
+        var text = (item.Category + " " + item.Title).ToLowerInvariant();
+        if (text.Contains("snapshot") || text.Contains("快照") || text.Contains("pre-release") || text.Contains("release"))
+            return Ico.Cube;
+        if (text.Contains("marketplace") || text.Contains("商城") || text.Contains("store"))
+            return Ico.Cart;
+        if (text.Contains("event") || text.Contains("活动"))
+            return Ico.Sparkle;
+        return Ico.Package;
+    }
 
     /// <summary>皮肤 / 账号变化后让右栏重画。</summary>
     public void RefreshAccounts() => RenderAccounts();
