@@ -766,6 +766,9 @@ public partial class MainWindow : Window
             var shotIndex = Array.IndexOf(args, "--shots");
             if (shotIndex >= 0 && shotIndex + 1 < args.Length)
                 _ = CapturePagesAsync(args[shotIndex + 1]);
+            var imeIndex = Array.IndexOf(args, "--ime-selftest");
+            if (imeIndex >= 0 && imeIndex + 1 < args.Length)
+                _ = ImeSupport.RunSelfTestAsync(args[imeIndex + 1]);
             var dialogIndex = Array.IndexOf(args, "--dialogs");
             if (dialogIndex >= 0 && dialogIndex + 1 < args.Length)
                 _ = CaptureDialogsAsync(args[dialogIndex + 1]);
