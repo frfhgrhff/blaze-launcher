@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="TOML" extensions=".toml" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="Table" foreground="DarkBlue" fontWeight="bold" />
+  <Color name="Key" foreground="DarkSlateBlue" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Number" foreground="DarkCyan" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Date" foreground="Teal" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="DoubleQuoted">
+    <Span begin="\\" end="." />
+  </RuleSet>
+
+  <RuleSet>
+    <Span color="Comment" begin="#" />
+    <Span color="Table" begin="^[ \t]*\[\[?" end="\]\]?[ \t]*$" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;&quot;&quot;" end="&quot;&quot;&quot;" multiline="true" />
+    <Span color="String" begin="'''" end="'''" multiline="true" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+
+    <Rule color="Key">^[ \t]*[A-Za-z0-9_.\-&quot;']+[ \t]*(?==)</Rule>
+    <Rule color="Date">\b\d{4}-\d{2}-\d{2}([Tt ]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[-+]\d{2}:\d{2})?)?\b</Rule>
+    <Rule color="Keyword">\b(true|false|inf|nan)\b</Rule>
+    <Rule color="Number">\b[-+]?(0x[0-9A-Fa-f]+|0o[0-7]+|0b[01]+|\d[\d_]*\.?\d*([eE][-+]?\d+)?)\b</Rule>
+    <Rule color="Punctuation">[\[\]{},.=]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

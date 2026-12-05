@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="YAML" extensions=".yaml;.yml" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="Key" foreground="DarkBlue" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Number" foreground="DarkCyan" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Anchor" foreground="DarkMagenta" />
+  <Color name="Directive" foreground="Teal" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="DoubleQuoted">
+    <Span begin="\\" end="." />
+    <Span color="Punctuation" begin="\$\{" end="\}" />
+  </RuleSet>
+
+  <RuleSet>
+    <Span color="Comment" begin="#.*" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+
+    <Rule color="Directive">^%[A-Za-z]+</Rule>
+    <Rule color="Punctuation">^---$|^\.\.\.$</Rule>
+    <Rule color="Punctuation">^[ \t]*-[ \t]</Rule>
+    <Rule color="Key">^[ \t]*-?[ \t]*[A-Za-z0-9_.\-/&quot;']+[ \t]*(?=:)</Rule>
+    <Rule color="Anchor">[&amp;*][A-Za-z0-9_\-]+</Rule>
+    <Rule color="Keyword">\b(true|false|null|yes|no|on|off|True|False|Null|TRUE|FALSE|NULL)\b</Rule>
+    <Rule color="Number">\b[-+]?\d+(\.\d+)?([eE][-+]?\d+)?\b</Rule>
+    <Rule color="Punctuation">[\[\]{},:|\-]</Rule>
+  </RuleSet>
+</SyntaxDefinition>
