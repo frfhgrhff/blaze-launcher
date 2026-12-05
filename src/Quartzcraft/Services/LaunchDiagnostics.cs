@@ -7,13 +7,19 @@ using Quartzcraft.Core;
 
 namespace Quartzcraft.Services;
 
-/// <summary>一次启动失败的诊断结论：给用户看的标题、建议，以及是否为权限问题。</summary>
+/// <summary>
+/// 一次启动失败的诊断结论：给用户看的标题、建议，以及是否为权限问题。
+/// <see cref="ExitCode"/> / <see cref="SecondsSinceLaunch"/> 由启动器在进程退出时补上，
+/// 崩溃分析窗口据此还原「退出码 + 存活时长」，不需要额外改事件签名。
+/// </summary>
 public sealed record LaunchDiagnosis(
     string Title,
     string Summary,
     IReadOnlyList<string> Advice,
     string? CrashReport,
-    bool Permission);
+    bool Permission,
+    int ExitCode = 0,
+    double? SecondsSinceLaunch = null);
 
 /// <summary>
 /// 启动前的环境自检与启动后失败诊断。
@@ -218,6 +224,14 @@ public static class LaunchDiagnostics
 
     /// <summary>根据游戏输出与退出码给出可执行的结论。</summary>
     public static LaunchDiagnosis Analyze(IReadOnlyList<string> output, int exitCode)
+    {
+        // 把退出码带在结论里：崩溃窗口需要它来读 crash-report / 判定「没起来」，
+        // 而 MainWindow 只会把 LaunchDiagnosis 传进来，事件签名不必改。
+        var diagnosis = AnalyzeCore(output, exitCode);
+        return diagnosis with { ExitCode = exitCode };
+    }
+
+    private static LaunchDiagnosis AnalyzeCore(IReadOnlyList<string> output, int exitCode)
     {
         var text = string.Join('\n', output);
         var log = output.Where(l => !string.IsNullOrWhiteSpace(l)).ToList();

@@ -507,11 +507,14 @@ public sealed class LaunchService
 
             // 两分钟内非零退出，基本可以判定为“没启动起来”，把输出翻译成可执行的建议。
             // 用户自己点取消的不弹：那是主动行为，不是崩溃。
-            if (code != 0 && elapsed < TimeSpan.FromSeconds(120) && !cancelledDuringWait && !session.StopRequested)
+            // 另外：玩了一段时间才退出、但这次启动之后确实新写出了 crash-report / hs_err，
+            // 同样是真崩溃，不能因为超过两分钟就静默（这是「异常退出自动分析」的兜底）。
+            var freshCrash = CrashAnalyzer.HasFreshCrashArtifacts(instance.ContentRoot, started);
+            if (code != 0 && (elapsed < TimeSpan.FromSeconds(120) || freshCrash) && !cancelledDuringWait && !session.StopRequested)
             {
                 IReadOnlyList<string> tail;
                 lock (logLines) tail = logLines.TakeLast(400).ToList();
-                var diagnosis = LaunchDiagnostics.Analyze(tail, code);
+                var diagnosis = LaunchDiagnostics.Analyze(tail, code) with { SecondsSinceLaunch = elapsed.TotalSeconds };
                 Log.Warn("Launch", $"启动异常：{diagnosis.Title}｜{diagnosis.Summary}");
                 LaunchCrashed?.Invoke(uiInstance, diagnosis, tail);
             }
