@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="Shell" extensions=".sh;.bash;.zsh" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="Shebang" foreground="DarkOliveGreen" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Variable" foreground="DarkMagenta" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Command" foreground="Navy" />
+  <Color name="Operator" foreground="DarkCyan" />
+  <Color name="Number" foreground="DarkBlue" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="DoubleQuoted">
+    <Span begin="\\" end="." />
+    <Span color="Variable" begin="\$\{?" end="\}?" />
+  </RuleSet>
+
+  <RuleSet>
+    <Rule color="Shebang">^\#!.*$</Rule>
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+    <Span color="String" begin="`" end="`" />
+
+    <Keywords color="Keyword">
+      <Word>if</Word><Word>then</Word><Word>else</Word><Word>elif</Word>
+      <Word>fi</Word><Word>for</Word><Word>in</Word><Word>while</Word>
+      <Word>until</Word><Word>do</Word><Word>done</Word><Word>case</Word>
+      <Word>esac</Word><Word>select</Word><Word>time</Word><Word>function</Word>
+      <Word>local</Word><Word>export</Word><Word>readonly</Word><Word>declare</Word>
+      <Word>unset</Word><Word>shift</Word><Word>return</Word><Word>exit</Word>
+      <Word>break</Word><Word>continue</Word><Word>source</Word><Word>alias</Word>
+      <Word>set</Word><Word>eval</Word><Word>exec</Word><Word>trap</Word>
+      <Word>wait</Word><Word>true</Word><Word>false</Word>
+    </Keywords>
+
+    <!-- 变量要排在注释规则前面，否则 $# 会被当成注释开头 -->
+    <Rule color="Variable">\$\{[^}\r\n]+\}|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9@*#?$!-]</Rule>
+    <Rule color="Comment">\#[^\r\n]*</Rule>
+
+    <Rule color="Command">\b(echo|printf|read|cd|pwd|pushd|popd|ls|cp|mv|rm|mkdir|rmdir|touch|ln|cat|less|more|head|tail|grep|egrep|fgrep|sed|awk|find|xargs|sort|uniq|cut|tr|wc|tee|chmod|chown|chgrp|curl|wget|git|npm|npx|node|yarn|pnpm|python|pip|dotnet|java|javac|docker|kubectl|systemctl|service|tar|zip|unzip|ssh|scp|rsync|sleep|kill|ps|env)\b</Rule>
+    <Rule color="Number">\b\d+\b</Rule>
+    <Rule color="Operator">&amp;&amp;|\|\||&gt;&gt;|&gt;&amp;|[|&amp;;&lt;&gt;]</Rule>
+    <Rule color="Punctuation">[{}()\[\]]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="JSON" extensions=".json;.jsonc;.mcmeta" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="Key" foreground="DarkBlue" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Number" foreground="DarkCyan" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet>
+    <Span color="Comment" begin="//" />
+    <Span color="Comment" begin="/\*" end="\*/" multiline="true" />
+
+    <!-- 键和值都写成规则（而不是 Span），这样键的 (?=:) 前瞻才不会被字符串 Span 抢先 -->
+    <Rule color="Key">&quot;(?:[^&quot;\\]|\\.)*&quot;(?=\s*:)</Rule>
+    <Rule color="String">&quot;(?:[^&quot;\\]|\\.)*&quot;</Rule>
+    <Rule color="Keyword">\b(true|false|null)\b</Rule>
+    <Rule color="Number">-?\b\d+(\.\d+)?([eE][-+]?\d+)?\b</Rule>
+    <Rule color="Punctuation">[{}\[\],:]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

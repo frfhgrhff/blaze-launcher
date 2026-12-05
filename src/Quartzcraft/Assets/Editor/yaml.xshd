@@ -15,7 +15,7 @@
   </RuleSet>
 
   <RuleSet>
-    <Span color="Comment" begin="#.*" />
+    <Span color="Comment" begin="\#.*" />
     <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
     <Span color="String" begin="'" end="'" />
 

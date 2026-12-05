@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="JavaScript" extensions=".js;.jsx;.mjs;.cjs" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Number" foreground="DarkBlue" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Literal" foreground="DarkCyan" />
+  <Color name="TypeName" foreground="Teal" />
+  <Color name="Function" foreground="Navy" />
+  <Color name="Regex" foreground="DarkOliveGreen" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="Template">
+    <Span begin="\\" end="." />
+    <Span color="Punctuation" begin="\$\{" end="\}" />
+  </RuleSet>
+
+  <RuleSet name="DoubleQuoted">
+    <Span begin="\\" end="." />
+  </RuleSet>
+
+  <RuleSet>
+    <Span color="Comment" begin="//" />
+    <Span color="Comment" begin="/\*" end="\*/" multiline="true" />
+    <Span color="String" ruleSet="Template" begin="`" end="`" multiline="true" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+
+    <Keywords color="Keyword">
+      <Word>async</Word><Word>await</Word><Word>break</Word><Word>case</Word>
+      <Word>catch</Word><Word>class</Word><Word>const</Word><Word>continue</Word>
+      <Word>debugger</Word><Word>default</Word><Word>delete</Word><Word>do</Word>
+      <Word>else</Word><Word>export</Word><Word>extends</Word><Word>finally</Word>
+      <Word>for</Word><Word>from</Word><Word>function</Word><Word>get</Word>
+      <Word>if</Word><Word>import</Word><Word>in</Word><Word>instanceof</Word>
+      <Word>let</Word><Word>new</Word><Word>of</Word><Word>return</Word>
+      <Word>set</Word><Word>static</Word><Word>super</Word><Word>switch</Word>
+      <Word>this</Word><Word>throw</Word><Word>try</Word><Word>typeof</Word>
+      <Word>var</Word><Word>void</Word><Word>while</Word><Word>with</Word>
+      <Word>yield</Word><Word>as</Word><Word>implements</Word><Word>interface</Word>
+      <Word>package</Word><Word>private</Word><Word>protected</Word><Word>public</Word>
+    </Keywords>
+    <Keywords color="Literal">
+      <Word>true</Word><Word>false</Word><Word>null</Word><Word>undefined</Word>
+      <Word>NaN</Word><Word>Infinity</Word>
+    </Keywords>
+
+    <Rule color="Regex">/(?![/*])(?:\\.|[^/\\\r\n])+/[gimsuy]*</Rule>
+    <Rule color="Number">\b(0[xX][0-9A-Fa-f_]+|0[bB][01_]+|\d[\d_]*\.?\d*([eE][-+]?\d+)?)\b</Rule>
+    <Rule color="TypeName">\b[A-Z][A-Za-z0-9_$]*\b</Rule>
+    <Rule color="Function">\b[A-Za-z_$][\w$]*(?=\s*\()</Rule>
+    <Rule color="Punctuation">[{}()\[\];,.:?&lt;&gt;=+\-*/%!|&amp;^~]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

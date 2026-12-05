@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="Rust" extensions=".rs" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="DocComment" foreground="DarkOliveGreen" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Char" foreground="DarkMagenta" />
+  <Color name="Lifetime" foreground="SaddleBrown" />
+  <Color name="Number" foreground="DarkBlue" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="TypeName" foreground="Teal" />
+  <Color name="Macro" foreground="DarkCyan" />
+  <Color name="Attribute" foreground="DarkSlateBlue" />
+  <Color name="Function" foreground="Navy" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="DoubleQuoted">
+    <Span begin="\\" end="." />
+  </RuleSet>
+
+  <RuleSet>
+    <!-- 文档注释要排在普通行注释前面，否则 /// 会被 // 先吃掉 -->
+    <Span color="DocComment" begin="///|//!" />
+    <Span color="Comment" begin="//" />
+    <Span color="Comment" begin="/\*" end="\*/" multiline="true" />
+    <Span color="String" begin="r\#*&quot;" end="&quot;\#*" multiline="true" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
+    <Rule color="Char">'(?:\\.|[^'\\])'</Rule>
+    <Rule color="Lifetime">'[A-Za-z_][A-Za-z0-9_]*(?!')</Rule>
+    <Rule color="Attribute">\#!?\[[^\]]*\]</Rule>
+    <Rule color="Macro">\b[a-zA-Z_][A-Za-z0-9_]*!</Rule>
+
+    <Keywords color="Keyword">
+      <Word>as</Word><Word>async</Word><Word>await</Word><Word>break</Word>
+      <Word>const</Word><Word>continue</Word><Word>crate</Word><Word>dyn</Word>
+      <Word>else</Word><Word>enum</Word><Word>extern</Word><Word>false</Word>
+      <Word>fn</Word><Word>for</Word><Word>if</Word><Word>impl</Word>
+      <Word>in</Word><Word>let</Word><Word>loop</Word><Word>match</Word>
+      <Word>mod</Word><Word>move</Word><Word>mut</Word><Word>pub</Word>
+      <Word>ref</Word><Word>return</Word><Word>self</Word><Word>Self</Word>
+      <Word>static</Word><Word>struct</Word><Word>super</Word><Word>trait</Word>
+      <Word>true</Word><Word>type</Word><Word>unsafe</Word><Word>use</Word>
+      <Word>where</Word><Word>while</Word><Word>yield</Word><Word>union</Word>
+      <Word>box</Word><Word>macro</Word><Word>try</Word><Word>default</Word>
+    </Keywords>
+    <Keywords color="TypeName">
+      <Word>i8</Word><Word>i16</Word><Word>i32</Word><Word>i64</Word><Word>i128</Word>
+      <Word>isize</Word><Word>u8</Word><Word>u16</Word><Word>u32</Word><Word>u64</Word>
+      <Word>u128</Word><Word>usize</Word><Word>f32</Word><Word>f64</Word>
+      <Word>bool</Word><Word>char</Word><Word>str</Word><Word>String</Word>
+      <Word>Vec</Word><Word>Option</Word><Word>Result</Word><Word>Box</Word>
+    </Keywords>
+
+    <Rule color="Function">\b[a-z_][A-Za-z0-9_]*(?=\s*(::)?\s*[(&lt;])</Rule>
+    <Rule color="Number">\b(0[xX][0-9A-Fa-f_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*\.?\d*([eE][-+]?\d+)?)([iu](8|16|32|64|128|size)|f(32|64))?\b</Rule>
+    <Rule color="Punctuation">[{}()\[\];,.:?&lt;&gt;=+\-*/%!|&amp;^~@]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

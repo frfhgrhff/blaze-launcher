@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="HTML" extensions=".html;.htm;.xhtml" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="DocType" foreground="DarkSlateGray" fontWeight="bold" />
+  <Color name="Tag" foreground="Blue" fontWeight="bold" />
+  <Color name="Attribute" foreground="DarkCyan" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Entity" foreground="DarkMagenta" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Number" foreground="DarkBlue" />
+  <Color name="Function" foreground="Navy" />
+  <Color name="Property" foreground="Navy" />
+  <Color name="ColorValue" foreground="SaddleBrown" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="ScriptString">
+    <Span begin="\\" end="." />
+  </RuleSet>
+
+  <RuleSet name="Script">
+    <Span color="Comment" begin="//" />
+    <Span color="Comment" begin="/\*" end="\*/" multiline="true" />
+    <Span color="String" ruleSet="ScriptString" begin="`" end="`" multiline="true" />
+    <Span color="String" ruleSet="ScriptString" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+    <Keywords color="Keyword">
+      <Word>async</Word><Word>await</Word><Word>break</Word><Word>case</Word>
+      <Word>catch</Word><Word>class</Word><Word>const</Word><Word>continue</Word>
+      <Word>default</Word><Word>delete</Word><Word>do</Word><Word>else</Word>
+      <Word>export</Word><Word>extends</Word><Word>finally</Word><Word>for</Word>
+      <Word>function</Word><Word>if</Word><Word>import</Word><Word>in</Word>
+      <Word>let</Word><Word>new</Word><Word>of</Word><Word>return</Word>
+      <Word>switch</Word><Word>this</Word><Word>throw</Word><Word>try</Word>
+      <Word>typeof</Word><Word>var</Word><Word>while</Word><Word>document</Word>
+      <Word>window</Word><Word>console</Word>
+    </Keywords>
+    <Rule color="Number">\b(0[xX][0-9A-Fa-f]+|\d[\d_]*\.?\d*)\b</Rule>
+    <Rule color="Function">\b[A-Za-z_$][\w$]*(?=\s*\()</Rule>
+    <Rule color="Punctuation">[{}()\[\];,.:?&lt;&gt;=+\-*/%!|&amp;^~]</Rule>
+  </RuleSet>
+
+  <RuleSet name="Style">
+    <Span color="Comment" begin="/\*" end="\*/" multiline="true" />
+    <Span color="String" ruleSet="ScriptString" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+    <Rule color="ColorValue">\#[0-9A-Fa-f]{3,8}\b</Rule>
+    <Rule color="Property">(?i)[-a-z]+(?=\s*:)</Rule>
+    <Rule color="Keyword">(?i)!important|@[A-Za-z-]+</Rule>
+    <Rule color="Number">-?\b\d+(\.\d+)?(px|r?em|vh|vw|%|s|ms|deg|fr|pt)?\b</Rule>
+    <Rule color="Punctuation">[{}();:,]</Rule>
+  </RuleSet>
+
+  <RuleSet>
+    <Span color="Comment" begin="&lt;!--" end="--&gt;" multiline="true" />
+    <!-- script / style 里的内容用对应的子规则集，标签本身仍显示为 Tag 色 -->
+    <Span color="Tag" begin="&lt;script(\s[^&gt;]*)?&gt;" end="&lt;/script&gt;" ruleSet="Script" multiline="true" />
+    <Span color="Tag" begin="&lt;style(\s[^&gt;]*)?&gt;" end="&lt;/style&gt;" ruleSet="Style" multiline="true" />
+
+    <Rule color="DocType">(?i)&lt;!DOCTYPE[^&gt;]*&gt;</Rule>
+    <Rule color="Tag">(?i)&lt;/?[A-Za-z][\w:.-]*</Rule>
+    <Rule color="Punctuation">/?&gt;</Rule>
+    <Rule color="Attribute">(?i)\b[A-Za-z_:][\w:.-]*(?=\s*=)</Rule>
+    <Span color="String" ruleSet="ScriptString" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+    <Rule color="Entity">&amp;[A-Za-z]+;|&amp;\#\d+;|&amp;\#x[0-9A-Fa-f]+;</Rule>
+    <Rule color="Punctuation">[{}()\[\];,.]</Rule>
+  </RuleSet>
+</SyntaxDefinition>
