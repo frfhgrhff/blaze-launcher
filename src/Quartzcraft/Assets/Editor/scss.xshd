@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="SCSS" extensions=".scss" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="String" foreground="Brown" />
+  <Color name="AtRule" foreground="Blue" fontWeight="bold" />
+  <Color name="Variable" foreground="DarkMagenta" />
+  <Color name="Selector" foreground="DarkBlue" />
+  <Color name="Property" foreground="Navy" />
+  <Color name="Color" foreground="SaddleBrown" />
+  <Color name="Number" foreground="DarkCyan" />
+  <Color name="Keyword" foreground="Teal" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="DoubleQuoted">
+    <Span begin="\\" end="." />
+    <Span color="Variable" begin="\#\{" end="\}" />
+  </RuleSet>
+
+  <RuleSet>
+    <Span color="Comment" begin="/\*" end="\*/" multiline="true" />
+    <Span color="Comment" begin="//" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="\#\{&quot;" end="&quot;\}" />
+
+    <Rule color="Variable">\$[A-Za-z_-][\w-]*</Rule>
+    <Rule color="AtRule">@[A-Za-z-]+</Rule>
+    <Rule color="Color">\#[0-9A-Fa-f]{3,8}\b</Rule>
+    <Rule color="Property">(?i)[-a-z]+(?=\s*:)</Rule>
+    <Rule color="Selector">&amp;|%[A-Za-z_][\w-]*|[.#][A-Za-z_][\w-]*</Rule>
+    <Rule color="Selector">::?[A-Za-z-]+</Rule>
+    <Rule color="Keyword">(?i)!important|\b(if|else|each|for|while|mixin|include|extend|function|return|content|use|forward|debug|warn|error|at-root)\b</Rule>
+    <Rule color="Number">-?\b\d+(\.\d+)?(px|r?em|vh|vw|vmin|vmax|%|s|ms|deg|turn|fr|pt|ch|ex)?\b</Rule>
+    <Rule color="Punctuation">[{}();:,]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

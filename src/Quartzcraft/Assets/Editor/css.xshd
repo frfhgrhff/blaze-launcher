@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="CSS" extensions=".css" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="String" foreground="Brown" />
+  <Color name="AtRule" foreground="Blue" fontWeight="bold" />
+  <Color name="Selector" foreground="DarkBlue" />
+  <Color name="Property" foreground="Navy" />
+  <Color name="Color" foreground="DarkMagenta" />
+  <Color name="Number" foreground="DarkCyan" />
+  <Color name="Keyword" foreground="SaddleBrown" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="DoubleQuoted">
+    <Span begin="\\" end="." />
+  </RuleSet>
+
+  <RuleSet>
+    <Span color="Comment" begin="/\*" end="\*/" multiline="true" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+
+    <Rule color="AtRule">(?i)@[A-Za-z-]+</Rule>
+    <Rule color="Color">\#[0-9A-Fa-f]{3,8}\b</Rule>
+    <Rule color="Property">(?i)[-a-z]+(?=\s*:)</Rule>
+    <Rule color="Selector">[.#][A-Za-z_][\w-]*</Rule>
+    <Rule color="Selector">::?[A-Za-z-]+</Rule>
+    <Rule color="Selector">(?i)\b(html|body|div|span|p|a|img|ul|ol|li|h[1-6]|table|thead|tbody|tr|td|th|form|label|input|select|option|textarea|button|section|header|footer|nav|main|article|aside|figure|canvas|svg|video|audio|iframe)\b</Rule>
+    <Rule color="Keyword">(?i)!important|\b(inherit|initial|unset|revert|none|auto|block|inline|inline-block|flex|grid|absolute|relative|fixed|sticky|hidden|visible|transparent|bold|italic|center|left|right|top|bottom|nowrap|wrap|pointer|default)\b</Rule>
+    <Rule color="Number">-?\b\d+(\.\d+)?(px|r?em|vh|vw|vmin|vmax|%|s|ms|deg|turn|fr|pt|ch|ex|cm|mm|in)?\b</Rule>
+    <Rule color="Punctuation">[{}();:,]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

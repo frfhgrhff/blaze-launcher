@@ -14,7 +14,7 @@
   </RuleSet>
 
   <RuleSet>
-    <Span color="Comment" begin="#" />
+    <Span color="Comment" begin="\#" />
     <Span color="Table" begin="^[ \t]*\[\[?" end="\]\]?[ \t]*$" />
     <Span color="String" ruleSet="DoubleQuoted" begin="&quot;&quot;&quot;" end="&quot;&quot;&quot;" multiline="true" />
     <Span color="String" begin="'''" end="'''" multiline="true" />

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="Lua" extensions=".lua" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Number" foreground="DarkBlue" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Builtin" foreground="Teal" />
+  <Color name="Function" foreground="Navy" />
+  <Color name="Operator" foreground="DarkCyan" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="DoubleQuoted">
+    <Span begin="\\" end="." />
+  </RuleSet>
+
+  <RuleSet>
+    <!-- 块注释 / 长字符串要排在双横线行注释前面，顺序反了就会把双横线方括号当行注释 -->
+    <Span color="Comment" begin="--\[\[" end="\]\]" multiline="true" />
+    <Span color="Comment" begin="--" />
+    <Span color="String" begin="\[\[" end="\]\]" multiline="true" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+
+    <Keywords color="Keyword">
+      <Word>and</Word><Word>break</Word><Word>do</Word><Word>else</Word>
+      <Word>elseif</Word><Word>end</Word><Word>false</Word><Word>for</Word>
+      <Word>function</Word><Word>goto</Word><Word>if</Word><Word>in</Word>
+      <Word>local</Word><Word>nil</Word><Word>not</Word><Word>or</Word>
+      <Word>repeat</Word><Word>return</Word><Word>then</Word><Word>true</Word>
+      <Word>until</Word><Word>while</Word>
+    </Keywords>
+    <Keywords color="Builtin">
+      <Word>self</Word><Word>print</Word><Word>pairs</Word><Word>ipairs</Word>
+      <Word>require</Word><Word>type</Word><Word>tostring</Word><Word>tonumber</Word>
+      <Word>setmetatable</Word><Word>getmetatable</Word><Word>rawget</Word>
+    </Keywords>
+
+    <Rule color="Number">\b(0[xX][0-9A-Fa-f]+|\d+\.?\d*([eE][-+]?\d+)?)\b</Rule>
+    <Rule color="Function">\b[A-Za-z_][A-Za-z0-9_]*(?=\s*\()</Rule>
+    <Rule color="Operator">\.\.|\.\.\.|==|~=|&lt;=|&gt;=|[+\-*/%^#=&lt;&gt;]</Rule>
+    <Rule color="Punctuation">[{}()\[\];,.:]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

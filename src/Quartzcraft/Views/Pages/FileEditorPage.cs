@@ -49,6 +49,7 @@ public sealed class FileEditorPage : PageBase
         public required Control Host { get; init; }
         public required Border Header { get; init; }
         public required TextBlock Title { get; init; }
+        public required TextBlock LangTag { get; init; }
         public required TextBlock DirtyMark { get; init; }
         public Encoding Encoding { get; set; } = new UTF8Encoding(false);
         public bool Bom { get; set; }
@@ -782,28 +783,30 @@ public sealed class FileEditorPage : PageBase
         var ext = EditorLanguage.Extension(path);
         return ext switch
         {
-            ".cs" or ".csx" or ".java" or ".js" or ".mjs" or ".ts" or ".tsx" or ".py" or ".ps1" => Ico.Console,
-            ".json" or ".mcmeta" or ".md" or ".markdown" => Ico.TaskList,
+            ".cs" or ".csx" or ".java" or ".js" or ".jsx" or ".mjs" or ".cjs"
+                or ".ts" or ".tsx" or ".mts" or ".cts" or ".py" or ".rs" or ".lua"
+                or ".ps1" or ".psm1" or ".psd1" => Ico.Console,
+            ".vue" or ".html" or ".htm" or ".xhtml" or ".css" or ".scss" => Ico.Globe,
+            ".json" or ".jsonc" or ".mcmeta" or ".md" or ".markdown" => Ico.TaskList,
             ".xml" or ".xaml" or ".axaml" or ".csproj" or ".sln" or ".props" or ".targets" => Ico.Projector,
             ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".ico" => Ico.Image,
             ".toml" or ".yaml" or ".yml" or ".properties" or ".cfg" or ".ini" => Ico.Settings,
             ".zip" or ".jar" => Ico.Package,
-            ".bat" or ".cmd" or ".sh" => Ico.Play,
+            ".bat" or ".cmd" or ".sh" or ".bash" or ".zsh" => Ico.Play,
             _ => Ico.Box,
         };
     }
 
-    /// <summary>图标颜色全部来自主题资源，不写死十六进制。</summary>
+    /// <summary>图标颜色全部来自主题资源，不写死十六进制；自带语言直接读语言表里的 AccentKey。</summary>
     private static IBrush IconBrushFor(string path)
     {
+        if (EditorLanguage.Describe(path) is { } spec) return Ui.Res(spec.AccentKey);
         var ext = EditorLanguage.Extension(path);
         return ext switch
         {
             ".cs" or ".csx" => Ui.Res("AccentBrush"),
-            ".json" or ".mcmeta" or ".xml" or ".xaml" or ".axaml" or ".csproj" or ".sln" => Ui.Res("WarningBrush"),
-            ".yaml" or ".yml" or ".toml" or ".properties" or ".ini" or ".cfg" => Ui.Res("SuccessBrush"),
-            ".js" or ".mjs" or ".ts" or ".tsx" or ".py" => Ui.Res("WarningBrush"),
-            ".md" or ".markdown" or ".txt" => Ui.Res("InfoBrush"),
+            ".xml" or ".xaml" or ".axaml" or ".csproj" or ".sln" or ".props" or ".targets" => Ui.Res("WarningBrush"),
+            ".txt" => Ui.Res("InfoBrush"),
             ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" => Ui.Res("SuccessBrush"),
             _ => Ui.Res("TextMutedBrush"),
         };
@@ -862,7 +865,7 @@ public sealed class FileEditorPage : PageBase
         var newLine = DetectNewLine(text);
         var large = info.Length > LargeFileBytes;
 
-        var editor = CreateEditor(path, text, large);
+        var editor = CreateEditor(path, text, large, info.Length);
         var (tab, header) = CreateTab(path, editor, info.Length, encoding, bom, newLine, label, large);
         tab.WriteTime = info.LastWriteTimeUtc;
         _tabs.Add(tab);
@@ -875,9 +878,15 @@ public sealed class FileEditorPage : PageBase
 
         if (large)
         {
-            _noticeText.Text = $"文件较大（{FormatSize(info.Length)}，超过 5 MB），已切换为只读模式保护内存。";
+            _noticeText.Text = $"文件较大（{FormatSize(info.Length)}，超过 5 MB），已切换为只读模式保护内存，并关闭语法高亮。";
             _notice.IsVisible = true;
             Toast.Show(Shell, "大文件已只读打开", ToastKind.Warning, 4500);
+        }
+        else if (!EditorLanguage.ShouldHighlight(info.Length))
+        {
+            // 2 MB~5 MB：仍可编辑，只是不挂语法高亮，避免滚动时逐行解析把界面拖死。
+            _noticeText.Text = $"文件较大（{FormatSize(info.Length)}，超过 2 MB），已关闭语法高亮以保持流畅，编辑保存不受影响。";
+            _notice.IsVisible = true;
         }
         else
         {
@@ -906,7 +915,7 @@ public sealed class FileEditorPage : PageBase
         }
     }
 
-    private TextEditor CreateEditor(string path, string text, bool readOnly)
+    private TextEditor CreateEditor(string path, string text, bool readOnly, long size)
     {
         var editor = new TextEditor
         {
@@ -922,6 +931,8 @@ public sealed class FileEditorPage : PageBase
             WordWrap = false,
             IsReadOnly = readOnly,
             Padding = new Thickness(2, 4, 0, 0),
+            // 注释切换 / 语言元数据需要知道当前文件路径
+            Tag = path,
         };
         editor.Options.ConvertTabsToSpaces = true;
         editor.Options.IndentationSize = 4;
@@ -938,11 +949,11 @@ public sealed class FileEditorPage : PageBase
         editor.TextArea.Caret.CaretBrush = new SolidColorBrush(EditorTheme.CaretColor);
 
         var ext = EditorLanguage.Extension(path);
-        editor.TextArea.IndentationStrategy = ext is ".cs" or ".csx" or ".java" or ".js" or ".mjs" or ".ts" or ".tsx"
+        editor.TextArea.IndentationStrategy = ext is ".cs" or ".csx" or ".java" or ".js" or ".jsx" or ".mjs" or ".ts" or ".tsx" or ".mts" or ".cts" or ".rs" or ".vue"
             ? new CSharpIndentationStrategy(editor.Options)
             : new DefaultIndentationStrategy();
 
-        editor.SyntaxHighlighting = EditorLanguage.Highlighting(path);
+        editor.SyntaxHighlighting = EditorLanguage.Highlighting(path, size);
         editor.TextArea.TextView.BackgroundRenderers.Add(new EditorBracketRenderer(editor));
 
         editor.TextArea.AddHandler(KeyDownEvent, (_, e) => HandleEditorKey(editor, e), RoutingStrategies.Tunnel);
@@ -986,6 +997,19 @@ public sealed class FileEditorPage : PageBase
             VerticalAlignment = VerticalAlignment.Center,
             IsVisible = false,
         };
+        // 标签上的语言小标记（RS / VUE / CSS…），颜色走主题令牌
+        var spec = EditorLanguage.Describe(path);
+        var langTag = new TextBlock
+        {
+            Text = spec?.Tag ?? "",
+            FontSize = 9,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = Ui.Res(spec?.AccentKey ?? "TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0),
+            IsVisible = spec is not null,
+        };
+        if (spec is not null) ToolTip.SetTip(langTag, spec.Display);
         var close = new Button
         {
             Content = new IconShape { IconPath = Ico.Close, IconSize = 9, IconBrush = Ui.Res("TextMutedBrush") },
@@ -1002,7 +1026,7 @@ public sealed class FileEditorPage : PageBase
         {
             Orientation = Orientation.Horizontal,
             Spacing = 4,
-            Children = { dirty, title, close },
+            Children = { dirty, title, langTag, close },
         };
         var header = new Border
         {
@@ -1023,6 +1047,7 @@ public sealed class FileEditorPage : PageBase
             Host = host,
             Header = header,
             Title = title,
+            LangTag = langTag,
             DirtyMark = dirty,
             Encoding = encoding,
             Bom = bom,
@@ -1071,6 +1096,11 @@ public sealed class FileEditorPage : PageBase
     {
         tab.DirtyMark.IsVisible = tab.Dirty;
         tab.Title.Text = Path.GetFileName(tab.Path);
+        var spec = EditorLanguage.Describe(tab.Path);
+        tab.LangTag.Text = spec?.Tag ?? "";
+        tab.LangTag.IsVisible = spec is not null;
+        tab.LangTag.Foreground = Ui.Res(spec?.AccentKey ?? "TextMutedBrush");
+        if (spec is not null) ToolTip.SetTip(tab.LangTag, spec.Display);
         ToolTip.SetTip(tab.Header, tab.Path + (tab.Dirty ? "（未保存）" : ""));
     }
 
@@ -1218,8 +1248,10 @@ public sealed class FileEditorPage : PageBase
         tab.Encoding = new UTF8Encoding(false);
         tab.Bom = false;
         tab.EncodingLabel = "UTF-8";
-        tab.Editor.SyntaxHighlighting = EditorLanguage.Highlighting(target!);
         if (!await SaveAsync(tab, Path.GetFullPath(target!))) return;
+        // 另存为可能换了扩展名：标签里的语言标记和高亮都要跟着换
+        tab.Editor.Tag = tab.Path;
+        tab.Editor.SyntaxHighlighting = EditorLanguage.Highlighting(tab.Path, tab.Size);
         UpdateTabHeader(tab);
         UpdateStatus();
     }
@@ -1553,9 +1585,132 @@ public sealed class FileEditorPage : PageBase
 
     private static void HandleEditorKey(TextEditor editor, KeyEventArgs e)
     {
+        // Ctrl+/ 切换注释（小键盘 / 也算），符号按当前语言取
+        if (e.Key is Key.OemQuestion or Key.Divide && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            e.Handled = true;
+            ToggleComment(editor);
+            return;
+        }
+
         if (e.Key != Key.Tab) return;
         e.Handled = true;
         ApplyIndent(editor, outdent: e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+    }
+
+    /// <summary>
+    /// Ctrl+/ 切换注释：有行注释符号就逐行加 / 去；没有行注释（CSS / HTML / Markdown）就退化成块注释包裹。
+    /// 注释符号来自 EditorLanguage，不在这里硬编码具体语言。
+    /// </summary>
+    private static void ToggleComment(TextEditor editor)
+    {
+        var doc = editor.Document;
+        if (doc is null || editor.IsReadOnly || editor.Tag is not string path) return;
+
+        var (lineToken, blockStart, blockEnd) = EditorLanguage.Comments(path);
+        var start = editor.SelectionStart;
+        var length = editor.SelectionLength;
+        var firstNo = doc.GetLineByOffset(start).LineNumber;
+        var lastNo = doc.GetLineByOffset(start + Math.Max(0, length - 1)).LineNumber;
+
+        if (lineToken is { Length: > 0 })
+        {
+            var numbers = new List<int>();
+            var allCommented = true;
+            for (var n = firstNo; n <= lastNo; n++)
+            {
+                var text = doc.GetText(doc.GetLineByNumber(n));
+                var head = text.TrimStart();
+                if (head.Length == 0) continue;
+                numbers.Add(n);
+                if (!head.StartsWith(lineToken, StringComparison.Ordinal)) allCommented = false;
+            }
+            if (numbers.Count == 0) return;
+
+            using (doc.RunUpdate())
+            {
+                // 从下往上改，前面的行号 / 偏移不会被打乱
+                for (var i = numbers.Count - 1; i >= 0; i--)
+                {
+                    var line = doc.GetLineByNumber(numbers[i]);
+                    var text = doc.GetText(line);
+                    var indent = text.Length - text.TrimStart().Length;
+                    if (allCommented)
+                    {
+                        var cut = lineToken.Length;
+                        if (line.Offset + indent + cut < line.EndOffset && doc.GetCharAt(line.Offset + indent + cut) == ' ') cut++;
+                        doc.Remove(line.Offset + indent, cut);
+                    }
+                    else
+                    {
+                        doc.Insert(line.Offset + indent, lineToken + " ");
+                    }
+                }
+            }
+            SelectLines(editor, firstNo, lastNo);
+            return;
+        }
+
+        if (blockStart is not { Length: > 0 } open || blockEnd is not { Length: > 0 } close) return;
+
+        if (length == 0)
+        {
+            var line = doc.GetLineByNumber(firstNo);
+            var text = doc.GetText(line);
+            var indent = text.Length - text.TrimStart().Length;
+            var at = line.Offset + indent;
+            var body = text.Substring(indent);
+            if (body.Length >= open.Length + close.Length
+                && body.StartsWith(open, StringComparison.Ordinal)
+                && body.TrimEnd().EndsWith(close, StringComparison.Ordinal))
+            {
+                var inner = body.Substring(open.Length, body.Length - open.Length - close.Length).Trim();
+                doc.Replace(at, body.Length, inner);
+                editor.CaretOffset = at + inner.Length;
+            }
+            else
+            {
+                using (doc.RunUpdate())
+                {
+                    doc.Insert(line.EndOffset, " " + close);
+                    doc.Insert(at, open + " ");
+                }
+                editor.CaretOffset = at + open.Length + 1;
+            }
+            return;
+        }
+
+        var selected = doc.GetText(start, length);
+        var lead = selected.Length - selected.TrimStart().Length;
+        var trimmed = selected.Trim();
+        if (trimmed.Length >= open.Length + close.Length
+            && trimmed.StartsWith(open, StringComparison.Ordinal)
+            && trimmed.EndsWith(close, StringComparison.Ordinal))
+        {
+            var inner = trimmed.Substring(open.Length, trimmed.Length - open.Length - close.Length).Trim();
+            doc.Replace(start, length, inner);
+            editor.Select(start, inner.Length);
+        }
+        else
+        {
+            var bodyStart = start + lead;
+            var bodyLength = Math.Max(0, selected.TrimEnd().Length - lead);
+            using (doc.RunUpdate())
+            {
+                doc.Insert(bodyStart + bodyLength, " " + close);
+                doc.Insert(bodyStart, open + " ");
+            }
+            editor.Select(bodyStart, bodyLength + open.Length + close.Length + 2);
+        }
+    }
+
+    private static void SelectLines(TextEditor editor, int firstNo, int lastNo)
+    {
+        var doc = editor.Document;
+        if (doc is null) return;
+        var first = doc.GetLineByNumber(Math.Min(firstNo, doc.LineCount));
+        var last = doc.GetLineByNumber(Math.Min(lastNo, doc.LineCount));
+        editor.Select(first.Offset, last.EndOffset - first.Offset);
     }
 
     private static void ApplyIndent(TextEditor editor, bool outdent)
@@ -2276,6 +2431,74 @@ public sealed class FileEditorPage : PageBase
             Check("警告行同样可解析且不当作 error",
                 parsedWarning && !warningDiag.IsError && warningDiag.Line == 3 && warningDiag.Code == "CS0168",
                 parsedWarning ? warningDiag.Code : "解析失败");
+
+            // 6) 语言 / XSHD 全量自检：每种语言名、是否加载成功、扩展名映射
+            var (langPass, langFail, langLines) = EditorLanguage.SelfTest();
+            foreach (var line in langLines)
+            {
+                report.AppendLine(line);
+                Log.Info("Editor", line);
+            }
+            pass += langPass;
+            fail += langFail;
+
+            // 7) Vue 混排：template / script / style 三段都要挂上高亮
+            var vueFile = Path.Combine(temp, "App.vue");
+            File.WriteAllText(vueFile,
+                "<template>\r\n  <div class=\"app\">{{ title }}</div>\r\n</template>\r\n\r\n" +
+                "<script setup>\r\nconst title = 'Blaze';\r\n</script>\r\n\r\n" +
+                "<style scoped>\r\n.app { color: #3ba55d; }\r\n</style>\r\n", new UTF8Encoding(false));
+            await OpenFileAsync(vueFile);
+            var vueTab = _tabs.FirstOrDefault(t => string.Equals(t.Path, vueFile, StringComparison.OrdinalIgnoreCase));
+            Check("Vue 文件已打开", vueTab is not null);
+            Check("Vue 高亮已加载", vueTab?.Editor.SyntaxHighlighting?.Name == "Vue", vueTab?.Editor.SyntaxHighlighting?.Name ?? "null");
+            Check("Vue 标签带语言标记", vueTab?.LangTag.Text == "VUE", vueTab?.LangTag.Text ?? "null");
+
+            // 8) Ctrl+/ 注释切换（Rust：// 行注释）
+            var rustFile = Path.Combine(temp, "lib.rs");
+            File.WriteAllText(rustFile, "fn main() {\r\n    println!(\"hi\");\r\n}\r\n", new UTF8Encoding(false));
+            await OpenFileAsync(rustFile);
+            var rustTab = _tabs.FirstOrDefault(t => string.Equals(t.Path, rustFile, StringComparison.OrdinalIgnoreCase));
+            if (rustTab?.Editor.Document is { } rustDoc)
+            {
+                Check("Rust 高亮已加载", rustTab.Editor.SyntaxHighlighting?.Name == "Rust", rustTab.Editor.SyntaxHighlighting?.Name ?? "null");
+                rustTab.Editor.Select(rustDoc.GetLineByNumber(1).Offset, 0);
+                ToggleComment(rustTab.Editor);
+                var commented = rustDoc.GetText(rustDoc.GetLineByNumber(1));
+                Check("Ctrl+/ 加上行注释", commented.StartsWith("// ", StringComparison.Ordinal), commented);
+                ToggleComment(rustTab.Editor);
+                var restored = rustDoc.GetText(rustDoc.GetLineByNumber(1));
+                Check("Ctrl+/ 再去掉行注释", restored.StartsWith("fn main", StringComparison.Ordinal), restored);
+            }
+
+            // 9) CSS 没有行注释，Ctrl+/ 应退化成块注释包裹
+            var cssFile = Path.Combine(temp, "style.css");
+            File.WriteAllText(cssFile, ".a { color: red; }\r\n", new UTF8Encoding(false));
+            await OpenFileAsync(cssFile);
+            var cssTab = _tabs.FirstOrDefault(t => string.Equals(t.Path, cssFile, StringComparison.OrdinalIgnoreCase));
+            if (cssTab?.Editor.Document is { } cssDoc)
+            {
+                Check("CSS 高亮已加载", cssTab.Editor.SyntaxHighlighting?.Name == "CSS", cssTab.Editor.SyntaxHighlighting?.Name ?? "null");
+                cssTab.Editor.Select(cssDoc.GetLineByNumber(1).Offset, 0);
+                ToggleComment(cssTab.Editor);
+                var cssLine = cssDoc.GetText(cssDoc.GetLineByNumber(1));
+                Check("CSS 注释退化为 /* */", cssLine.StartsWith("/* ", StringComparison.Ordinal) && cssLine.Contains("*/"), cssLine);
+            }
+
+            // 10) 大文件（> 2 MB）：跳过语法高亮，但仍可编辑、不会卡死
+            var bigFile = Path.Combine(temp, "big.js");
+            var big = new StringBuilder();
+            while (big.Length < (int)EditorLanguage.HighlightLimitBytes + 200_000) big.Append("// big-file line for perf check\r\n");
+            File.WriteAllText(bigFile, big.ToString(), new UTF8Encoding(false));
+            var bigStarted = DateTime.UtcNow;
+            await OpenFileAsync(bigFile);
+            var bigElapsed = DateTime.UtcNow - bigStarted;
+            var bigTab = _tabs.FirstOrDefault(t => string.Equals(t.Path, bigFile, StringComparison.OrdinalIgnoreCase));
+            Check("2 MB 以上文件仍可打开", bigTab is not null, FormatSize(big.Length));
+            Check("2 MB 以上关闭语法高亮", bigTab is not null && bigTab.Editor.SyntaxHighlighting is null,
+                bigTab?.Editor.SyntaxHighlighting?.Name ?? "null");
+            Check("2 MB 以上仍可编辑（非只读）", bigTab is not null && !bigTab.Editor.IsReadOnly);
+            Check("2 MB 以上打开耗时合理", bigElapsed < TimeSpan.FromSeconds(15), bigElapsed.TotalSeconds.ToString("0.0") + " s");
         }
         catch (Exception ex)
         {

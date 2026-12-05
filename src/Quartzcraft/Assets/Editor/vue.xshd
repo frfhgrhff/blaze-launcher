@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="Vue" extensions=".vue" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="Tag" foreground="Blue" fontWeight="bold" />
+  <Color name="Attribute" foreground="DarkCyan" />
+  <Color name="Interpolation" foreground="DarkMagenta" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Number" foreground="DarkBlue" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Literal" foreground="Teal" />
+  <Color name="Function" foreground="Navy" />
+  <Color name="Property" foreground="Navy" />
+  <Color name="ColorValue" foreground="SaddleBrown" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="ScriptString">
+    <Span begin="\\" end="." />
+  </RuleSet>
+
+  <RuleSet name="Template">
+    <Span color="Comment" begin="&lt;!--" end="--&gt;" multiline="true" />
+    <Span color="Interpolation" begin="\{\{" end="\}\}" />
+    <Span color="String" ruleSet="ScriptString" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+    <Rule color="Tag">(?i)&lt;/?[A-Za-z][\w:.-]*</Rule>
+    <Rule color="Punctuation">/?&gt;</Rule>
+    <Rule color="Attribute">(?i)\b(v-[\w:.-]+|[:@#][\w:.-]+|[A-Za-z_][\w:.-]*)(?=\s*=)</Rule>
+    <Rule color="Keyword">\b(true|false|null)\b</Rule>
+    <Rule color="Number">\b\d+(\.\d+)?\b</Rule>
+    <Rule color="Punctuation">[{}()\[\];,.]</Rule>
+  </RuleSet>
+
+  <RuleSet name="Script">
+    <Span color="Comment" begin="//" />
+    <Span color="Comment" begin="/\*" end="\*/" multiline="true" />
+    <Span color="String" ruleSet="ScriptString" begin="`" end="`" multiline="true" />
+    <Span color="String" ruleSet="ScriptString" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+    <Keywords color="Keyword">
+      <Word>async</Word><Word>await</Word><Word>break</Word><Word>case</Word>
+      <Word>catch</Word><Word>class</Word><Word>const</Word><Word>continue</Word>
+      <Word>default</Word><Word>delete</Word><Word>do</Word><Word>else</Word>
+      <Word>export</Word><Word>extends</Word><Word>finally</Word><Word>for</Word>
+      <Word>from</Word><Word>function</Word><Word>get</Word><Word>if</Word>
+      <Word>import</Word><Word>in</Word><Word>let</Word><Word>new</Word>
+      <Word>of</Word><Word>return</Word><Word>set</Word><Word>static</Word>
+      <Word>super</Word><Word>switch</Word><Word>this</Word><Word>throw</Word>
+      <Word>try</Word><Word>typeof</Word><Word>var</Word><Word>while</Word>
+      <Word>yield</Word><Word>defineComponent</Word><Word>ref</Word><Word>reactive</Word>
+      <Word>computed</Word><Word>watch</Word><Word>onMounted</Word><Word>setup</Word>
+    </Keywords>
+    <Keywords color="Literal">
+      <Word>true</Word><Word>false</Word><Word>null</Word><Word>undefined</Word>
+    </Keywords>
+    <Rule color="Number">\b(0[xX][0-9A-Fa-f]+|\d[\d_]*\.?\d*([eE][-+]?\d+)?)\b</Rule>
+    <Rule color="Function">\b[A-Za-z_$][\w$]*(?=\s*\()</Rule>
+    <Rule color="Punctuation">[{}()\[\];,.:?&lt;&gt;=+\-*/%!|&amp;^~]</Rule>
+  </RuleSet>
+
+  <RuleSet name="Style">
+    <Span color="Comment" begin="/\*" end="\*/" multiline="true" />
+    <Span color="String" ruleSet="ScriptString" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+    <Rule color="ColorValue">\#[0-9A-Fa-f]{3,8}\b</Rule>
+    <Rule color="Property">(?i)[-a-z]+(?=\s*:)</Rule>
+    <Rule color="Keyword">(?i)!important|@[A-Za-z-]+|\b(v-bind|v-deep|deep|slotted|global)\b</Rule>
+    <Rule color="Number">-?\b\d+(\.\d+)?(px|r?em|vh|vw|vmin|vmax|%|s|ms|deg|fr|pt|ch|ex)?\b</Rule>
+    <Rule color="Punctuation">[{}();:,.]</Rule>
+  </RuleSet>
+
+  <RuleSet>
+    <Span color="Comment" begin="&lt;!--" end="--&gt;" multiline="true" />
+    <!-- template / script / style 三段各自换一套规则，做到「混排也能看」的基础高亮 -->
+    <Span color="Tag" begin="&lt;template(\s[^&gt;]*)?&gt;" end="&lt;/template&gt;" ruleSet="Template" multiline="true" />
+    <Span color="Tag" begin="&lt;script(\s[^&gt;]*)?&gt;" end="&lt;/script&gt;" ruleSet="Script" multiline="true" />
+    <Span color="Tag" begin="&lt;style(\s[^&gt;]*)?&gt;" end="&lt;/style&gt;" ruleSet="Style" multiline="true" />
+    <Rule color="Tag">(?i)&lt;/?[A-Za-z][\w:.-]*</Rule>
+    <Rule color="Punctuation">/?&gt;</Rule>
+    <Rule color="Attribute">(?i)\b(v-[\w:.-]+|[:@#][\w:.-]+|[A-Za-z_][\w:.-]*)(?=\s*=)</Rule>
+    <Span color="Interpolation" begin="\{\{" end="\}\}" />
+    <Span color="String" ruleSet="ScriptString" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+    <Rule color="Punctuation">[{}()\[\];,.]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

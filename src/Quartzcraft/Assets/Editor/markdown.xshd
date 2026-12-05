@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="Markdown" extensions=".md;.markdown" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="Heading" foreground="DarkBlue" fontWeight="bold" />
+  <Color name="Emphasis" foreground="DarkMagenta" />
+  <Color name="Code" foreground="Brown" />
+  <Color name="CodeBlock" foreground="DarkOliveGreen" />
+  <Color name="Link" foreground="Teal" />
+  <Color name="Quote" foreground="Green" />
+  <Color name="List" foreground="SaddleBrown" />
+  <Color name="Hr" foreground="Gray" />
+  <Color name="Table" foreground="Navy" />
+
+  <RuleSet>
+    <Span color="Comment" begin="&lt;!--" end="--&gt;" multiline="true" />
+    <Span color="CodeBlock" begin="^```" end="^```" multiline="true" />
+    <Span color="CodeBlock" begin="^~~~" end="^~~~" multiline="true" />
+
+    <Rule color="Heading">^\#{1,6}[ \t].*$</Rule>
+    <Rule color="Hr">^[ \t]*(?&lt;hr&gt;[-*_])([ \t]*\k&lt;hr&gt;){2,}[ \t]*$</Rule>
+    <Rule color="Quote">^[ \t]*&gt;.*$</Rule>
+    <Rule color="List">^[ \t]*([-*+]|\d+\.)[ \t]</Rule>
+
+    <Rule color="Code">`[^`\r\n]+`</Rule>
+    <Rule color="Emphasis">\*\*[^*\r\n]+\*\*|__[^_\r\n]+__</Rule>
+    <Rule color="Emphasis">\*[^*\s][^*\r\n]*\*|_[^_\s][^_\r\n]*_</Rule>
+    <Rule color="Link">!?\[[^\]\r\n]*\]\([^)\r\n]*\)</Rule>
+    <Rule color="Link">&lt;https?://[^&gt;\r\n]+&gt;</Rule>
+    <Rule color="Link">\bhttps?://[^\s)&lt;&gt;]+</Rule>
+    <Rule color="Table">^[ \t]*\|.*\|[ \t]*$</Rule>
+  </RuleSet>
+</SyntaxDefinition>

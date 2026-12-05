@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="PowerShell" extensions=".ps1;.psm1;.psd1" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Comment" foreground="Green" />
+  <Color name="String" foreground="Brown" />
+  <Color name="Variable" foreground="DarkMagenta" />
+  <Color name="Keyword" foreground="Blue" fontWeight="bold" />
+  <Color name="Cmdlet" foreground="Navy" />
+  <Color name="Operator" foreground="DarkCyan" />
+  <Color name="Number" foreground="DarkBlue" />
+  <Color name="Type" foreground="Teal" />
+  <Color name="Punctuation" foreground="Gray" />
+
+  <RuleSet name="DoubleQuoted">
+    <Span begin="`" end="." />
+    <Rule color="Variable">\$\{?[\w:]+\}?</Rule>
+    <Span color="Punctuation" begin="\$\(" end="\)" />
+  </RuleSet>
+
+  <RuleSet>
+    <Span color="Comment" begin="&lt;\#" end="\#&gt;" multiline="true" />
+    <Span color="Comment" begin="\#" />
+
+    <Span color="String" begin="@&quot;" end="^&quot;@" multiline="true" />
+    <Span color="String" begin="@'" end="^'@" multiline="true" />
+    <Span color="String" ruleSet="DoubleQuoted" begin="&quot;" end="&quot;" />
+    <Span color="String" begin="'" end="'" />
+
+    <Keywords color="Keyword">
+      <Word>if</Word><Word>elseif</Word><Word>else</Word><Word>switch</Word>
+      <Word>foreach</Word><Word>for</Word><Word>while</Word><Word>do</Word>
+      <Word>until</Word><Word>break</Word><Word>continue</Word><Word>return</Word>
+      <Word>function</Word><Word>filter</Word><Word>param</Word><Word>begin</Word>
+      <Word>process</Word><Word>end</Word><Word>try</Word><Word>catch</Word>
+      <Word>finally</Word><Word>throw</Word><Word>trap</Word><Word>in</Word>
+      <Word>class</Word><Word>enum</Word><Word>exit</Word><Word>workflow</Word>
+      <Word>parallel</Word><Word>sequence</Word>
+    </Keywords>
+
+    <Rule color="Variable">\$(?:env:)?\{?[A-Za-z_][\w:]*\}?|\$[0-9_?^$]</Rule>
+    <Rule color="Type">\[[A-Za-z_][\w.]*\]</Rule>
+    <Rule color="Cmdlet">\b[A-Z][a-z]+-[A-Z][A-Za-z0-9]+\b</Rule>
+    <Rule color="Operator">\b-(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split|join|is|isnot|as|and|or|not|xor|band|bor|bxor|shl|shr|f)\b</Rule>
+    <Rule color="Number">\b(0[xX][0-9A-Fa-f]+|\d+(\.\d+)?)\b</Rule>
+    <Rule color="Punctuation">[{}()\[\];,.]</Rule>
+  </RuleSet>
+</SyntaxDefinition>

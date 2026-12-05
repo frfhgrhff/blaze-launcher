@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<SyntaxDefinition name="TypeScript" extensions=".ts;.tsx" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+<SyntaxDefinition name="TypeScript" extensions=".ts;.tsx;.mts;.cts" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
   <Color name="Comment" foreground="Green" />
   <Color name="String" foreground="Brown" />
   <Color name="Char" foreground="DarkMagenta" />
