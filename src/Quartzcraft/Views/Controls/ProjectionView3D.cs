@@ -32,6 +32,7 @@ public sealed class ProjectionView3D : Control
         public byte Dir;            // 0..5 = 盒子的六个面，6/7 = 交叉植物面
         public byte P;              // 这个面所在的平面（1/16 单位）
         public byte U0, V0, U1, V1; // 面内矩形（1/16 单位）
+        public byte Cut;            // 0 = 正常面；1 = 被上层挡住的顶面；2 = 被下层挡住的底面（分层时补出来）
         public uint Ao;             // 四角的环境光遮蔽，各 1 字节
     }
 
@@ -65,6 +66,35 @@ public sealed class ProjectionView3D : Control
     private Point _last;
 
     private double _cx, _cy, _cz, _radius = 8;
+
+    // ---- 自动取景（包围盒 + FOV + 宽高比，留 8% 边距）
+    private CameraFitResult _fit;
+    private bool _hasFit;
+    private int _fitW = -1, _fitH = -1;
+    private double _bboxMinX, _bboxMinY, _bboxMinZ, _bboxMaxX, _bboxMaxY, _bboxMaxZ;
+    private bool _bboxValid;
+
+    // ---- 分层查看
+    private int _layerFirst;                    // 内容最低层
+    private int _layerLast = -1;                // 内容最高层
+    private bool _sliced;                       // 只看 [LayerFrom, LayerTo]
+    private int _layerFrom;
+    private int _layerTo;
+
+    // 每一层（Y）的真实内容范围：分层时不用重新扫全模型，也不会把空层算进包围盒
+    private int[] _lyMinX = Array.Empty<int>();
+    private int[] _lyMaxX = Array.Empty<int>();
+    private int[] _lyMinZ = Array.Empty<int>();
+    private int[] _lyMaxZ = Array.Empty<int>();
+    private int[] _lyCount = Array.Empty<int>();
+
+    // 可见几何统计（HUD / 自检用，按需计算并缓存）
+    private int _auditKeyFrom = -1, _auditKeyTo = -1;
+    private bool _auditKeySliced;
+    private int _auditCols, _auditBlocks, _auditFaces;
+
+    /// <summary>分层范围变化（页面刷新文字用）。</summary>
+    public event Action? LayerChanged;
 
     // ---- 自由视角
     private bool _freeMode;
@@ -116,6 +146,41 @@ public sealed class ProjectionView3D : Control
     public bool Simplified { get; private set; }
     /// <summary>没找到贴图、用近似色顶上的方块种类数。</summary>
     public int MissingKinds => _textures?.MissingCount ?? 0;
+    /// <summary>自动取景算出来的相机距离（格），页面可以显示出来。</summary>
+    public double FitDistance => _hasFit ? _fit.Distance : 0;
+    /// <summary>内容实际占视口的比例（1 = 刚好塞满）。</summary>
+    public double FitCoverage => _hasFit ? Math.Max(_fit.CoverageX, _fit.CoverageY) : 0;
+
+    /// <summary>内容共有多少层（按非空气包围盒算）。</summary>
+    public int LayerCount => Math.Max(0, _layerLast - _layerFirst + 1);
+    public int LayerFirst => _layerFirst;
+    public int LayerLast => _layerLast;
+    /// <summary>是否只看某一层（或某一段）。</summary>
+    public bool IsSliced => _sliced;
+    public int LayerFrom => _layerFrom;
+    public int LayerTo => _layerTo;
+
+    /// <summary>当前范围内真正有方块的层数（HUD 的「共 N 层可见」）。</summary>
+    public int VisibleLayerCount
+    {
+        get
+        {
+            if (_lyCount.Length == 0) return 0;
+            var from = _sliced ? Math.Clamp(_layerFrom, _layerFirst, _layerLast) : _layerFirst;
+            var to = _sliced ? Math.Clamp(_layerTo, from, _layerLast) : _layerLast;
+            var n = 0;
+            for (var y = from; y <= to && y < _lyCount.Length; y++)
+                if (_lyCount[y] > 0) n++;
+            return n;
+        }
+    }
+
+    /// <summary>当前实际画出来的列数（按真实存在方块的面统计，空列恒为 0）。</summary>
+    public int VisibleColumnCount { get { EnsureAudit(); return _auditCols; } }
+    /// <summary>当前实际画出来的方块数。</summary>
+    public int VisibleBlockCount { get { EnsureAudit(); return _auditBlocks; } }
+    /// <summary>当前实际画出来的面数。</summary>
+    public int VisibleFaceCount { get { EnsureAudit(); return _auditFaces; } }
 
     public ProjectionView3D()
     {
@@ -133,9 +198,11 @@ public sealed class ProjectionView3D : Control
         _undo.Clear();
         _freeMode = false;
         _keys.Clear();
+        _sliced = false;
         BuildFaces();
         ResetView();
         SelectionChanged?.Invoke();
+        LayerChanged?.Invoke();
         InvalidateVisual();
     }
 
@@ -143,17 +210,270 @@ public sealed class ProjectionView3D : Control
     {
         _yaw = 0.72;
         _pitch = 0.52;
+        FitView();
+    }
+
+    /// <summary>
+    /// 一键适应视图：保留当前旋转角度，只把滚轮缩放归位并按包围盒重算相机距离。
+    /// 分层范围变了也走这里，保证单层 / 一段高度都能正好塞满视口。
+    /// </summary>
+    public void FitView()
+    {
         _zoom = 1.0;
+        AutoFit();
         InvalidateVisual();
+    }
+
+    /// <summary>
+    /// 自动取景：按当前包围盒（分层时只算这一层）+ 相机角度 + 视口宽高比重算距离与居中偏移，
+    /// 让内容四边各留 8% 边距、正好塞满视口。载入、切层、窗口缩放、点「适应视图」都会走到这里。
+    /// </summary>
+    public void AutoFit() => AutoFit(Bounds.Width, Bounds.Height);
+
+    private void AutoFit(double w, double h)
+    {
+        _hasFit = false;
+        var proj = _proj;
+        if (proj is null) return;
+        if (_lyCount.Length != proj.SizeY) BuildLayerBounds(proj);
+        if (_layerLast < _layerFirst) return;
+
+        if (_sliced)
+        {
+            _layerFrom = Math.Clamp(_layerFrom, _layerFirst, _layerLast);
+            _layerTo = Math.Clamp(_layerTo, _layerFrom, _layerLast);
+        }
+
+        var from = _sliced ? _layerFrom : _layerFirst;
+        var to = _sliced ? _layerTo : _layerLast;
+
+        // 只统计当前分层范围内真正有方块的层：空层不参与取景，单层也能占到 84%
+        if (!AggregateBounds(proj, from, to,
+                out var minX, out var minY, out var minZ,
+                out var maxX, out var maxY, out var maxZ))
+        {
+            // 这一层恰好是空的：退回全部内容，视图不会塌成一个点
+            if (!AggregateBounds(proj, _layerFirst, _layerLast,
+                    out minX, out minY, out minZ, out maxX, out maxY, out maxZ))
+                return;
+        }
+
+        _bboxMinX = minX;
+        _bboxMinY = minY;
+        _bboxMinZ = minZ;
+        _bboxMaxX = maxX;
+        _bboxMaxY = maxY;
+        _bboxMaxZ = maxZ;
+        _bboxValid = true;
+
+        // 还没进布局（Bounds 还是 0）时先只记包围盒，等真正出图时按视口现算
+        if (w < 8 || h < 8) return;
+
+        _fit = CameraFit.Compute(minX, minY, minZ, maxX + 1, maxY + 1, maxZ + 1,
+            _yaw, _pitch, CameraFit.DefaultFov, w, h);
+        _fitW = (int)w;
+        _fitH = (int)h;
+        _hasFit = true;
+    }
+
+    /// <summary>统计 [from, to] 内有方块的层的外接盒；整段都是空气返回 false。</summary>
+    private bool AggregateBounds(Projection proj, int from, int to,
+        out int minX, out int minY, out int minZ, out int maxX, out int maxY, out int maxZ)
+    {
+        minX = proj.SizeX; minY = proj.SizeY; minZ = proj.SizeZ;
+        maxX = -1; maxY = -1; maxZ = -1;
+        from = Math.Max(0, from);
+        to = Math.Min(proj.SizeY - 1, to);
+        for (var y = from; y <= to; y++)
+        {
+            if (_lyCount[y] == 0) continue;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+            if (_lyMinX[y] < minX) minX = _lyMinX[y];
+            if (_lyMaxX[y] > maxX) maxX = _lyMaxX[y];
+            if (_lyMinZ[y] < minZ) minZ = _lyMinZ[y];
+            if (_lyMaxZ[y] > maxZ) maxZ = _lyMaxZ[y];
+        }
+        return maxX >= 0 && maxY >= 0 && maxZ >= 0;
+    }
+
+    /// <summary>逐层扫一遍真实方块，记下每层的 XZ 范围、方块数与内容层范围。</summary>
+    private void BuildLayerBounds(Projection proj)
+    {
+        var n = Math.Max(0, proj.SizeY);
+        _lyMinX = new int[n];
+        _lyMaxX = new int[n];
+        _lyMinZ = new int[n];
+        _lyMaxZ = new int[n];
+        _lyCount = new int[n];
+        for (var y = 0; y < n; y++)
+        {
+            _lyMinX[y] = proj.SizeX;
+            _lyMaxX[y] = -1;
+            _lyMinZ[y] = proj.SizeZ;
+            _lyMaxZ[y] = -1;
+        }
+
+        _layerFirst = int.MaxValue;
+        _layerLast = -1;
+        for (var y = 0; y < n; y++)
+        {
+            for (var z = 0; z < proj.SizeZ; z++)
+            {
+                var row = (y * proj.SizeZ + z) * proj.SizeX;
+                for (var x = 0; x < proj.SizeX; x++)
+                {
+                    if (proj.Blocks[row + x] == 0) continue;
+                    _lyCount[y]++;
+                    if (x < _lyMinX[y]) _lyMinX[y] = x;
+                    if (x > _lyMaxX[y]) _lyMaxX[y] = x;
+                    if (z < _lyMinZ[y]) _lyMinZ[y] = z;
+                    if (z > _lyMaxZ[y]) _lyMaxZ[y] = z;
+                }
+            }
+            if (_lyCount[y] > 0)
+            {
+                if (y < _layerFirst) _layerFirst = y;
+                if (y > _layerLast) _layerLast = y;
+            }
+        }
+        if (_layerLast < 0) _layerFirst = 0;
+        if (_layerFrom < _layerFirst || _layerFrom > _layerLast) _layerFrom = _layerFirst;
+        if (_layerTo < _layerFrom || _layerTo > _layerLast) _layerTo = _layerLast;
+    }
+
+    /// <summary>打开 / 关闭分层查看。</summary>
+    public void SetSliced(bool sliced, int? layer = null)
+    {
+        if (_proj is null) return;
+        _sliced = sliced;
+        if (sliced)
+        {
+            _layerFrom = Math.Clamp(layer ?? _layerFrom, _layerFirst, _layerLast);
+            _layerTo = _layerFrom;
+        }
+        InvalidateAudit();
+        AutoFit();
+        LayerChanged?.Invoke();
+        InvalidateVisual();
+    }
+
+    /// <summary>只显示某一层（单层模式）。</summary>
+    public void ShowLayer(int y)
+    {
+        if (_proj is null) return;
+        _sliced = true;
+        _layerFrom = _layerTo = Math.Clamp(y, _layerFirst, _layerLast);
+        InvalidateAudit();
+        AutoFit();
+        LayerChanged?.Invoke();
+        InvalidateVisual();
+    }
+
+    /// <summary>显示 [from, to] 区间（to &lt; 0 表示到顶层）。</summary>
+    public void ShowLayerRange(int from, int to)
+    {
+        if (_proj is null) return;
+        _sliced = true;
+        _layerFrom = Math.Clamp(Math.Min(from, to), _layerFirst, _layerLast);
+        _layerTo = to < 0 ? _layerLast : Math.Clamp(Math.Max(from, to), _layerFrom, _layerLast);
+        InvalidateAudit();
+        AutoFit();
+        LayerChanged?.Invoke();
+        InvalidateVisual();
+    }
+
+    public void ShowAllLayers()
+    {
+        if (!_sliced) return;
+        _sliced = false;
+        InvalidateAudit();
+        AutoFit();
+        LayerChanged?.Invoke();
+        InvalidateVisual();
+    }
+
+    /// <summary>上一 / 下一层：单层模式时步进，全层模式时进入单层。</summary>
+    public void StepLayer(int delta)
+    {
+        if (_proj is null) return;
+        var current = _sliced ? _layerTo : _layerFirst;
+        ShowLayer(current + delta);
+    }
+
+    /// <summary>自检用：当前实际画出来的面各属于哪个方块（坐标三元组）。</summary>
+    internal List<(int X, int Y, int Z)> VisibleFaceOwners()
+    {
+        var list = new List<(int, int, int)>(Math.Min(_faces.Length, 200_000));
+        foreach (var f in _faces)
+            if (FaceVisible(f)) list.Add((f.X, f.Y, f.Z));
+        return list;
+    }
+
+    /// <summary>某个面在当前分层状态下是否应该画出来（分层补面也走这里）。</summary>
+    private bool FaceVisible(in PFace f)
+    {
+        if (f.Cut != 0)
+        {
+            if (!_sliced) return false;                 // 全层视图里它就是被挡住的，不该出现
+            return f.Cut == 1 ? f.Y == _layerTo : f.Y == _layerFrom;
+        }
+        return !_sliced || (f.Y >= _layerFrom && f.Y <= _layerTo);
+    }
+
+    private void InvalidateAudit()
+    {
+        _auditKeyFrom = -1;
+        _auditKeyTo = -1;
+        _auditCols = _auditBlocks = _auditFaces = 0;
+    }
+
+    private void EnsureAudit()
+    {
+        if (_auditKeyFrom == _layerFrom && _auditKeyTo == _layerTo && _auditKeySliced == _sliced) return;
+        var cols = new HashSet<(int X, int Z)>();
+        var blocks = new HashSet<(int X, int Y, int Z)>();
+        var faces = 0;
+        foreach (var f in _faces)
+        {
+            if (!FaceVisible(f)) continue;
+            faces++;
+            cols.Add((f.X, f.Z));
+            blocks.Add((f.X, f.Y, f.Z));
+        }
+        _auditCols = cols.Count;
+        _auditBlocks = blocks.Count;
+        _auditFaces = faces;
+        _auditKeyFrom = _layerFrom;
+        _auditKeyTo = _layerTo;
+        _auditKeySliced = _sliced;
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (!_freeMode || _proj is null) return;
+        if (_proj is null) return;
+
+        // 分层查看：上下键切层（自由视角下留给飞行）
+        if (!_freeMode && e.Key is Key.Up or Key.Down)
+        {
+            StepLayer(e.Key == Key.Up ? 1 : -1);
+            e.Handled = true;
+            return;
+        }
+        if (!_freeMode) return;
         _keys.Add(e.Key);
         EnsureFlyTimer();
         e.Handled = true;
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        // 窗口尺寸变了就重新算取景，内容不会一半在视口外
+        if ((int)e.NewSize.Width == _fitW && (int)e.NewSize.Height == _fitH) return;
+        AutoFit();
+        InvalidateVisual();
     }
 
     protected override void OnKeyUp(KeyEventArgs e)
@@ -226,6 +546,12 @@ public sealed class ProjectionView3D : Control
         _faces = Array.Empty<PFace>();
         _fallback = Array.Empty<uint>();
         Simplified = false;
+        _bboxValid = false;
+        _hasFit = false;
+        _lyMinX = _lyMaxX = _lyMinZ = _lyMaxZ = _lyCount = Array.Empty<int>();
+        _layerFirst = 0;
+        _layerLast = -1;
+        InvalidateAudit();
 
         var proj = _proj;
         if (proj is null || proj.Blocks.Length == 0) return;
@@ -248,26 +574,15 @@ public sealed class ProjectionView3D : Control
             _fluidGroup[i + 1] = g;
         }
 
-        // 非空气的包围盒：有些投影四周留了大量空气，按包围盒取景才不会偏到一边
-        int minX = proj.SizeX, minY = proj.SizeY, minZ = proj.SizeZ, maxX = -1, maxY = -1, maxZ = -1;
-        for (var y = 0; y < proj.SizeY; y++)
-        {
-            for (var z = 0; z < proj.SizeZ; z++)
-            {
-                var row = (y * proj.SizeZ + z) * proj.SizeX;
-                for (var x = 0; x < proj.SizeX; x++)
-                {
-                    if (blocks[row + x] == 0) continue;
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-                    if (z < minZ) minZ = z;
-                    if (z > maxZ) maxZ = z;
-                }
-            }
-        }
-        if (maxX < 0) return;
+        // 先按真实方块把每一层的范围算出来；空列 / 空层从一开始就不在数据里
+        BuildLayerBounds(proj);
+        InvalidateAudit();
+        if (_layerLast < _layerFirst) return;
+
+        if (!AggregateBounds(proj, _layerFirst, _layerLast,
+                out var minX, out var minY, out var minZ,
+                out var maxX, out var maxY, out var maxZ))
+            return;
 
         _cx = (minX + maxX + 1) / 2.0;
         _cy = (minY + maxY + 1) / 2.0;
@@ -377,8 +692,16 @@ public sealed class ProjectionView3D : Control
             {
                 if (!FaceRect(_boxes[bi], dir, out var plane, out var u0, out var v0, out var u1, out var v1)) continue;
 
-                // 邻居是实心整方块、这个面又正好贴在方块边界上 → 完全被挡住
-                if (neighborOpaque && IsBoundary(plane, dir)) continue;
+                // 邻居是实心整方块、这个面又正好贴在方块边界上 → 完全被挡住。
+                // 但顶/底面要留一份「分层补面」：只看单层时上层不画，这张面必须补出来，
+                // 否则中间层会变成一个空壳，看不到每层的真实形状。
+                var cut = (byte)0;
+                if (neighborOpaque && IsBoundary(plane, dir))
+                {
+                    if (dir == 2) cut = 1;
+                    else if (dir == 3) cut = 2;
+                    else continue;
+                }
                 if (neighborSameFluid && IsBoundary(plane, dir)) continue;
 
                 // 同一个方块的其它盒子会挡住自己的一部分面（楼梯、栅栏的横杆）
@@ -404,6 +727,7 @@ public sealed class ProjectionView3D : Control
                         X = (ushort)x, Y = (ushort)y, Z = (ushort)z, Pal = pal,
                         Dir = (byte)dir, P = (byte)plane,
                         U0 = (byte)r.U0, V0 = (byte)r.V0, U1 = (byte)r.U1, V1 = (byte)r.V1,
+                        Cut = cut,
                         Ao = ao,
                     });
                 }
@@ -601,6 +925,43 @@ public sealed class ProjectionView3D : Control
     // ---------------------------------------------------------------- 拾取
 
     /// <summary>
+    /// 渲染 / 拾取共用的投影参数。正交投影下 "距离" 体现为每格多少像素：
+    /// 按当前视口尺寸现算一次取景，窗口多大内容都正好塞满，不会被裁掉也不会缩成一小团。
+    /// </summary>
+    private void GetViewParams(int w, int h, out double scale, out double ox, out double oy,
+        out double camX, out double camY, out double camZ)
+    {
+        (camX, camY, camZ) = CameraPos();
+        if (_freeMode)
+        {
+            scale = Math.Min(w, h) * 0.5 * 0.96 * _zoom / Math.Max(1.5, _radius);
+            ox = w / 2.0;
+            oy = h / 2.0;
+            return;
+        }
+
+        // 页面刚打开时控件还没量出尺寸，AutoFit 只存了包围盒；这里按真实视口现算，保证永远是居中的
+        if (!_bboxValid) AutoFit(w, h);
+        if (!_bboxValid)
+        {
+            scale = Math.Min(w, h) * 0.5 * 0.96 * _zoom / Math.Max(1.5, _radius);
+            ox = w / 2.0;
+            oy = h / 2.0;
+            return;
+        }
+
+        var fit = CameraFit.Compute(_bboxMinX, _bboxMinY, _bboxMinZ, _bboxMaxX + 1, _bboxMaxY + 1, _bboxMaxZ + 1,
+            _yaw, _pitch, CameraFit.DefaultFov, w, h);
+        _fit = fit;
+        _fitW = w;
+        _fitH = h;
+        _hasFit = true;
+        scale = fit.Scale * _zoom;
+        ox = w / 2.0 - fit.CenterOffsetX * scale;
+        oy = h / 2.0 + fit.CenterOffsetY * scale;
+    }
+
+    /// <summary>
     /// 屏幕坐标 → 世界射线（把渲染用的正交变换反过来算）→ 体素 DDA，
     /// 返回鼠标指中的第一个非空气方块。
     /// </summary>
@@ -615,16 +976,16 @@ public sealed class ProjectionView3D : Control
 
         double cy = Math.Cos(_yaw), sy = Math.Sin(_yaw);
         double cp = Math.Cos(_pitch), sp = Math.Sin(_pitch);
-        var (camX, camY, camZ) = CameraPos();
-        var scale = Math.Min(w, h) * 0.5 * 0.96 * _zoom / _radius;
+        GetViewParams((int)w, (int)h, out var scale, out var ox, out var oy,
+            out var camX, out var camY, out var camZ);
 
-        var x1 = (p.X - w / 2.0) / scale;
-        var y1 = (h / 2.0 - p.Y) / scale;
+        var x1 = (p.X - ox) / scale;
+        var y1 = (oy - p.Y) / scale;
 
         // 渲染变换的逆：相机空间 (x1, y1, s) → 世界偏移
         //   z1 = s·cp − y1·sp; X = x1·cy − z1·sy; Y = y1·cp + s·sp; Z = x1·sy + z1·cy
         // 射线沿 s 减小的方向进入场景。
-        var s0 = _radius * 2 + 8;
+        var s0 = (_hasFit ? Math.Max(_radius * 2, _fit.Distance * 2) : _radius * 2) + 8;
         var z1 = s0 * cp - y1 * sp;
         var oX = x1 * cy - z1 * sy + camX;
         var oY = y1 * cp + s0 * sp + camY;
@@ -637,8 +998,19 @@ public sealed class ProjectionView3D : Control
         return VoxelRaycast(proj, oX, oY, oZ, dX, dY, dZ);
     }
 
+    /// <summary>
+    /// 环绕视角的旋转中心必须跟着当前取景包围盒走：只看某一层时层中心通常不等于整栋楼的中心，
+    /// 继续用整栋楼的中心会让这一层在屏幕上偏出去（取景算的是层中心）。
+    /// </summary>
     private (double X, double Y, double Z) CameraPos()
-        => _freeMode ? (_fx, _fy, _fz) : (_cx, _cy, _cz);
+    {
+        if (_freeMode) return (_fx, _fy, _fz);
+        if (_bboxValid)
+            return ((_bboxMinX + _bboxMaxX + 1) * 0.5,
+                    (_bboxMinY + _bboxMaxY + 1) * 0.5,
+                    (_bboxMinZ + _bboxMaxZ + 1) * 0.5);
+        return (_cx, _cy, _cz);
+    }
 
     /// <summary>Amanatides–Woo 体素步进：沿射线找第一个非空气方块。</summary>
     internal static (int X, int Y, int Z)? VoxelRaycast(Projection proj,
@@ -816,11 +1188,8 @@ public sealed class ProjectionView3D : Control
         var sy = Math.Sin(_yaw);
         var cp = Math.Cos(_pitch);
         var sp = Math.Sin(_pitch);
-        var (camX, camY, camZ) = CameraPos();
 
-        var scale = Math.Min(bw, bh) * 0.5 * 0.96 * _zoom / _radius;
-        var ox = bw / 2.0;
-        var oy = bh / 2.0;
+        GetViewParams(bw, bh, out var scale, out var ox, out var oy, out var camX, out var camY, out var camZ);
 
         var count = _faces.Length;
         Span<double> qx = stackalloc double[4];
@@ -871,6 +1240,11 @@ public sealed class ProjectionView3D : Control
             if (_freeMode && _depth[i] > 0.5) continue;
 
             var f = _faces[i];
+
+            // 分层查看：只画 [layerFrom, layerTo] 里真实存在的方块面。
+            // 空层、切片外的方块一律不画 —— 不会再出现「数据里没有的格子」。
+            if (!FaceVisible(f)) continue;
+
             var baseIndex = i * 4;
             var x0 = _sx[baseIndex + 0]; var y0 = _sy[baseIndex + 0];
             var x1 = _sx[baseIndex + 1]; var y1 = _sy[baseIndex + 1];
