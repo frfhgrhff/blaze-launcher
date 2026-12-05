@@ -491,7 +491,7 @@ public sealed class LaunchService
                 // 超过一分钟才补记剩余时长；不足一分钟的那次已经在启动时记过了
                 if (elapsed.TotalMinutes >= 1)
                 {
-                    try { _app.Plays.Add(started, (int)Math.Round(elapsed.TotalMinutes) - 1); }
+                    try { _app.Plays.Add(started, (int)Math.Round(elapsed.TotalMinutes) - 1, uiInstance.Name); }
                     catch (Exception ex) { Log.Warn("Play", ex.Message); }
                 }
                 // 实例累计时长：不足一分钟也记，几秒钟的闪退同样是「玩过」的证据
@@ -602,7 +602,7 @@ public sealed class LaunchService
             _app.Recent.RecordServer(uiInstance, uiInstance.ServerAddress!, uiInstance.DisplayName ?? uiInstance.Name);
 
         // 先记一笔"今天玩过"，万一游戏崩了没走到退出回调，日历上也不会漏这一天
-        try { _app.Plays.Add(started, 1); } catch (Exception ex) { Log.Warn("Play", ex.Message); }
+        try { _app.Plays.Add(started, 1, uiInstance.Name); } catch (Exception ex) { Log.Warn("Play", ex.Message); }
         // 实例级统计（累计时长 / 启动次数 / 最近一次），界面实例卡要显示它
         try { _app.Stats.MarkLaunch(uiInstance, started); } catch (Exception ex) { Log.Warn("Stats", ex.Message); }
         LaunchStarted?.Invoke(uiInstance);
