@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -441,9 +441,31 @@ public partial class MainWindow : Window
         new(NavKey.Link, "联机", Ico.Link),
         new(NavKey.Bot, "假人 BOT", Ico.Bot),
         new(NavKey.Editor, "文件编辑器", Ico.Edit),
+        new(NavKey.Bedrock, "基岩版", Ico.Cube),
+        new(NavKey.NetEase, "网易服务器", Ico.Server),
         new(NavKey.Assistant, "Blaze 助手", Ico.Sparkle),
         new(NavKey.Settings, "设置", Ico.Settings),
     };
+
+    /// <summary>当前模式（Java / 基岩）下这一项是否显示。两套模式相互独立，Java 专属模块在基岩模式下直接隐藏。</summary>
+    private bool VisibleInEdition(NavKey key)
+    {
+        var bedrock = BedrockService.IsBedrockEdition(_app.Settings.Edition);
+        if (bedrock)
+            return key is not (NavKey.Instances or NavKey.InstallVersion or NavKey.SeedMap
+                or NavKey.ChunkEditor or NavKey.Projection or NavKey.Bot
+                or NavKey.Link or NavKey.Server);
+        return key != NavKey.Bedrock;
+    }
+
+    /// <summary>切换 Java / 基岩模式后由设置页调用：重建导航并跳到对应的首页。</summary>
+    public void ApplyEditionChange()
+    {
+        BuildNav();
+        BuildInstanceRail();
+        var target = BedrockService.IsBedrockEdition(_app.Settings.Edition) ? NavKey.Bedrock : NavKey.Home;
+        Navigate(target, force: true);
+    }
 
     /// <summary>导航标题的多语种键。BuildNav 每次重建都会走这里，切换语言即时生效。</summary>
     private static string NavTitleKey(NavKey key) => key switch
@@ -467,7 +489,7 @@ public partial class MainWindow : Window
     {
         if (_navPanel is null) return;
         _navPanel.Children.Clear();
-        foreach (var item in NavItems)
+        foreach (var item in NavItems.Where(i => VisibleInEdition(i.Key)))
             _navPanel.Children.Add(CreateNavButton(item));
         UpdateNavSelection();
 
@@ -491,7 +513,8 @@ public partial class MainWindow : Window
         _instanceRail.Children.Clear();
 
         var list = _app.Instances.Instances;
-        if (_instanceRailHost is not null) _instanceRailHost.IsVisible = list.Count > 0;
+        if (_instanceRailHost is not null)
+            _instanceRailHost.IsVisible = list.Count > 0 && !BedrockService.IsBedrockEdition(_app.Settings.Edition);
 
         foreach (var instance in list.Take(9))
         {
@@ -573,7 +596,8 @@ public partial class MainWindow : Window
     private void MoveIndicator(bool animate = true)
     {
         if (_navIndicator is null || _navPanel is null) return;
-        var index = Array.FindIndex(NavItems, n => !n.Action && n.Key == _current);
+        var visibleNav = NavItems.Where(n => !n.Action && VisibleInEdition(n.Key)).ToArray();
+        var index = Array.FindIndex(visibleNav, n => n.Key == _current);
         if (index < 0)
         {
             _navIndicator.Opacity = 0;
@@ -672,6 +696,8 @@ public partial class MainWindow : Window
             NavKey.Link => new LinkPage(_app, this),
             NavKey.Bot => new BotPage(_app, this),
             NavKey.Editor => new FileEditorPage(_app, this),
+            NavKey.Bedrock => new BedrockPage(_app, this),
+            NavKey.NetEase => new NetEasePage(_app, this),
             NavKey.Assistant => new AssistantPage(_app, this),
             NavKey.Settings => new SettingsPage(_app, this),
             _ => new HomePage(_app, this),
@@ -1325,7 +1351,7 @@ public partial class MainWindow : Window
                 // 只看顶层导航截图是看不到的。
                 if (key == NavKey.Instances && _host?.Content is InstancesPage instances)
                 {
-                    for (var tab = 0; tab < 9; tab++)
+                    for (var tab = 0; tab < InstancesPage.TabCount; tab++)
                     {
                         try
                         {
@@ -1547,7 +1573,7 @@ public partial class MainWindow : Window
 
         // 只有一个账号时不重复列出来——上面那张卡片已经把头像、名字、删号键都摆好了，
         // 再列一行就是同一个名字出现两次，看着像加重复了。
-        var others = _app.AccountStore.Accounts.Where(a => a.Id != current?.Id).ToList();
+        var others = _app.AccountStore.Snapshot().Where(a => a.Id != current?.Id).ToList();
         if (others.Count == 0)
         {
             list.IsVisible = false;

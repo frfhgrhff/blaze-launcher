@@ -48,6 +48,17 @@ public sealed class AssistantPage : PageBase
     private readonly TextBox _input;
     private readonly Button _send;
     private readonly Button _clear;
+
+    /// <summary>本轮附件：文本读入内容，图片转 data URL；发送后清空。</summary>
+    private sealed record Attachment(string Path, string Name, bool IsImage, string? DataUrl, string? Text);
+
+    private readonly List<Attachment> _attachments = new();
+    private readonly StackPanel _attachRow = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 6,
+        IsVisible = false,
+    };
     private readonly TextBlock _providerLabel = new()
     {
         FontSize = 11.5,
@@ -308,9 +319,107 @@ public sealed class AssistantPage : PageBase
         return header;
     }
 
+    private async Task AttachAsync()
+    {
+        var files = await FilePicker.PickFilesAsync(Shell, "选择附件", "文本 / 图片",
+            "*.txt", "*.md", "*.json", "*.log", "*.yml", "*.yaml", "*.java", "*.py", "*.cs", "*.js", "*.ts",
+            "*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif");
+        if (files.Count == 0) return;
+
+        foreach (var path in files)
+        {
+            if (_attachments.Count >= 8)
+            {
+                Toast.Show(Shell, "最多同时带 8 个附件", ToastKind.Warning);
+                break;
+            }
+            try
+            {
+                var info = new FileInfo(path);
+                if (!info.Exists) continue;
+                if (info.Length > 8L * 1024 * 1024)
+                {
+                    Toast.Show(Shell, $"{info.Name} 超过 8 MB，跳过", ToastKind.Warning);
+                    continue;
+                }
+
+                var ext = info.Extension.ToLowerInvariant();
+                if (ext is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif")
+                {
+                    var bytes = await File.ReadAllBytesAsync(path);
+                    var mime = ext switch
+                    {
+                        ".png" => "image/png",
+                        ".webp" => "image/webp",
+                        ".gif" => "image/gif",
+                        _ => "image/jpeg",
+                    };
+                    _attachments.Add(new Attachment(path, info.Name, true,
+                        $"data:{mime};base64,{Convert.ToBase64String(bytes)}", null));
+                }
+                else
+                {
+                    string content;
+                    using (var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+                        content = await reader.ReadToEndAsync();
+                    if (content.Length > 60000) content = content[..60000] + "\n…（内容过长，已截断）";
+                    _attachments.Add(new Attachment(path, info.Name, false, null, content));
+                }
+            }
+            catch (Exception ex)
+            {
+                Toast.Show(Shell, "读取附件失败：" + ex.Message, ToastKind.Error);
+            }
+        }
+
+        RenderAttachments();
+    }
+
+    private void RenderAttachments()
+    {
+        _attachRow.Children.Clear();
+        _attachRow.IsVisible = _attachments.Count > 0;
+        foreach (var attachment in _attachments.ToList())
+        {
+            var chip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            chip.Children.Add(new TextBlock
+            {
+                Text = attachment.Name,
+                FontSize = 11,
+                MaxWidth = 160,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var remove = new Button { Classes = { "icon" }, Width = 18, Height = 18, Content = Ui.Icon(Ico.Close, 9) };
+            remove.Click += (_, _) => { _attachments.Remove(attachment); RenderAttachments(); };
+            chip.Children.Add(remove);
+            _attachRow.Children.Add(new Border
+            {
+                Classes = { "pill" },
+                Background = Ui.Res("Panel2Brush"),
+                Child = chip,
+            });
+        }
+    }
+
+    private void ClearAttachments()
+    {
+        _attachments.Clear();
+        RenderAttachments();
+    }
+
     private Control BuildInputArea()
     {
         var stack = new StackPanel { Spacing = 8 };
+
+        // 附件：文本读进上下文，图片按多模态格式附在消息里（模型不支持时明确提示）。
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var attach = Ui.Button("附件", b => { _ = AttachAsync(); }, icon: Ui.Icon(Ico.Plus, 13));
+        attach.Classes.Add("sm");
+        tools.Children.Add(attach);
+        tools.Children.Add(_attachRow);
+        stack.Children.Add(tools);
+
         stack.Children.Add(_input);
 
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
@@ -697,15 +806,46 @@ public sealed class AssistantPage : PageBase
 
     private async Task SendAsync()
     {
-        var text = (_input.Text ?? "").Trim();
-        if (text.Length == 0 || _busy) return;
+        var raw = (_input.Text ?? "").Trim();
+        if ((raw.Length == 0 && _attachments.Count == 0) || _busy) return;
 
         // 输入法还在组字时按回车 → 输入框里是半截拼音，别发出去
-        if (LooksLikeRawPinyin(text))
+        if (LooksLikeRawPinyin(raw))
         {
             Log.Debug("Assistant", "检测到疑似未上屏拼音，暂不发送");
             return;
         }
+
+        // 附件拼进本轮 user 消息：文本直接读进上下文，图片按多模态格式附带。
+        var outbound = raw;
+        var images = new List<string>();
+        if (_attachments.Count > 0)
+        {
+            var sb = new StringBuilder(raw);
+            var vision = AssistantService.GetProvider(App.Settings.AssistantProvider).Vision;
+            foreach (var a in _attachments)
+            {
+                if (a.IsImage)
+                {
+                    if (vision && a.DataUrl is not null) images.Add(a.DataUrl);
+                    else sb.Append("\n\n【图片 ").Append(a.Name)
+                           .Append("】当前模型不支持图片输入（非多模态），只能看到文件名。");
+                }
+                else if (a.Text is not null)
+                {
+                    sb.Append("\n\n【附件 ").Append(a.Name).Append("】\n```\n")
+                      .Append(a.Text).Append("\n```");
+                }
+            }
+            outbound = sb.ToString().Trim();
+        }
+
+        var attachmentsNote = _attachments.Count == 0
+            ? ""
+            : (_attachments.Count > 0 && raw.Length == 0 ? "" : "\n") +
+              "（附件：" + string.Join("、", _attachments.Select(a => a.Name)) + "）";
+        var text = raw + attachmentsNote;
+        ClearAttachments();
 
         _input.Text = "";
         SetBusy(true);
@@ -754,7 +894,7 @@ public sealed class AssistantPage : PageBase
                     _chat.Children.Add(live);
                     ScrollToEnd();
 
-                    var full = await _llm.ChatStreamAsync(App.Settings, BuildTurns(text), AppendDelta, ct);
+                    var full = await _llm.ChatStreamAsync(App.Settings, BuildTurns(outbound, images), AppendDelta, ct);
                     reply = full.Trim();
                     // 服务端不支持流式时会回退成一次性结果，这里补最后一次整段渲染
                     _streamBody.SetText(reply);
@@ -839,7 +979,7 @@ public sealed class AssistantPage : PageBase
         }, DispatcherPriority.Background);
     }
 
-    private List<AssistantService.ChatTurn> BuildTurns(string text)
+    private List<AssistantService.ChatTurn> BuildTurns(string text, IReadOnlyList<string>? images = null)
     {
         var provider = AssistantService.GetProvider(App.Settings.AssistantProvider);
         var system =

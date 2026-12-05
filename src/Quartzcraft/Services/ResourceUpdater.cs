@@ -284,6 +284,51 @@ public sealed class ResourceUpdater
         return results;
     }
 
+    /// <summary>
+    /// 一键把实例里所有「有兼容更新」的资源替换掉。兼容性由 CheckAsync 决定：
+    /// FindLatestAsync 已经按实例的 MC 版本 + 加载器过滤，所以这里应用的都是兼容版本，
+    /// 不会出现「更新完进不去游戏」的情况。返回实际替换的文件数。
+    /// </summary>
+    public async Task<int> AutoApplyCompatibleAsync(McInstance instance,
+        Action<string>? log = null, CancellationToken ct = default)
+    {
+        var applied = 0;
+        foreach (var kind in new[] { "mod", "resourcepack", "shader" })
+        {
+            ct.ThrowIfCancellationRequested();
+            List<UpdateCandidate> list;
+            try { list = await CheckAsync(instance, kind, log, ct); }
+            catch (Exception ex)
+            {
+                log?.Invoke($"{kind} 检查失败：{FsGuard.Explain(ex)}");
+                continue;
+            }
+
+            foreach (var candidate in list.Where(c => c.Identified && c.HasUpdate).ToList())
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var result = await ApplyAsync(instance, candidate, log, ct);
+                    if (result.Ok)
+                    {
+                        applied++;
+                        log?.Invoke($"已更新 {candidate.Title}：{candidate.CurrentVersionLabel} → {candidate.LatestVersionLabel}");
+                    }
+                    else
+                    {
+                        log?.Invoke($"{candidate.Title} 更新失败：{result.Message}");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    log?.Invoke($"{candidate.Title} 更新失败：{FsGuard.Explain(ex)}");
+                }
+            }
+        }
+        return applied;
+    }
+
     private static UpdateCandidate Clone(UpdateCandidate c, string? note = null) => new()
     {
         FilePath = c.FilePath,

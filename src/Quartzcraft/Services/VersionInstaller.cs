@@ -29,27 +29,38 @@ public sealed class VersionInstaller
     public async Task<string> InstallAsync(InstallRequest request, Action<string>? log = null, CancellationToken ct = default)
     {
         FsGuard.EnsureOrThrow(Path.Combine(request.GameDir, "versions"));
-        object lockObj = InstallLocks.GetOrAdd(request.GameDir, _ => new object());
-        await Task.CompletedTask;
 
-        switch (request.Type.ToLowerInvariant())
+        // 同一个游戏目录的安装必须串行：以前这里 GetOrAdd 了一个 lock 对象却从没 lock，
+        // 两个安装（例如先点原版再点 Forge）会同时往 versions/<id>/<id>.json 和同一批
+        // libraries 里写，出现半写文件或互相覆盖。改成按目录的 SemaphoreSlim，异步等待。
+        var gateKey = Path.GetFullPath(request.GameDir);
+        var gate = InstallGates.GetOrAdd(gateKey, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            case "fabric":
-                return await InstallFabricAsync(request, log, ct);
-            case "quilt":
-                return await InstallQuiltAsync(request, log, ct);
-            case "forge":
-                return await InstallForgeAsync(request, "forge", log, ct);
-            case "neoforge":
-                return await InstallForgeAsync(request, "neoforge", log, ct);
-            case "optifine":
-                return await InstallOptifineAsync(request, log, ct);
-            default:
-                return await InstallVanillaAsync(request, log, ct);
+            switch (request.Type.ToLowerInvariant())
+            {
+                case "fabric":
+                    return await InstallFabricAsync(request, log, ct);
+                case "quilt":
+                    return await InstallQuiltAsync(request, log, ct);
+                case "forge":
+                    return await InstallForgeAsync(request, "forge", log, ct);
+                case "neoforge":
+                    return await InstallForgeAsync(request, "neoforge", log, ct);
+                case "optifine":
+                    return await InstallOptifineAsync(request, log, ct);
+                default:
+                    return await InstallVanillaAsync(request, log, ct);
+            }
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> InstallLocks = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Threading.SemaphoreSlim> InstallGates = new();
 
     // ------------------------------------------------------------ 原版
 

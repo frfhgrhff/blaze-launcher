@@ -80,24 +80,76 @@ public static class ProcessLauncher
 /// <summary>图片工具：缩略图按目标宽度降采样，避免大量截图占满内存。</summary>
 public static class ImageUtil
 {
+    /// <summary>
+    /// 按「路径 + 宽度 + 修改时间 + 长度」缓存的位图。截图页来回复查时以前每次都重新解码，
+    /// 一次 120 张 340px 位图能把内存顶到上百 MB。这里命中缓存直接复用；文件被改写后
+    /// 时间戳变化自然失效。缓存满时整表丢弃（不 Dispose，避免还有控件正在引用导致崩溃），
+    /// 交给 GC 释放。
+    /// </summary>
+    private static readonly Dictionary<string, (DateTime Stamp, long Length, Avalonia.Media.Imaging.Bitmap Bmp)> Cache = new();
+    private static readonly object CacheGate = new();
+
+    private static bool TryGet(string path, int width, out Avalonia.Media.Imaging.Bitmap? bmp)
+    {
+        bmp = null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return false;
+            var key = path + "|" + width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            lock (CacheGate)
+            {
+                if (Cache.TryGetValue(key, out var hit)
+                    && hit.Stamp == info.LastWriteTimeUtc && hit.Length == info.Length)
+                {
+                    bmp = hit.Bmp;
+                    return true;
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static void Store(string path, int width, Avalonia.Media.Imaging.Bitmap bmp)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            var key = path + "|" + width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            lock (CacheGate)
+            {
+                if (Cache.Count > 300) Cache.Clear();
+                Cache[key] = (info.LastWriteTimeUtc, info.Length, bmp);
+            }
+        }
+        catch { }
+    }
+
     public static Avalonia.Media.Imaging.Bitmap? LoadThumbnail(string path, int decodeWidth = 320)
     {
+        if (TryGet(path, decodeWidth, out var cached)) return cached;
         try
         {
             if (!File.Exists(path)) return null;
             using var fs = File.OpenRead(path);
-            return Avalonia.Media.Imaging.Bitmap.DecodeToWidth(fs, decodeWidth, Avalonia.Media.Imaging.BitmapInterpolationMode.MediumQuality);
+            var bmp = Avalonia.Media.Imaging.Bitmap.DecodeToWidth(fs, decodeWidth, Avalonia.Media.Imaging.BitmapInterpolationMode.MediumQuality);
+            if (bmp is not null) Store(path, decodeWidth, bmp);
+            return bmp;
         }
         catch { return null; }
     }
 
     public static Avalonia.Media.Imaging.Bitmap? Load(string path)
     {
+        if (TryGet(path, 0, out var cached)) return cached;
         try
         {
             if (!File.Exists(path)) return null;
             using var fs = File.OpenRead(path);
-            return new Avalonia.Media.Imaging.Bitmap(fs);
+            var bmp = new Avalonia.Media.Imaging.Bitmap(fs);
+            Store(path, 0, bmp);
+            return bmp;
         }
         catch { return null; }
     }

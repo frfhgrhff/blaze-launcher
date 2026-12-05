@@ -131,6 +131,21 @@ public sealed class DownloadPage : PageBase
         };
 
         var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
+
+        // BBSMC（汉化包 / 整合包）没有公开搜索 API，这里给一个明确的跳转入口，
+        // 不在列表里伪造数据。
+        var bbsmc = new Button
+        {
+            Classes = { "ghost" },
+            Padding = new Thickness(13, 7),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = HeaderIconText(Ico.External, "BBSMC 汉化"),
+        };
+        ToolTip.SetTip(bbsmc, "打开 BBSMC（整合包汉化 / 资源）");
+        bbsmc.Click += (_, _) => global::Quartzcraft.App.OpenUrl("https://bbsmc.net/");
+        headerActions.Children.Add(bbsmc);
+
         headerActions.Children.Add(_cartButton);
         headerActions.Children.Add(linkToggle);
         Grid.SetColumn(headerActions, 1);

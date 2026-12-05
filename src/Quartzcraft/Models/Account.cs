@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 using Quartzcraft.Core;
@@ -75,6 +75,35 @@ public sealed class AccountStore
 {
     public List<Account> Accounts { get; set; } = new();
     public string? SelectedId { get; set; }
+
+    /// <summary>
+    /// 账号集合会被两条线程同时碰：启动线程刷新令牌时替换 Microsoft 账号，UI 线程在
+    /// 渲染账号栏 / 拼启动参数时枚举。List 不是线程安全的，枚举中遇到 RemoveAll 会直接抛
+    /// “Collection was modified”。所有读写统一走这把锁，对外只给 Snapshot()。
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public object Sync { get; } = new();
+
+    public List<Account> Snapshot()
+    {
+        lock (Sync) return Accounts.ToList();
+    }
+
+    public Account? FindById(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        lock (Sync) return Accounts.FirstOrDefault(a => a.Id == id);
+    }
+
+    /// <summary>用同一个对象替换同 UUID 的微软账号（保持 Id 不变，收藏/历史仍能关联）。</summary>
+    public void ReplaceMicrosoft(string uuid, Account account)
+    {
+        lock (Sync)
+        {
+            Accounts.RemoveAll(a => a.Type == AccountType.Microsoft && a.Uuid == uuid);
+            Accounts.Add(account);
+        }
+    }
 
     public static AccountStore Load() => Json.Load<AccountStore>(Paths.AccountsFile) ?? new AccountStore();
 

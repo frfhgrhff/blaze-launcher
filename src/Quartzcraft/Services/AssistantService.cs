@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -21,14 +21,14 @@ public sealed class AssistantService
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(75) };
 
-    public sealed record Provider(string Key, string Name, string BaseUrl, string DefaultModel, bool NeedsKey, string Hint);
+    public sealed record Provider(string Key, string Name, string BaseUrl, string DefaultModel, bool NeedsKey, string Hint, bool Vision = false);
 
     public static readonly Provider[] Providers =
     {
         new("local", "仅本地指令（不联网）", "", "", false, "只执行内置的安装 / 启动 / 检查等动作，不调用大模型。"),
         new("pollinations", "Pollinations（免费，无需 Key）", "https://text.pollinations.ai/openai", "openai", false, "公共免费接口，速度一般但开箱即用。"),
         new("openrouter", "OpenRouter 免费模型", "https://openrouter.ai/api/v1", "meta-llama/llama-3.3-70b-instruct:free", true, "在 openrouter.ai 注册后创建 Key，免费模型带 :free 后缀。"),
-        new("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.0-flash", true, "Google AI Studio 可免费申请 Key。"),
+        new("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.0-flash", true, "Google AI Studio 可免费申请 Key。", Vision: true),
         new("groq", "Groq（免费额度）", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", true, "Groq Console 创建 Key，响应很快。"),
         new("ollama", "本地 Ollama", "http://127.0.0.1:11434/v1", "llama3.2", false, "先在本机运行 ollama serve，并 ollama pull llama3.2。"),
         new("lmstudio", "本地 LM Studio", "http://127.0.0.1:1234/v1", "local-model", false, "在 LM Studio 里开启 Local Server。"),
@@ -61,7 +61,27 @@ public sealed class AssistantService
     public static string ResolveModel(Settings settings) =>
         string.IsNullOrWhiteSpace(settings.AssistantModel) ? GetProvider(settings.AssistantProvider).DefaultModel : settings.AssistantModel.Trim();
 
-    public sealed record ChatTurn(string Role, string Content);
+    /// <summary>一条消息。Images 是 data:image/...;base64 形式，只有多模态模型才应该带。</summary>
+    public sealed record ChatTurn(string Role, string Content, IReadOnlyList<string>? Images = null);
+
+    /// <summary>把消息序列化成 OpenAI 兼容的 content：纯文本用字符串，带图时用分段数组。</summary>
+    private static JsonObject MessageNode(ChatTurn turn)
+    {
+        if (turn.Images is not { Count: > 0 })
+            return new JsonObject { ["role"] = turn.Role, ["content"] = turn.Content };
+
+        var parts = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = turn.Content } };
+        foreach (var image in turn.Images)
+        {
+            if (string.IsNullOrWhiteSpace(image)) continue;
+            parts.Add(new JsonObject
+            {
+                ["type"] = "image_url",
+                ["image_url"] = new JsonObject { ["url"] = image },
+            });
+        }
+        return new JsonObject { ["role"] = turn.Role, ["content"] = parts };
+    }
 
     public async Task<string> ChatAsync(Settings settings, IReadOnlyList<ChatTurn> turns, CancellationToken ct = default)
     {
@@ -71,11 +91,7 @@ public sealed class AssistantService
             ["model"] = ResolveModel(settings),
             ["temperature"] = 0.6,
             ["max_tokens"] = 900,
-            ["messages"] = new JsonArray(turns.Select(t => (JsonNode)new JsonObject
-            {
-                ["role"] = t.Role,
-                ["content"] = t.Content,
-            }).ToArray()),
+            ["messages"] = new JsonArray(turns.Select(t => (JsonNode)MessageNode(t)).ToArray()),
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
@@ -121,11 +137,7 @@ public sealed class AssistantService
             ["temperature"] = 0.6,
             ["max_tokens"] = 900,
             ["stream"] = true,
-            ["messages"] = new JsonArray(turns.Select(t => (JsonNode)new JsonObject
-            {
-                ["role"] = t.Role,
-                ["content"] = t.Content,
-            }).ToArray()),
+            ["messages"] = new JsonArray(turns.Select(t => (JsonNode)MessageNode(t)).ToArray()),
         };
 
         using var request = new HttpRequestMessage(HttpMethod.Post, url);

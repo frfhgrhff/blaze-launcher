@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -201,7 +201,7 @@ public sealed class LaunchService
         // ---------------------------------------------------------------- 阶段 1/9 目录与账号
         // 账号只依赖设置，和版本无关，提前拿：阶段内部真实步骤数要用它决定（微软账号多一步登录校验）。
         var account = options.Account ?? _app.Accounts.Current;
-        account ??= _app.Accounts.Store.Accounts.FirstOrDefault();
+        account ??= _app.Accounts.Store.Snapshot().FirstOrDefault();
         var microsoft = account is { Type: AccountType.Microsoft };
         reporter.Begin(LaunchStage.Environment, microsoft ? 3 : 2, "正在检查游戏目录写入权限…");
 
@@ -432,6 +432,32 @@ public sealed class LaunchService
         catch (Exception ex)
         {
             Log.Warn("Launch", "同步游戏语言失败：" + ex.Message);
+        }
+
+        // 新世界预设：只对「上次启动之后新出现」的存档应用一次，已存在的世界不动。
+        try
+        {
+            var applied = WorldPresets.ApplyPending(_app, instance);
+            if (applied > 0) Log.Info("Launch", $"启动前对 {applied} 个新世界应用了预设「{WorldPresets.ActiveName}」");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Preset", "应用新世界预设失败（不影响启动）：" + ex.Message);
+        }
+
+        // 自动更新资源：只替换「与当前实例兼容」的最新版本，失败不拦启动。
+        if (_app.Settings.AutoUpdateResources)
+        {
+            try
+            {
+                var updated = await _app.Updater.AutoApplyCompatibleAsync(instance,
+                    msg => Log.Info("Update", msg), ct);
+                if (updated > 0) Log.Info("Update", "启动前自动更新了 " + updated + " 个资源");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Update", "自动更新资源失败（不影响启动）：" + ex.Message);
+            }
         }
 
         // ---------------------------------------------------------------- 阶段 8/9

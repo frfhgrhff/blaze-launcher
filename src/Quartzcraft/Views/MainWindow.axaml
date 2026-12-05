@@ -70,9 +70,6 @@
             </Border>
 
             <StackPanel DockPanel.Dock="Bottom" Spacing="2" Margin="0,8,0,0">
-              <Button Classes="rail" Click="OnOpenAssistant" ToolTip.Tip="Blaze 助手">
-                <qc:IconShape IconPath="{x:Static qc:Ico.Sparkle}" IconSize="17" IconBrush="{DynamicResource TextSecondaryBrush}"/>
-              </Button>
               <Button Classes="rail" Click="OnThemeToggle" ToolTip.Tip="切换深色 / 浅色主题">
                 <qc:IconShape IconPath="M12 2a10 10 0 1 0 0 20V2Z" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>

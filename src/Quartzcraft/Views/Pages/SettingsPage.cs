@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -702,6 +702,9 @@ public sealed class SettingsPage : PageBase
             ToggleRow("显示游戏控制台", null, App.Settings.ShowGameConsole, v => { App.Settings.ShowGameConsole = v; Save(); }),
             ToggleRow("启动前检查文件完整性", "校验 libraries / 客户端 jar / 资源索引。", App.Settings.AutoVerifyFiles, v => { App.Settings.AutoVerifyFiles = v; Save(); }),
             ToggleRow("缺少 Java 时自动安装", "从 Adoptium 下载到启动器数据目录，不装进系统。", App.Settings.AutoCheckJava, v => { App.Settings.AutoCheckJava = v; Save(); })));
+
+        // 世界预设：游戏模式 / 难度 / 种子 / 作弊 / 视频 / 按键，对之后新建的世界生效
+        _content.Children.Add(SettingsSections.PresetSection.Build(App, Shell.ReloadCurrentPage));
     }
 
     // ---------------------------------------------------------------- Java
@@ -909,7 +912,8 @@ public sealed class SettingsPage : PageBase
             Row("限速（MB/s）", null, limit),
             Row("资源来源", null,
                 Ui.Pill(CurseForgeService.HasKey ? "Modrinth + CurseForge 官方" : "Modrinth + CurseForge 镜像", "AccentBrush", "AccentBrushSoft")),
-            Row("CurseForge API Key（可选）", "留空走社区镜像。", cfKey)));
+            Row("CurseForge API Key（可选）", "留空走社区镜像。", cfKey),
+            ToggleRow("启动前自动更新资源", "只替换与当前实例兼容的最新版本，失败不拦启动。", App.Settings.AutoUpdateResources, v => { App.Settings.AutoUpdateResources = v; Save(); })));
     }
 
     // ---------------------------------------------------------------- 联机
@@ -949,6 +953,9 @@ public sealed class SettingsPage : PageBase
             ToggleRow("启动时检查更新", "只提示，不替换程序文件。", App.Settings.NotifyUpdate, v => { App.Settings.NotifyUpdate = v; Save(); }),
             ToggleRow("自动更新", null, App.Settings.AutoUpdate, v => { App.Settings.AutoUpdate = v; Save(); }),
             Row("数据目录", Paths.DataDir, new TextBlock { Text = "", FontSize = 11, Foreground = Ui.Res("TextMutedBrush") })));
+
+        // Java / 基岩版模式切换：切换后主窗口重建导航并跳到对应首页。
+        _content.Children.Add(SettingsSections.EditionSection.Build(App, Shell.ApplyEditionChange));
     }
 
     private async Task ExportSettingsAsync()

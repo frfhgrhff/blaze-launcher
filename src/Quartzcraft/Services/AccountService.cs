@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -37,7 +37,7 @@ public sealed class AccountService
         Store = app.AccountStore;
     }
 
-    public Account? Current => Store.Accounts.FirstOrDefault(a => a.Id == Store.SelectedId) ?? Store.Accounts.FirstOrDefault();
+    public Account? Current => Store.FindById(Store.SelectedId) ?? Store.Snapshot().FirstOrDefault();
 
     public void Select(Account? account)
     {
@@ -54,8 +54,11 @@ public sealed class AccountService
 
     public void Remove(Account account)
     {
-        Store.Accounts.Remove(account);
-        if (Store.SelectedId == account.Id) Store.SelectedId = Store.Accounts.FirstOrDefault()?.Id;
+        lock (Store.Sync)
+        {
+            Store.Accounts.Remove(account);
+            if (Store.SelectedId == account.Id) Store.SelectedId = Store.Accounts.FirstOrDefault()?.Id;
+        }
         Save();
     }
 
@@ -71,7 +74,7 @@ public sealed class AccountService
             Uuid = OfflineUuid(name),
             Type = AccountType.Offline,
         };
-        Store.Accounts.Add(account);
+        lock (Store.Sync) Store.Accounts.Add(account);
         Select(account);
         Log.Info("Account", $"添加离线账号 {name}");
         return account;
@@ -128,8 +131,11 @@ public sealed class AccountService
             ExpiresAt = DateTime.UtcNow.AddDays(7),
         };
         await TryFillProfileAsync(account, ct);
-        Store.Accounts.RemoveAll(a => a.Type == AccountType.ThirdParty && a.Uuid == account.Uuid && a.AuthServer == baseUri);
-        Store.Accounts.Add(account);
+        lock (Store.Sync)
+        {
+            Store.Accounts.RemoveAll(a => a.Type == AccountType.ThirdParty && a.Uuid == account.Uuid && a.AuthServer == baseUri);
+            Store.Accounts.Add(account);
+        }
         Select(account);
         Log.Info("Account", $"第三方登录成功：{name}");
         return account;
@@ -272,8 +278,7 @@ public sealed class AccountService
             ExpiresAt = DateTime.UtcNow.AddSeconds(expiresIn),
         };
         await TryFillProfileAsync(account, ct);
-        Store.Accounts.RemoveAll(a => a.Type == AccountType.Microsoft && a.Uuid == account.Uuid);
-        Store.Accounts.Add(account);
+        Store.ReplaceMicrosoft(account.Uuid, account);
         // 刷新令牌时不能顺手改掉「当前账号」：否则后台刷新 B 会把界面切到 B，
         // 用户点了启动 A，实际启动的却是 B。
         if (select) Select(account);
@@ -356,8 +361,7 @@ public sealed class AccountService
                 account.ExpiresAt = refreshed.ExpiresAt;
                 account.Xuid = refreshed.Xuid ?? account.Xuid;
                 // Store 里换成同一个对象，保证 Id 不变（历史记录 / 收藏都按 Id 关联）
-                Store.Accounts.RemoveAll(a => a.Type == AccountType.Microsoft && a.Uuid == refreshed.Uuid);
-                Store.Accounts.Add(account);
+                Store.ReplaceMicrosoft(refreshed.Uuid, account);
             }
             return true;
         }

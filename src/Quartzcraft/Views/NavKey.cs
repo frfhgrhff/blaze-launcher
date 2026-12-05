@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace Quartzcraft.Views
 {
@@ -23,5 +23,9 @@ namespace Quartzcraft.Views
         Editor = 13,
         /// <summary>Blaze 助手整页面（不再是弹窗）。</summary>
         Assistant = 14,
+        /// <summary>基岩版模式首页（检测本机 Minecraft for Windows）。</summary>
+        Bedrock = 15,
+        /// <summary>网易服务器条目（Java / 基岩）。</summary>
+        NetEase = 16,
     }
 }

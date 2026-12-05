@@ -39,6 +39,29 @@ public sealed class FileEditorPage : PageBase
     private const string Indent = "    ";
     private const int MaxOutputRows = 3000;
 
+    /// <summary>
+    /// 中文 Windows 上大量配置文件（server.properties、老模组 cfg、导出脚本）是 GBK/ANSI。
+    /// 严格 UTF-8 解码失败不代表是二进制——先按 GBK 再试一次，能解出来就当文本打开，
+    /// 保存时沿用 GBK，避免「打开就乱码 / 另存为强行改 UTF-8」。
+    /// </summary>
+    private static readonly Encoding Gbk;
+    private static readonly Encoding GbkStrict;
+
+    static FileEditorPage()
+    {
+        try { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); } catch { }
+        try
+        {
+            Gbk = Encoding.GetEncoding(936);
+            GbkStrict = Encoding.GetEncoding(936, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        }
+        catch
+        {
+            Gbk = new UTF8Encoding(false);
+            GbkStrict = new UTF8Encoding(false, true);
+        }
+    }
+
     /// <summary>默认不显示这些目录（勾上「隐藏项」后才出现）。</summary>
     private static readonly string[] HiddenDirs = { "bin", "obj", ".git", ".vs", "node_modules", ".idea", ".gradle" };
 
@@ -911,7 +934,20 @@ public sealed class FileEditorPage : PageBase
         }
         catch (DecoderFallbackException)
         {
-            return true;
+            // 不是合法 UTF-8：再按 GBK 严格解一次。能解通就是中文 ANSI 文本，不是二进制。
+            try
+            {
+                _ = GbkStrict.GetString(bytes);
+                return false;
+            }
+            catch (DecoderFallbackException)
+            {
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
         }
     }
 
@@ -1210,10 +1246,23 @@ public sealed class FileEditorPage : PageBase
 
             if (File.Exists(path)) backup = MakeBackup(path);
 
-            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
-            if (preamble.Length > 0) fs.Write(preamble, 0, preamble.Length);
-            fs.Write(bytes, 0, bytes.Length);
-            fs.Flush();
+            // 原子写：先写同目录临时文件，再 Move 覆盖。以前直接 FileMode.Create 截断原文件，
+            // 磁盘满 / 被杀软拦截时会留下半截文件，只能靠 .bak 手工恢复。
+            var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    if (preamble.Length > 0) fs.Write(preamble, 0, preamble.Length);
+                    fs.Write(bytes, 0, bytes.Length);
+                    fs.Flush(true);
+                }
+                File.Move(tmp, path, true);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
             return (true, "", backup);
         }
         catch (Exception ex)
@@ -1245,9 +1294,8 @@ public sealed class FileEditorPage : PageBase
         var target = await FilePicker.SaveFileAsync(Shell, "另存为", Path.GetFileName(tab.Path), "文本文件", ext);
         if (string.IsNullOrWhiteSpace(target)) return;
 
-        tab.Encoding = new UTF8Encoding(false);
-        tab.Bom = false;
-        tab.EncodingLabel = "UTF-8";
+        // 另存为沿用当前标签的编码与 BOM：以前无条件改成 UTF-8，GBK 配置文件一另存就乱码。
+        // 想换编码请用状态栏的编码切换，而不是被另存为偷偷改掉。
         if (!await SaveAsync(tab, Path.GetFullPath(target!))) return;
         // 另存为可能换了扩展名：标签里的语言标记和高亮都要跟着换
         tab.Editor.Tag = tab.Path;
@@ -1266,7 +1314,17 @@ public sealed class FileEditorPage : PageBase
             return (new UnicodeEncoding(false, true), true, Encoding.Unicode.GetString(bytes, 2, bytes.Length - 2), "UTF-16 LE");
         if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
             return (new UnicodeEncoding(true, true), true, Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2), "UTF-16 BE");
-        return (new UTF8Encoding(false), false, Encoding.UTF8.GetString(bytes), "UTF-8");
+
+        // 无 BOM：先按严格 UTF-8，失败再按 GBK（中文 ANSI 配置文件的常见编码）。
+        try
+        {
+            _ = new UTF8Encoding(false, true).GetString(bytes);
+            return (new UTF8Encoding(false), false, Encoding.UTF8.GetString(bytes), "UTF-8");
+        }
+        catch (DecoderFallbackException)
+        {
+            return (Gbk, false, Gbk.GetString(bytes), "GBK");
+        }
     }
 
     private static string DetectNewLine(string text)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -34,9 +34,12 @@ public sealed class InstancesPage : PageBase
     {
         ("概览", Ico.Cube), ("世界", Ico.Globe), ("资源包", Ico.Layers), ("光影", Ico.Sparkle),
         ("模组", Ico.Mod), ("日志", Ico.Console), ("截图", Ico.Camera), ("服务器", Ico.Server), ("联机", Ico.Users),
+        ("版本", Ico.Install),
     };
 
     /// <summary>标签标题（截图文件名要用）。</summary>
+    public static int TabCount => Tabs.Length;
+
     public static string TabTitle(int index) =>
         index >= 0 && index < Tabs.Length ? Tabs[index].Title : index.ToString();
 
@@ -394,6 +397,7 @@ public sealed class InstancesPage : PageBase
                 6 => ScreenshotTab(instance),
                 7 => InstanceServerTab(instance),
                 8 => InstanceLinkTab(instance),
+                9 => VersionTab(instance),
                 _ => OverviewTab(instance),
             };
             _detailContent.Children.Add(body);
@@ -579,6 +583,77 @@ public sealed class InstancesPage : PageBase
         menu.Items.Add(new Separator());
         Add(instance.IsExternal ? "移除引用（保留原文件）" : "删除实例", () => DeleteAsync(instance));
         menu.ShowAt(anchor);
+    }
+
+    // ---------------------------------------------------------------- 版本管理
+
+    /// <summary>
+    /// 版本管理从实例库里独立出来：列表只负责「有哪些实例」，点进某个实例才看到它的版本。
+    /// 共享版本（引用原位置）在版本名后面挂一个黄色「共享」小字，避免误以为文件在启动器目录里。
+    /// </summary>
+    private Control VersionTab(McInstance instance)
+    {
+        var root = new StackPanel { Spacing = 14, Margin = new Thickness(22, 0, 22, 26) };
+
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(instance.VersionId) ? instance.Name : instance.VersionId,
+            FontSize = 30,
+            FontWeight = FontWeight.Bold,
+            Foreground = Ui.Res("TextPrimaryBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (instance.IsExternal)
+        {
+            titleRow.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(Color.Parse("#F2C94C")),
+                Padding = new Thickness(8, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = "共享",
+                    FontSize = 11.5,
+                    FontWeight = FontWeight.SemiBold,
+                    Foreground = new SolidColorBrush(Color.Parse("#3A2A00")),
+                },
+            });
+        }
+        root.Children.Add(titleRow);
+
+        root.Children.Add(Ui.Wrap(instance.IsExternal
+            ? "共享版本：文件就在原位置，启动器只引用、不复制。升级 / 改动会直接写进那个目录。"
+            : "独立版本：文件在启动器自己的 versions 目录下，删除实例不会影响其它启动器。",
+            12, "TextSecondaryBrush"));
+
+        var info = new StackPanel { Spacing = 9 };
+        info.Children.Add(InfoRow("版本 ID", instance.Name, trim: true));
+        info.Children.Add(InfoRow("加载器", instance.LoaderText));
+        info.Children.Add(InfoRow("版本类型", instance.Type));
+        info.Children.Add(InfoRow("版本目录", instance.Dir, trim: true));
+        info.Children.Add(InfoRow("游戏目录", instance.GameDir, trim: true));
+        info.Children.Add(InfoRow("磁盘占用", instance.SizeBytes > 0
+            ? $"{instance.SizeBytes / 1024d / 1024d:0.0} MB"
+            : "尚未统计"));
+        root.Children.Add(Ui.Card(info, "16"));
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        actions.Children.Add(Ui.Button("升级到新版本…", b => { _ = UpgradeAsync(instance); }, accent: true,
+            icon: Ui.Icon(Ico.Trend, 14, "TextPrimaryBrush")));
+        actions.Children.Add(Ui.Button("打开版本目录", b => { global::Quartzcraft.App.OpenUrl(instance.Dir); },
+            icon: Ui.Icon(Ico.Folder, 14)));
+        actions.Children.Add(Ui.Button("复制版本 ID", b =>
+        {
+            var clip = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clip is null) return;
+            _ = clip.SetTextAsync(instance.Name);
+            Toast.Show(this, "已复制版本 ID", ToastKind.Info, 1800);
+        }, icon: Ui.Icon(Ico.Copy, 14)));
+        root.Children.Add(actions);
+
+        return root;
     }
 
     // ---------------------------------------------------------------- 概览

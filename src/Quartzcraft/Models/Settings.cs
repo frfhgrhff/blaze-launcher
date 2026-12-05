@@ -12,6 +12,8 @@ public sealed class Settings
 {
     // 界面
     public string Theme { get; set; } = "dark";              // dark / light / system
+    /// <summary>java / bedrock：两套模式相互独立，切换后隐藏不可用的模块。</summary>
+    public string Edition { get; set; } = "java";
     public string AccentColor { get; set; } = "#6BA8F5";
     public bool Animations { get; set; } = true;
     public double UiScale { get; set; } = 1.0;
@@ -99,6 +101,8 @@ public sealed class Settings
     public bool HideOthers { get; set; } = false;
     public bool NotifyUpdate { get; set; } = true;
     public bool AutoUpdate { get; set; } = false;
+    /// <summary>启动前自动把实例里可更新的模组/资源包/光影替换为兼容版本。</summary>
+    public bool AutoUpdateResources { get; set; } = false;
     public string WindowMode { get; set; } = "basic";       // 用于隐藏高级选项的外观预设
 
     [JsonIgnore] public string? RuntimeMessages { get; set; }
