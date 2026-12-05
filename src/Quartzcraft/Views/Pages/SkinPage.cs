@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Diagnostics.CodeAnalysis;
@@ -21,15 +22,109 @@ public sealed class SkinPage : PageBase
 {
     private readonly SkinPreview3D _preview = new() { Width = 300, Height = 380 };
     private readonly TextBlock _title = new() { FontSize = 15, FontWeight = FontWeight.Bold };
-    private readonly TextBlock _subtitle = new() { FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") };
+    private readonly TextBlock _subtitle = new()
+    {
+        FontSize = 11.5,
+        Foreground = Ui.Res("TextMutedBrush"),
+        TextWrapping = TextWrapping.Wrap,
+        MaxWidth = 300,
+    };
     private readonly WrapPanel _grid = new() { ItemWidth = double.NaN };
 
+    // 正版玩家名获取区
+    private readonly TextBox _playerName = new()
+    {
+        Width = 190,
+        FontSize = 12.5,
+        Watermark = "正版玩家名，例如 Notch",
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+    private readonly Button _fetchButton = new() { Classes = { "primary" }, Content = "获取皮肤", Padding = new Thickness(13, 6) };
+    private readonly Button _applyFetchedButton = new()
+    {
+        Classes = { "ghost" },
+        Content = "应用为当前账号皮肤",
+        Padding = new Thickness(13, 6),
+        IsVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Left,
+    };
+    private readonly TextBlock _fetchStatus = new()
+    {
+        FontSize = 11,
+        Foreground = Ui.Res("TextMutedBrush"),
+        TextWrapping = TextWrapping.Wrap,
+        MaxWidth = 560,
+    };
+    private readonly ProgressBar _fetchBar = new()
+    {
+        IsIndeterminate = true,
+        Height = 3,
+        IsVisible = false,
+        Margin = new Thickness(0, 2, 0, 0),
+    };
+
     private SkinEntry? _selected;
+    private MojangSkinProfile? _fetchedProfile;
+    private SkinEntry? _fetchedEntry;
+    private bool _fetching;
 
     public SkinPage(AppServices app, MainWindow shell) : base(app, shell)
     {
         var header = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 0, 14) };
         header.Children.Add(new TextBlock { Text = "皮肤", FontSize = 21, FontWeight = FontWeight.SemiBold });
+
+        // 「按正版玩家名获取」：查 UUID → 解 textures → 下载 PNG → 3D 预览。
+        // 输入框回车等同于点按钮，整条链路是异步的，不会卡住 UI。
+        _fetchButton.Click += async (_, _) => await FetchMojangAsync();
+        _playerName.KeyDown += async (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.Enter) return;
+            e.Handled = true;
+            await FetchMojangAsync();
+        };
+        _applyFetchedButton.Click += (_, _) => ApplyFetchedToAccount();
+
+        var fetchHeader = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            Children =
+            {
+                Ui.Icon(Ico.Globe, 15, "AccentBrush"),
+                new TextBlock
+                {
+                    Text = "按正版玩家名获取",
+                    FontSize = 13,
+                    FontWeight = FontWeight.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+                Ui.Pill("Mojang 官方 API"),
+            },
+        };
+
+        var fetchRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { _playerName, _fetchButton },
+        };
+
+        var fetchCard = new Border
+        {
+            Classes = { "card2" },
+            Background = Ui.Res("Panel2Brush"),
+            BorderBrush = Ui.Res("BorderBrushSoft"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12, 10),
+            Margin = new Thickness(0, 0, 0, 10),
+            Child = new StackPanel
+            {
+                Spacing = 8,
+                Children = { fetchHeader, fetchRow, _fetchBar, _fetchStatus, _applyFetchedButton },
+            },
+        };
+        _fetchStatus.Text = "输入正版玩家名（如 Notch）后点「获取皮肤」，会自动查询 UUID、下载 PNG 并生成 3D 预览。";
 
         // 预览区
         var previewCard = new Border
@@ -115,6 +210,9 @@ public sealed class SkinPage : PageBase
         };
         tools.Children.Add(reset);
 
+        DockPanel.SetDock(fetchCard, Dock.Top);
+        right.Children.Add(fetchCard);
+
         DockPanel.SetDock(tools, Dock.Top);
         right.Children.Add(tools);
 
@@ -144,8 +242,9 @@ public sealed class SkinPage : PageBase
         };
         DockPanel.SetDock(hint, Dock.Bottom);
         // DockPanel 是按加入顺序分配空间的：先 Bottom 再放那个自适应的 ScrollViewer，
-        // 否则 hint 会被挤到没有剩余空间的位置，跑到列表右边去
-        right.Children.Insert(1, hint);
+        // 否则 hint 会被挤到没有剩余空间的位置，跑到列表右边去。
+        // 0 = 正版获取卡片，1 = 工具条，所以插到 2。
+        right.Children.Insert(2, hint);
 
         var body = new Grid
         {
@@ -189,7 +288,12 @@ public sealed class SkinPage : PageBase
         _title.Text = entry.Name;
         _subtitle.Text = img is null
             ? "这张图读不出来，可能不是皮肤文件。"
-            : $"{entry.Source} · {img.Width}×{img.Height}{(img.HasOverlay ? " · 含第二层" : "")}";
+            : SubtitleFor(entry, img);
+
+        // 「应用为当前账号皮肤」只对刚拉取到的那张有效；切到别的皮肤就收起来，
+        // 避免用户以为点它会把当前选中的本地皮肤也一并写进账号。
+        _applyFetchedButton.IsVisible = _fetchedEntry is not null &&
+            string.Equals(_fetchedEntry.Path, entry.Path, StringComparison.OrdinalIgnoreCase);
 
         foreach (var child in _grid.Children.OfType<Border>())
         {
@@ -276,6 +380,115 @@ public sealed class SkinPage : PageBase
         };
         card.PointerPressed += async (_, _) => await ImportAsync();
         return card;
+    }
+
+    /// <summary>预览卡片下方的两行说明：尺寸 / 第二层 + 来源 / UUID。</summary>
+    private static string SubtitleFor(SkinEntry entry, SkinImage img)
+    {
+        var head = $"{entry.Source} · {img.Width}×{img.Height}{(img.HasOverlay ? " · 含第二层" : "")}";
+        return string.IsNullOrWhiteSpace(entry.Uuid)
+            ? $"{head}\n来源：{entry.OriginText}"
+            : $"{head}\n{entry.OriginText} · UUID {entry.Uuid}";
+    }
+
+    /// <summary>
+    /// 按正版玩家名获取皮肤。整条链路（查 UUID → 查纹理 → 下载 PNG）在后台完成，
+    /// 8 秒总超时；失败原因按类别给出不同提示，绝不阻塞 UI 线程。
+    /// </summary>
+    private async Task FetchMojangAsync()
+    {
+        if (_fetching) return;
+
+        var name = (_playerName.Text ?? "").Trim();
+        _fetching = true;
+        _fetchedProfile = null;
+        _fetchedEntry = null;
+        _applyFetchedButton.IsVisible = false;
+        _fetchButton.IsEnabled = false;
+        _playerName.IsEnabled = false;
+        _fetchBar.IsVisible = true;
+        _fetchStatus.Text = "正在向 Mojang 查询（最长等待 8 秒）…";
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var profile = await MojangSkinClient.FetchAsync(name);
+            var entry = App.Skins.ImportDownloaded(profile);
+            if (entry is null)
+            {
+                _fetchStatus.Text = "下载到了图片，但不是标准皮肤（需要 64×64 或 64×32 的 PNG）。";
+                Toast.Show(this, "下载到的图片不是标准皮肤", ToastKind.Error, 6000);
+                return;
+            }
+
+            _fetchedProfile = profile;
+            _fetchedEntry = entry;
+            RenderList();
+            Select(entry);
+
+            _fetchStatus.Text =
+                $"已保存 {profile.Name} 的皮肤到本地列表（{sw.ElapsedMilliseconds} ms，{profile.Png.Length / 1024.0:0.#} KB）\n" +
+                $"UUID：{profile.Uuid}\n" +
+                $"来源：{profile.SourceText} · 模型：{profile.ModelText}" +
+                (string.IsNullOrWhiteSpace(profile.CapeUrl) ? "" : "\n披风：" + profile.CapeUrl);
+            Toast.Show(this, $"已获取 {profile.Name} 的皮肤，下方可应用到当前账号", ToastKind.Success, 5000);
+            Log.Info("Skin", $"正版皮肤获取成功：{profile.Name} {profile.Uuid} {profile.SkinUrl}（{profile.Png.Length} B）");
+        }
+        catch (MojangSkinException ex)
+        {
+            _fetchStatus.Text = ex.Message;
+            var kind = ex.Kind is MojangSkinError.NotFound or MojangSkinError.NoSkin or MojangSkinError.InvalidName
+                ? ToastKind.Warning
+                : ToastKind.Error;
+            Toast.Show(this, "获取失败：" + ex.Message, kind, 7000);
+            Log.Warn("Skin", $"正版皮肤获取失败（{ex.Kind}，HTTP {ex.StatusCode?.ToString() ?? "-"}）：{ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            _fetchStatus.Text = "获取失败：" + ex.Message;
+            Toast.Show(this, "获取失败：" + ex.Message, ToastKind.Error, 7000);
+            Log.Warn("Skin", "正版皮肤获取异常：" + ex);
+        }
+        finally
+        {
+            _fetching = false;
+            _fetchButton.IsEnabled = true;
+            _playerName.IsEnabled = true;
+            _fetchBar.IsVisible = false;
+            sw.Stop();
+        }
+    }
+
+    /// <summary>
+    /// 把刚拉取到的正版皮肤设为启动器当前皮肤，并把官方皮肤 / 披风地址写进当前账号，
+    /// 账号列表与头像会跟着刷新。没有账号时只设置启动器皮肤并给出说明。
+    /// </summary>
+    private void ApplyFetchedToAccount()
+    {
+        var entry = _fetchedEntry;
+        if (entry is null) return;
+
+        App.Skins.SetActive(entry);
+        var account = App.Accounts.Current;
+        if (account is null)
+        {
+            Shell.RefreshAccounts();
+            RenderList();
+            Toast.Show(this, "皮肤已设为当前皮肤；还没有账号，添加账号后即可在启动时使用。", ToastKind.Warning, 6000);
+            return;
+        }
+
+        if (_fetchedProfile is not null)
+        {
+            account.SkinUrl = _fetchedProfile.SkinUrl;
+            account.CapeUrl = _fetchedProfile.CapeUrl;
+            account.SkinModel = _fetchedProfile.Model;
+            App.Accounts.Save();
+        }
+        Shell.RefreshAccounts();
+        RenderList();
+        Toast.Show(this, $"已把 {entry.Name} 应用到账号 {account.Name}（{account.TypeName}）", ToastKind.Success, 5000);
+        Log.Info("Skin", $"正版皮肤已应用到账号 {account.Name}（{account.TypeName}）：{entry.Name}");
     }
 
     private async Task ImportAsync()

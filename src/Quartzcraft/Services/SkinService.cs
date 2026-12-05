@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Quartzcraft.Core;
@@ -10,8 +11,13 @@ using Quartzcraft.Services.Skin;
 
 namespace Quartzcraft.Services;
 
-/// <summary>一个可选皮肤。</summary>
-public sealed record SkinEntry(string Path, string Name, string Source, bool Builtin)
+/// <summary>
+/// 一个可选皮肤。Uuid / Origin 只对「按正版玩家名获取」的条目有值，
+/// 用来在界面上显示 UUID 和「正版 / 离线」的来源，老条目保持默认 null 不受影响。
+/// </summary>
+public sealed record SkinEntry(
+    string Path, string Name, string Source, bool Builtin,
+    string? Uuid = null, string? Origin = null)
 {
     public string Label => Source switch
     {
@@ -19,6 +25,18 @@ public sealed record SkinEntry(string Path, string Name, string Source, bool Bui
         "imported" => Name,
         _ => $"{Name}（{Source}）",
     };
+
+    /// <summary>是否来自 Mojang 官方接口（有 UUID 即视为正版条目）。</summary>
+    public bool IsOfficial => !string.IsNullOrWhiteSpace(Uuid);
+
+    /// <summary>来源文案：正版条目直接用 Origin，本地条目统一标成「离线」。</summary>
+    public string OriginText => Origin ?? (Source switch
+    {
+        "builtin" => "内置皮肤（离线）",
+        "imported" => "本地导入（离线）",
+        "本地皮肤" => "CustomSkinLoader（离线）",
+        _ => Source,
+    });
 }
 
 /// <summary>
@@ -52,7 +70,15 @@ public sealed class SkinService
         try
         {
             foreach (var f in Directory.EnumerateFiles(Paths.SkinsDir, "*.png"))
-                _entries.Add(new SkinEntry(f, Path.GetFileNameWithoutExtension(f), "imported", false));
+            {
+                var stem = Path.GetFileNameWithoutExtension(f);
+                // 「按正版玩家名获取」落盘的缓存带 mojang- 前缀：重新扫描（例如切换游戏目录）时
+                // 还原成玩家名显示，而不是列表里冒出一个 mojang-Notch。
+                if (stem.StartsWith("mojang-", StringComparison.OrdinalIgnoreCase))
+                    _entries.Add(new SkinEntry(f, stem["mojang-".Length..], "正版皮肤", false, null, "正版（Mojang 官方，本地缓存）"));
+                else
+                    _entries.Add(new SkinEntry(f, stem, "imported", false));
+            }
         }
         catch { }
 
@@ -181,5 +207,48 @@ public sealed class SkinService
     public void ResetToDefault()
     {
         if (_entries.Count > 0) SetActive(_entries[0]);
+    }
+
+    /// <summary>
+    /// 把从 Mojang 下载到的皮肤落进本地皮肤目录，存储约定与 <see cref="Import"/> 完全一致：
+    /// 文件放 <c>Paths.SkinsDir</c>、条目追加进 Entries、当前选择仍由 SetActive 记进设置。
+    ///
+    /// 同一个玩家重复拉取时覆盖同名缓存文件，而不是生成「名字 (1).png」这种副本：
+    /// 玩家换了皮肤，列表里应该更新那一张，而不是越攒越多。
+    /// </summary>
+    public SkinEntry? ImportDownloaded(MojangSkinProfile profile)
+    {
+        var img = SkinImage.Load(profile.Png);
+        if (img is null || !SkinImage.LooksLikeSkin(img)) return null;
+
+        Paths.EnsureDir(Paths.SkinsDir);
+        var dest = Path.Combine(Paths.SkinsDir, "mojang-" + SafeStem(profile.Name) + ".png");
+        try
+        {
+            File.WriteAllBytes(dest, profile.Png);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Skin", $"写入正版皮肤缓存失败：{ex.Message}");
+            return null;
+        }
+
+        // 覆盖了磁盘文件，像素缓存也要一起换掉，否则预览还是旧皮肤
+        _cache[dest] = img;
+        var entry = new SkinEntry(dest, profile.Name, "正版皮肤", false, profile.Uuid, "正版（Mojang 官方）");
+        _entries.RemoveAll(e => string.Equals(e.Path, dest, StringComparison.OrdinalIgnoreCase));
+        _entries.Add(entry);
+        Log.Info("Skin", $"正版皮肤已缓存：{profile.Name} {profile.Uuid} → {dest}");
+        return entry;
+    }
+
+    private static string SafeStem(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(name.Length);
+        foreach (var c in name)
+            sb.Append(Array.IndexOf(invalid, c) >= 0 ? '_' : c);
+        var stem = sb.ToString().Trim();
+        return stem.Length == 0 ? "player" : stem;
     }
 }
