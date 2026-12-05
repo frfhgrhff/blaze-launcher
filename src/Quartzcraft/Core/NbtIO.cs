@@ -19,6 +19,17 @@ public enum NbtType : byte
     ByteArray = 7, String = 8, List = 9, Compound = 10, IntArray = 11, LongArray = 12
 }
 
+/// <summary>
+/// 写入 .dat 时使用的压缩方式。level.dat 是 gzip，少数工具/老存档用 zlib 或未压缩；
+/// 写回时必须保持原样，否则游戏可能直接认不出存档。
+/// </summary>
+public enum NbtCompression
+{
+    None,
+    Gzip,
+    Zlib,
+}
+
 public sealed class NbtByte : NbtTag { public sbyte Value; public override NbtType Type => NbtType.Byte; }
 public sealed class NbtShort : NbtTag { public short Value; public override NbtType Type => NbtType.Short; }
 public sealed class NbtInt : NbtTag { public int Value; public override NbtType Type => NbtType.Int; }
@@ -225,6 +236,13 @@ public static class NbtIO
     }
 
     public static byte[] Serialize(NbtCompound root, bool gzip = true)
+        => Serialize(root, gzip ? NbtCompression.Gzip : NbtCompression.None);
+
+    /// <summary>
+    /// 按指定压缩方式序列化。zlib 只在个别工具写出的 .dat 里出现，
+    /// 但既然读取端已经识别，写入端也要能原样写回去。
+    /// </summary>
+    public static byte[] Serialize(NbtCompound root, NbtCompression compression)
     {
         using var ms = new MemoryStream();
         using (var writer = new BinaryWriter(ms, Encoding.UTF8, true))
@@ -232,16 +250,28 @@ public static class NbtIO
             WriteTag(writer, root, writeName: true);
         }
         var payload = ms.ToArray();
-        if (!gzip) return payload;
+        if (compression == NbtCompression.None) return payload;
+
         using var outMs = new MemoryStream();
-        using (var gz = new System.IO.Compression.GZipStream(outMs, System.IO.Compression.CompressionLevel.Optimal, true))
+        if (compression == NbtCompression.Gzip)
+        {
+            using var gz = new System.IO.Compression.GZipStream(outMs, System.IO.Compression.CompressionLevel.Optimal, true);
             gz.Write(payload, 0, payload.Length);
+        }
+        else
+        {
+            using var z = new System.IO.Compression.ZLibStream(outMs, System.IO.Compression.CompressionLevel.Optimal, true);
+            z.Write(payload, 0, payload.Length);
+        }
         return outMs.ToArray();
     }
 
     public static void WriteFile(string path, NbtCompound root, bool gzip = true)
+        => WriteFile(path, root, gzip ? NbtCompression.Gzip : NbtCompression.None);
+
+    public static void WriteFile(string path, NbtCompound root, NbtCompression compression)
     {
-        var bytes = Serialize(root, gzip);
+        var bytes = Serialize(root, compression);
         File.WriteAllBytes(path, bytes);
     }
 

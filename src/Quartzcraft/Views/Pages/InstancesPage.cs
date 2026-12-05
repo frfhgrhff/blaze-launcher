@@ -911,11 +911,11 @@ public sealed class InstancesPage : PageBase
         try
         {
             var settings = App.Worlds.ReadSettings(world.Path);
-            var dialog = new WorldSettingsDialog(App, settings);
+            var dialog = new WorldSettingsDialog(App, settings, instance);
             await dialog.ShowDialog(Shell);
             if (dialog.Saved)
             {
-                Toast.Show(this, "世界设置已保存（已自动备份 level.dat.bak）", ToastKind.Success);
+                Toast.Show(this, "世界设置已保存（level.dat 已读回校验，旧文件已备份）", ToastKind.Success);
                 await RenderDetailAsync();
             }
         }
