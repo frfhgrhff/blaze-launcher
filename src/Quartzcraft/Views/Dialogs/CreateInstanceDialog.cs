@@ -149,7 +149,12 @@ public sealed class CreateInstanceDialog : DialogBase
         {
             var k = kind;
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-            content.Children.Add(Ui.AssetIcon(VersionClassifier.Icon(k), 22));
+            content.Children.Add(new Views.Controls.BlockIcon
+            {
+                Kind = Views.Controls.VersionIcons.ForDownloadKind(k),
+                IconSize = 22,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
             content.Children.Add(new TextBlock
             {
                 Text = VersionClassifier.Label(k),

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Media;
@@ -16,6 +16,7 @@ public sealed class ThemeService
 
     public static readonly (string Key, string Name, string Hex)[] Presets =
     {
+        ("sky", "晴空蓝（默认）", "#6BA8F5"),
         ("emerald", "苔绿", "#4C9A7C"),
         ("azure", "曜石蓝", "#4C8DF6"),
         ("violet", "紫水晶", "#8E7CD6"),
@@ -38,7 +39,7 @@ public sealed class ThemeService
         // 变体变化事件会触发一次，这里再补一次，确保配色与强调色同一拍生效
         ThemeInit.ApplyPalette(app.ActualThemeVariant);
 
-        var accent = Color.TryParse(_app.Settings.AccentColor, out var c) ? c : Color.Parse("#4C9A7C");
+        var accent = Color.TryParse(_app.Settings.AccentColor, out var c) ? c : Color.Parse("#6BA8F5");
         ThemeInit.SetAccent(accent);
 
         Log.Info("Theme", $"应用主题 {_app.Settings.Theme} / {_app.Settings.AccentColor}");

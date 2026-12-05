@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Avalonia;
 using System.Linq;
 
@@ -84,6 +84,32 @@ public static class Program
             var version = args[idx + 1];
             var gameDir = args[idx + 2];
             Environment.Exit(Services.DownloadBench.RunInstallBenchAsync(version, gameDir).GetAwaiter().GetResult());
+            return true;
+        }
+
+        if (args.Contains("--world-selftest"))
+        {
+            var idx = Array.IndexOf(args, "--world-selftest");
+            var dir = idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : null;
+            Environment.Exit(Services.WorldSelfTest.Run(dir));
+            return true;
+        }
+
+        if (args.Contains("--chunk-selftest"))
+        {
+            Environment.Exit(Services.World.ChunkEditSelfTest.Run());
+            return true;
+        }
+
+        if (args.Contains("--crash-selftest"))
+        {
+            var idx = Array.IndexOf(args, "--crash-selftest");
+            var path = idx >= 0 && idx + 1 < args.Length
+                ? args[idx + 1]
+                : System.IO.Path.Combine(System.IO.Path.GetTempPath(), "blaze-crash-selftest.txt");
+            var (pass, fail, report) = Services.CrashAnalyzer.RunSelfTestReport(path);
+            Console.WriteLine($"崩溃分析自检：{pass} 通过 / {fail} 失败 → {report}");
+            Environment.Exit(fail == 0 ? 0 : 1);
             return true;
         }
 

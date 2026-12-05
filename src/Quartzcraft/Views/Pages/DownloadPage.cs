@@ -1038,7 +1038,7 @@ public sealed class DownloadPage : PageBase
             Margin = new Thickness(0, 2, 0, 0),
         });
         texts.Children.Add(titleRow);
-        texts.Children.Add(new TextBlock
+        var descBlock = new TextBlock
         {
             Text = e.Description,
             FontSize = 11.5,
@@ -1046,7 +1046,8 @@ public sealed class DownloadPage : PageBase
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 2,
             TextWrapping = TextWrapping.Wrap,
-        });
+        };
+        texts.Children.Add(descBlock);
         texts.Children.Add(new TextBlock
         {
             Text = $"{e.Author} · {FormatCount(e.Downloads)} 次下载",
@@ -1094,6 +1095,53 @@ public sealed class DownloadPage : PageBase
         };
 
         var item = ToCartItem(e);
+
+        // 资源简介汉化：走助手同一套 AI 配置，结果按「资源 id + 原文哈希」落本地缓存。
+        // 没配 AI / 翻译开关关掉时按钮直接显示不可用，不会假装给出译文。
+        var translate = new Button { Classes = { "sm" }, Padding = new Thickness(8, 5), Content = "译" };
+        ToolTip.SetTip(translate, Services.ResourceTranslate.For(App).CanTranslate
+            ? "把简介翻译成简体中文（结果会缓存）"
+            : "先在设置里给 Blaze 助手配置 AI，才能翻译简介");
+        translate.IsEnabled = Services.ResourceTranslate.For(App).CanTranslate;
+        var showingTranslation = false;
+        translate.Click += async (_, _) =>
+        {
+            var service = Services.ResourceTranslate.For(App);
+            if (showingTranslation)
+            {
+                descBlock.Text = e.Description;
+                showingTranslation = false;
+                translate.Content = "译";
+                return;
+            }
+            translate.IsEnabled = false;
+            translate.Content = "…";
+            try
+            {
+                var r = await service.TranslateAsync($"{e.Source}:{e.Id}", e.Title, e.Description);
+                if (r.Translated)
+                {
+                    descBlock.Text = r.Text;
+                    showingTranslation = true;
+                    translate.Content = "原文";
+                }
+                else
+                {
+                    Toast.Show(this, r.Note ?? "翻译失败，先显示原文", ToastKind.Warning);
+                    translate.Content = "译";
+                }
+            }
+            catch (Exception ex)
+            {
+                Toast.Show(this, "翻译失败：" + ex.Message, ToastKind.Error);
+                translate.Content = "译";
+            }
+            finally
+            {
+                translate.IsEnabled = true;
+            }
+        };
+        actions.Children.Add(translate);
 
         var star = new Button { Classes = { "sm" }, Padding = new Thickness(8, 5) };
         void SyncStar()

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
@@ -90,13 +90,13 @@ public sealed class TasksPage : PageBase
 
     private void OnTick(object? sender, EventArgs e)
     {
-        if (App.Downloads.Tasks.Any(t => t.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused))
+        if (App.Downloads.Snapshot().Any(t => t.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused))
             Render();
     }
 
     private void Render()
     {
-        var tasks = App.Downloads.Tasks.ToList();
+        var tasks = App.Downloads.Snapshot().ToList();
         _empty.IsVisible = tasks.Count == 0;
         _list.IsVisible = tasks.Count > 0;
 

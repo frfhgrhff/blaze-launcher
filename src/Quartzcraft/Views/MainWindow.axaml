@@ -1,4 +1,4 @@
-<Window xmlns="https://github.com/avaloniaui"
+﻿<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:qc="using:Quartzcraft"
         x:Class="Quartzcraft.Views.MainWindow"
@@ -32,14 +32,6 @@
             <StackPanel Orientation="Horizontal" Margin="16,0" VerticalAlignment="Center" Spacing="9">
               <qc:IconShape IconPath="{x:Static qc:Ico.Cube}" IconSize="13" IconBrush="{DynamicResource AccentBrush}"/>
               <TextBlock Text="Blaze Launcher" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
-              <Border Width="1" Height="13" Background="{DynamicResource BorderBrushSoft}" Margin="3,0"/>
-              <Button Name="GameDirBtn" Classes="ghost" Padding="8,3" Click="OnSwitchGameDir" ToolTip.Tip="切换游戏目录">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <qc:IconShape IconPath="{x:Static qc:Ico.Folder}" IconSize="12" IconBrush="{DynamicResource TextSecondaryBrush}"/>
-                  <TextBlock Name="GameDirText" Text="选择游戏目录" FontSize="11.5"
-                             Foreground="{DynamicResource TextSecondaryBrush}" MaxWidth="360" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-              </Button>
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0" Spacing="2">
@@ -70,9 +62,16 @@
               </Button>
             </StackPanel>
 
+            <!-- 已安装实例：左栏直接列出来，点一下就进实例库并选中；版本类型用方块图标区分 -->
+            <Border DockPanel.Dock="Top" Name="InstanceRailHost" Margin="0,0,0,6" IsVisible="False">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="320">
+                <StackPanel Name="InstanceRail" Spacing="3" HorizontalAlignment="Center"/>
+              </ScrollViewer>
+            </Border>
+
             <StackPanel DockPanel.Dock="Bottom" Spacing="2" Margin="0,8,0,0">
               <Button Classes="rail" Click="OnOpenAssistant" ToolTip.Tip="Blaze 助手">
-                <qc:IconShape IconPath="{x:Static qc:Ico.Robot}" IconSize="17" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+                <qc:IconShape IconPath="{x:Static qc:Ico.Sparkle}" IconSize="17" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>
               <Button Classes="rail" Click="OnThemeToggle" ToolTip.Tip="切换深色 / 浅色主题">
                 <qc:IconShape IconPath="M12 2a10 10 0 1 0 0 20V2Z" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>

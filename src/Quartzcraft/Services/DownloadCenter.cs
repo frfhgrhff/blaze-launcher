@@ -29,8 +29,32 @@ public sealed class DownloadCenter
 
     public DownloadTask ActiveTask { get; private set; } = null!;
 
-    public bool HasActive => _tasks.Any(t => t.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused);
-    public IEnumerable<DownloadTask> Running => _tasks.Where(t => t.State is DownloadState.Waiting or DownloadState.Running);
+    /// <summary>
+    /// 任务列表面向 UI 的快照。_tasks 会在后台线程（启动 / 安装流程）Insert、RemoveAt，
+    /// UI 线程直接枚举 ObservableCollection 会抛 “Collection was modified”，所以对外一律给快照。
+    /// </summary>
+    public IReadOnlyList<DownloadTask> Snapshot()
+    {
+        lock (_gate) return _tasks.ToList();
+    }
+
+    public bool HasActive
+    {
+        get
+        {
+            lock (_gate)
+                return _tasks.Any(t => t.State is DownloadState.Waiting or DownloadState.Running or DownloadState.Paused);
+        }
+    }
+
+    public IEnumerable<DownloadTask> Running
+    {
+        get
+        {
+            lock (_gate)
+                return _tasks.Where(t => t.State is DownloadState.Waiting or DownloadState.Running).ToList();
+        }
+    }
     public double OverallPercent
     {
         get

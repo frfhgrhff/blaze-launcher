@@ -674,6 +674,10 @@ public sealed class ChunkEditorPage : PageBase
 
     public override void OnNavigatedAway()
     {
+        // 必须先摘掉 Image.Source 再 Dispose：页面切换有交叉淡变，旧页面还会留在
+        // PagePrev 里被布局系统测量一次，此时 Source 指向已释放的位图会直接
+        // NullReferenceException（Bitmap.get_Size），整个启动器闪退。
+        if (_image is not null) _image.Source = null;
         _bitmap?.Dispose();
         _bitmap = null;
     }

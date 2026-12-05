@@ -94,8 +94,9 @@ internal sealed class LaunchProgressView
     private void OnFinished(LaunchOutcome outcome) => Dispatcher.UIThread.Post(() =>
     {
         if (!_attached) return;
-        // 浮层紧接着会被主窗口收起；这里把进度条恢复到空闲态，下次启动从 0 开始。
-        if (_bar is not null) _bar.Value = 0;
+        // 成功时保留 100%：浮层是在这一帧之后才收起的，归零会让用户永远看不到「跑满」。
+        // 失败/取消才复位，下一次启动的第一个进度事件本身就会把值从 0 重新推上去。
+        if (_bar is not null && !outcome.Success) _bar.Value = 0;
         if (_status is not null)
         {
             _status.Text = outcome.Success

@@ -267,7 +267,35 @@ public sealed class SettingsPage : PageBase
             Children = { customDot, customHex, applyCustom },
         };
         customHex.TextChanged += (_, _) => customDot.Background = TryBrush(customHex.Text);
-        var accentPanel = new StackPanel { Spacing = 8, Children = { swatches, customRow } };
+        var accentPanel = new StackPanel { Spacing = 10, Children = { swatches, customRow } };
+
+        // 渐变取色器：预设色板找不到想要的颜色时，直接在上面两条渐变上拖。
+        var picker = new Views.Controls.GradientPicker { Width = 320, HorizontalAlignment = HorizontalAlignment.Left };
+        picker.SetColor(Color.TryParse(App.Settings.AccentColor, out var accentNow) ? accentNow : Color.Parse("#6BA8F5"));
+        var pickerHex = new TextBlock
+        {
+            Text = picker.Hex,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 12.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Ui.Res("TextSecondaryBrush"),
+        };
+        var pickerApply = Ui.Button("用这个颜色", _ =>
+        {
+            App.Settings.AccentColor = picker.Hex;
+            App.Theme.Apply();
+            Save();
+            Render();
+        }, accent: true);
+        picker.ColorChanged += _ => pickerHex.Text = picker.Hex;
+        var pickerLine = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            Children = { pickerHex, pickerApply },
+        };
+        accentPanel.Children.Add(picker);
+        accentPanel.Children.Add(pickerLine);
 
         var scale = Number(App.Settings.UiScale * 100, 80, 140, 5, 110);
         scale.ValueChanged += (_, _) =>
@@ -282,6 +310,9 @@ public sealed class SettingsPage : PageBase
             ToggleRow("界面动效", null, App.Settings.Animations, v => { App.Settings.Animations = v; Anim.Enabled = v; Save(); }),
             ToggleRow("侧边栏显示文字", null, App.Settings.ShowSidebarLabels, v => { App.Settings.ShowSidebarLabels = v; Save(); }),
             Row("界面缩放（%）", null, scale)));
+
+        // 多语种：切换后导航与设置分组立即重建（L.LanguageChanged 已在主窗口订阅）
+        _content.Children.Add(SettingsSections.LanguageSection.Build(App, Shell.ReloadCurrentPage));
 
         RenderWallpaper();
     }

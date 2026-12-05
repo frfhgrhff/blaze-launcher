@@ -19,5 +19,9 @@ namespace Quartzcraft.Views
         Settings = 11,
         /// <summary>区块编辑器（MCA Selector 那套用法，长在种子地图上）。</summary>
         ChunkEditor = 12,
+        /// <summary>文件编辑器（VS Code 式，带语法高亮与编译打包）。</summary>
+        Editor = 13,
+        /// <summary>Blaze 助手整页面（不再是弹窗）。</summary>
+        Assistant = 14,
     }
 }

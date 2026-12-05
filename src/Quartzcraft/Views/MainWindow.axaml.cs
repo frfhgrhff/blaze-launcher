@@ -34,6 +34,8 @@ public partial class MainWindow : Window
     private ContentControl? _host;
     private ContentControl? _prev;
     private DispatcherTimer? _navAnim;
+    private StackPanel? _instanceRail;
+    private Border? _instanceRailHost;
 
     public AppServices App => _app;
 
@@ -55,7 +57,12 @@ public partial class MainWindow : Window
         _navIndicator = this.FindControl<Border>("NavIndicator");
         _host = this.FindControl<ContentControl>("PageHost");
         _prev = this.FindControl<ContentControl>("PagePrev");
+        _instanceRail = this.FindControl<StackPanel>("InstanceRail");
+        _instanceRailHost = this.FindControl<Border>("InstanceRailHost");
         BuildNav();
+        BuildInstanceRail();
+        _app.Instances.Changed += OnInstancesChanged;
+        L.LanguageChanged += OnLanguageChanged;
 
         // 截图 / 自检时需要有账号在场，否则右栏永远是空的，验证不了渲染
         if (Environment.GetEnvironmentVariable("QC_DEMO_ACCOUNT") == "1" && _app.Accounts.Current is null)
@@ -433,7 +440,27 @@ public partial class MainWindow : Window
         new(NavKey.Server, "服务器", Ico.Server),
         new(NavKey.Link, "联机", Ico.Link),
         new(NavKey.Bot, "假人 BOT", Ico.Bot),
+        new(NavKey.Editor, "文件编辑器", Ico.Edit),
+        new(NavKey.Assistant, "Blaze 助手", Ico.Sparkle),
         new(NavKey.Settings, "设置", Ico.Settings),
+    };
+
+    /// <summary>导航标题的多语种键。BuildNav 每次重建都会走这里，切换语言即时生效。</summary>
+    private static string NavTitleKey(NavKey key) => key switch
+    {
+        NavKey.Instances => "nav.instances",
+        NavKey.InstallVersion => "nav.install_version",
+        NavKey.Download => "nav.download",
+        NavKey.SeedMap => "nav.seed_map",
+        NavKey.ChunkEditor => "nav.chunk_editor",
+        NavKey.Projection => "nav.projection",
+        NavKey.Tasks => "nav.tasks",
+        NavKey.Skin => "nav.skin",
+        NavKey.Server => "nav.server",
+        NavKey.Link => "nav.link",
+        NavKey.Bot => "nav.bot",
+        NavKey.Settings => "nav.settings",
+        _ => "nav.home",
     };
 
     private void BuildNav()
@@ -446,6 +473,54 @@ public partial class MainWindow : Window
 
         // 布局完成后才知道按钮的实际高度，这里再校准一次指示器位置
         Dispatcher.UIThread.Post(() => MoveIndicator(false), DispatcherPriority.Loaded);
+    }
+
+    private void OnInstancesChanged() =>
+        Dispatcher.UIThread.Post(BuildInstanceRail, DispatcherPriority.Background);
+
+    private void OnLanguageChanged(string code) =>
+        Dispatcher.UIThread.Post(BuildNav, DispatcherPriority.Background);
+
+    /// <summary>
+    /// 左栏实例列表：每个已安装实例一枚方块图标（原版草方块 / 快照命令方块 / 远古圆石），
+    /// 点一下进实例库并直接打开它。超过 9 个靠 ScrollViewer 滚动，不挤掉下面的导航。
+    /// </summary>
+    private void BuildInstanceRail()
+    {
+        if (_instanceRail is null) return;
+        _instanceRail.Children.Clear();
+
+        var list = _app.Instances.Instances;
+        if (_instanceRailHost is not null) _instanceRailHost.IsVisible = list.Count > 0;
+
+        foreach (var instance in list.Take(9))
+        {
+            var kind = Views.Controls.VersionIcons.ForInstance(instance.VersionId, instance.Type, instance.Loaders);
+            var button = new Button
+            {
+                Width = 42,
+                Height = 42,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(10),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Content = new Views.Controls.BlockIcon
+                {
+                    Kind = kind,
+                    IconSize = 26,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            };
+            button.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+            ToolTip.SetTip(button,
+                $"{instance.DisplayName ?? instance.Name}\n{instance.VersionId} · {instance.LoaderText}");
+            var target = instance;
+            button.Click += (_, _) => Navigate(NavKey.Instances, target);
+            _instanceRail.Children.Add(button);
+        }
     }
 
     private Button CreateNavButton(NavItem item)
@@ -464,7 +539,7 @@ public partial class MainWindow : Window
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
         };
-        ToolTip.SetTip(button, item.Title);
+        ToolTip.SetTip(button, L.T(NavTitleKey(item.Key)));
         button.Click += (_, _) =>
         {
             if (item.Action)
@@ -596,6 +671,8 @@ public partial class MainWindow : Window
             NavKey.Server => new ServerPage(_app, this),
             NavKey.Link => new LinkPage(_app, this),
             NavKey.Bot => new BotPage(_app, this),
+            NavKey.Editor => new FileEditorPage(_app, this),
+            NavKey.Assistant => new AssistantPage(_app, this),
             NavKey.Settings => new SettingsPage(_app, this),
             _ => new HomePage(_app, this),
         };
@@ -1587,7 +1664,7 @@ public partial class MainWindow : Window
 
     private void OnSwitchSkin(object? sender, RoutedEventArgs e) => Navigate(NavKey.Skin);
 
-    private void OnOpenAssistant(object? sender, RoutedEventArgs e) => _ = AssistantDialog.ShowAsync(this, _app);
+    private void OnOpenAssistant(object? sender, RoutedEventArgs e) => Navigate(NavKey.Assistant);
 
     // ------------------------------------------------------ 外观：壁纸 / 毛玻璃
 

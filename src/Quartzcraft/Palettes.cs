@@ -1,4 +1,4 @@
-using Avalonia;
+﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
@@ -10,6 +10,8 @@ namespace Quartzcraft;
 public static class Palettes
 {
     public static readonly Color Emerald = Color.Parse("#4C9A7C");
+    /// <summary>默认主色调：淡蓝。比曜石蓝更浅，配深色面板不刺眼。</summary>
+    public static readonly Color SkyBlue = Color.Parse("#6BA8F5");
 
     public static readonly Color Ink = Color.Parse("#0E1013");
     public static readonly Color InkPanel = Color.Parse("#13161A");
@@ -45,8 +47,8 @@ public static class Palettes
     public static IBrush TextPrimaryBrush => Get("TextPrimaryBrush", TextPrimary);
     public static IBrush TextSecondaryBrush => Get("TextSecondaryBrush", TextSecondary);
     public static IBrush TextMutedBrush => Get("TextMutedBrush", TextMuted);
-    public static IBrush AccentBrush => Get("AccentBrush", Emerald);
-    public static IBrush AccentSoft => Get("AccentBrushSoft", Emerald);
+    public static IBrush AccentBrush => Get("AccentBrush", SkyBlue);
+    public static IBrush AccentSoft => Get("AccentBrushSoft", SkyBlue);
     public static IBrush DangerBrush => Get("DangerBrush", Danger);
     public static IBrush WarningBrush => Get("WarningBrush", Warning);
     public static IBrush SuccessBrush => Get("SuccessBrush", Success);
@@ -87,7 +89,7 @@ public static class ThemeInit
         }
 
         ApplyPalette(app.ActualThemeVariant);
-        SetAccent(Palettes.Emerald);
+        SetAccent(Palettes.SkyBlue);
     }
 
     /// <summary>壁纸模式下调整面板透明度；这不会让窗口真的透明（输入法仍然正常），只是让内部面板半透明。</summary>

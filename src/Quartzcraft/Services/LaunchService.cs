@@ -550,6 +550,11 @@ public sealed class LaunchService
                 Log.Info("Launch", "等待窗口阶段被取消，结束刚拉起的 Java 进程");
                 running.Kill();
                 reporter.Abort("已取消");
+                if (Active == session)
+                {
+                    Active = null;
+                    RunningChanged?.Invoke(null);
+                }
                 return new LaunchResult { Success = false, Error = "已取消启动" };
             }
             if (signalTcs.Task.IsCompleted)
@@ -589,6 +594,15 @@ public sealed class LaunchService
             reporter.Report(1, 1, $"游戏在窗口出现前退出（代码 {exitCode}）：{diagnosis.Title}", force: true);
             reporter.FinishStage("游戏提前退出");
             Log.Warn("Launch", $"游戏在窗口出现前退出（{exitCode}）：{diagnosis.Title}｜{diagnosis.Summary}");
+
+            // JVM 秒退时 Exited 订阅有可能还没接上（Process 已经退出，事件不再补发），
+            // 这里必须主动收尾：否则 Active 永远非空，按钮卡在「结束游戏」，下次启动被闸门挡住。
+            if (Active == session)
+            {
+                Active = null;
+                RunningChanged?.Invoke(null);
+            }
+
             return new LaunchResult
             {
                 Success = false,
@@ -623,7 +637,7 @@ public sealed class LaunchService
         try { _app.Stats.MarkLaunch(uiInstance, started); } catch (Exception ex) { Log.Warn("Stats", ex.Message); }
         LaunchStarted?.Invoke(uiInstance);
         RunningChanged?.Invoke(uiInstance);
-        Log.Info("Launch", $"启动 {uiInstance.Name}（{playerName}，内存 {memoryMb}MB，Java {java.Major}）：{string.Join(" ", args)}");
+        Log.Info("Launch", $"启动 {uiInstance.Name}（{playerName}，内存 {memoryMb}MB，Java {java.Major}）：{MaskSecrets(args)}");
 
         return new LaunchResult
         {
@@ -632,6 +646,39 @@ public sealed class LaunchService
             LaunchedInstance = instance.Name,
             Warnings = warnings,
         };
+    }
+
+    /// <summary>
+    /// 启动参数脱敏：日志会被用户整份贴到群里/反馈区，accessToken 与
+    /// token:xxx:uuid 这类会话凭据不能原样落盘。
+    /// </summary>
+    private static string MaskSecrets(IReadOnlyList<string> args)
+    {
+        var sb = new System.Text.StringBuilder(args.Count * 12);
+        var hideNext = false;
+        foreach (var arg in args)
+        {
+            if (sb.Length > 0) sb.Append(' ');
+            if (hideNext)
+            {
+                sb.Append("***");
+                hideNext = false;
+                continue;
+            }
+            if (string.Equals(arg, "--accessToken", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.Append(arg);
+                hideNext = true;
+                continue;
+            }
+            if (arg.StartsWith("token:", StringComparison.OrdinalIgnoreCase))
+            {
+                sb.Append("token:***");
+                continue;
+            }
+            sb.Append(arg);
+        }
+        return sb.ToString();
     }
 
     private static bool TryHasExited(ProcessLauncher.RunningProcess running, out int code)

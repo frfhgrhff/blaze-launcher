@@ -273,7 +273,13 @@ public sealed class InstancesPage : PageBase
 
         Control iconView = instance.IconPath is { } icon && File.Exists(icon) && ImageUtil.Load(icon) is { } bmp
             ? new Image { Source = bmp, Stretch = Stretch.Uniform, Margin = new Thickness(4) }
-            : Ui.Icon(Ico.Cube, 22, "AccentBrush");
+            : new Views.Controls.BlockIcon
+            {
+                Kind = Views.Controls.VersionIcons.ForInstance(instance.VersionId, instance.Type, instance.Loaders),
+                IconSize = 30,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
 
         var iconBox = new Border
         {

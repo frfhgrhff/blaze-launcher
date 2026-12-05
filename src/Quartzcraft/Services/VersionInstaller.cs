@@ -587,12 +587,17 @@ public sealed class VersionInstaller
         if (!Directory.Exists(Path.Combine(request.GameDir, "versions", request.McVersion)))
             await InstallVanillaAsync(new InstallRequest { GameDir = request.GameDir, McVersion = request.McVersion }, log, ct);
 
+        // Forge / NeoForge 官方安装器硬性要求目标目录里有 launcher_profiles.json，
+        // 否则直接以 “There is no launcher_profiles.json” 退出——全新便携目录必然踩到。
+        EnsureLauncherProfiles(request.GameDir);
+
         var java = JavaService.Select(await _app.Java.DiscoverAsync(), 17)
                    ?? throw new InvalidOperationException($"{kind} 安装需要 Java 17 或更高版本，请先在设置中安装 / 指定 Java。");
 
         log?.Invoke($"运行安装器（Java {java.Major}，可能需要几分钟）…");
         var rp = ProcessLauncher.StartJava(java.Path, new[] { "-jar", installerPath, "--installClient", request.GameDir }, request.GameDir, log);
-        var exitCode = await Task.Run(() => { rp.Process.WaitForExit(); return rp.Process.ExitCode; }, ct);
+        var exitCode = await WaitInstallerAsync(rp, ct);
+        ct.ThrowIfCancellationRequested();
         log?.Invoke($"安装器退出码：{exitCode}");
         if (exitCode != 0) throw new InvalidOperationException($"{kind} 安装器返回 {exitCode}，请查看上方输出");
 
@@ -606,6 +611,39 @@ public sealed class VersionInstaller
             : null;
         log?.Invoke($"安装完成：{found ?? expected}");
         return found ?? expected;
+    }
+
+    /// <summary>等安装器进程退出；用户点取消时真的把子进程杀掉，而不是让它继续在后台写盘。</summary>
+    private static async Task<int> WaitInstallerAsync(ProcessLauncher.RunningProcess rp, CancellationToken ct)
+    {
+        try
+        {
+            await rp.Process.WaitForExitAsync(ct).ConfigureAwait(false);
+            return rp.Process.ExitCode;
+        }
+        catch (OperationCanceledException)
+        {
+            // 老写法 Task.Run(() => WaitForExit()) 的取消令牌根本不生效：委托已经阻塞在
+            // WaitForExit 里，取消只能让 await 提前返回，安装器还在跑，之后还会被当成成功。
+            try { rp.Kill(); } catch { }
+            throw;
+        }
+    }
+
+    /// <summary>Forge / NeoForge 安装器要求目标目录存在 launcher_profiles.json，缺了就补一个最小文件。</summary>
+    private static void EnsureLauncherProfiles(string gameDir)
+    {
+        try
+        {
+            Directory.CreateDirectory(gameDir);
+            var path = Path.Combine(gameDir, "launcher_profiles.json");
+            if (!File.Exists(path))
+                File.WriteAllText(path, "{\"profiles\":{},\"settings\":{},\"version\":3}");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Install", "创建 launcher_profiles.json 失败：" + ex.Message);
+        }
     }
 
     // ------------------------------------------------------------ OptiFine
@@ -628,7 +666,8 @@ public sealed class VersionInstaller
         var java = JavaService.Select(await _app.Java.DiscoverAsync(), 8)
                    ?? throw new InvalidOperationException("需要 Java 8 或更高版本");
         var rp = ProcessLauncher.StartJava(java.Path, new[] { "-jar", installerPath }, request.GameDir, log);
-        var code = await Task.Run(() => { rp.Process.WaitForExit(); return rp.Process.ExitCode; }, ct);
+        var code = await WaitInstallerAsync(rp, ct);
+        ct.ThrowIfCancellationRequested();
         log?.Invoke($"OptiFine 安装器退出码：{code}");
         if (code != 0) throw new InvalidOperationException($"OptiFine 安装器返回 {code}，请查看上方输出");
 

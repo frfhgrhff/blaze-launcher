@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -12,7 +12,7 @@ public sealed class Settings
 {
     // 界面
     public string Theme { get; set; } = "dark";              // dark / light / system
-    public string AccentColor { get; set; } = "#4C9A7C";
+    public string AccentColor { get; set; } = "#6BA8F5";
     public bool Animations { get; set; } = true;
     public double UiScale { get; set; } = 1.0;
     public string Language { get; set; } = "zh-CN";
@@ -121,6 +121,14 @@ public sealed class Settings
             // 只在用户仍然是旧默认值时才改，手调过的不动。
             if (Math.Abs(s.PanelOpacity - 0.86) < 0.001) s.PanelOpacity = 0.78;
             s.ConfigVersion = 3;
+        }
+        if (s.ConfigVersion < 4)
+        {
+            // 2.1 起默认主色调改为淡蓝（#6BA8F5）。仍然停在旧默认苔绿的用户跟着换，
+            // 手动选过颜色（含主动选了苔绿以外任何色）的人保持原样。
+            if (string.Equals(s.AccentColor, "#4C9A7C", StringComparison.OrdinalIgnoreCase))
+                s.AccentColor = "#6BA8F5";
+            s.ConfigVersion = 4;
         }
         if (s.GameDirs.Count == 0)
         {

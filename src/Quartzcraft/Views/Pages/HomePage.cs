@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Diagnostics.CodeAnalysis;
 using Avalonia;
@@ -35,6 +36,15 @@ public sealed class HomePage : PageBase
     private readonly HomeCalendarPanel _calendarPanel;
     private McInstance? _selected;
     private LaunchOutcome? _lastOutcome;
+
+    /// <summary>
+    /// 刷新串行闸门。首页有多个触发源（刷新按钮、游戏启停、截图删除、启动结果横幅），
+    /// 两次 ReloadAsync 交错时会对同一个宿主重复 Add 子控件（“already has a visual parent”），
+    /// 而 UI 线程未处理异常会直接结束进程。这里保证同一时刻只有一个刷新在跑；
+    /// 后到的请求把序号推大，正在跑的那次跑完就发现序号过期，直接让位给下一轮。
+    /// </summary>
+    private readonly SemaphoreSlim _reloadGate = new(1, 1);
+    private int _reloadSeq;
 
     public HomePage(AppServices app, MainWindow shell) : base(app, shell)
     {
@@ -156,30 +166,47 @@ public sealed class HomePage : PageBase
 
     private async Task ReloadAsync()
     {
-        RefreshLaunchBanner();
-        var instances = await App.Instances.ScanAsync();
-        _selected ??= App.Instances.FindByName(App.Settings.SelectedInstance ?? "") ?? instances.FirstOrDefault();
+        var seq = Interlocked.Increment(ref _reloadSeq);
+        await _reloadGate.WaitAsync();
+        try
+        {
+            // 等待期间又来了新的刷新请求：这一轮已经过时，直接让位，避免白跑一次扫描。
+            if (seq != Volatile.Read(ref _reloadSeq)) return;
 
-        _headerHost.Children.Clear();
-        _headerHost.Children.Add(BuildHeader());
+            RefreshLaunchBanner();
+            var instances = await App.Instances.ScanAsync();
+            _selected ??= App.Instances.FindByName(App.Settings.SelectedInstance ?? "") ?? instances.FirstOrDefault();
 
-        // 最近游玩常驻顶部：只刷新内容，位置永远在标题下方第一块。
-        _recentPanel.Refresh();
+            _headerHost.Children.Clear();
+            _headerHost.Children.Add(BuildHeader());
 
-        _heroHost.Children.Clear();
-        _heroHost.Children.Add(BuildHero(_selected));
+            // 最近游玩常驻顶部：只刷新内容，位置永远在标题下方第一块。
+            _recentPanel.Refresh();
 
-        _healthHost.Children.Clear();
-        if (App.FirstRun.Problems.Count > 0) _healthHost.Children.Add(BuildHealthCard());
+            _heroHost.Children.Clear();
+            _heroHost.Children.Add(BuildHero(_selected));
 
-        _statsHost.Children.Clear();
-        _statsHost.Children.Add(BuildStats(instances));
+            _healthHost.Children.Clear();
+            if (App.FirstRun.Problems.Count > 0) _healthHost.Children.Add(BuildHealthCard());
 
-        _shotHost.Children.Clear();
-        _shotHost.Children.Add(await BuildScreenshotCenterAsync(instances));
+            _statsHost.Children.Clear();
+            _statsHost.Children.Add(BuildStats(instances));
 
-        // 游戏日历按 PlayLog 的真实记录重建（当月热力图 + 当天明细）。
-        _calendarPanel.Refresh();
+            _shotHost.Children.Clear();
+            _shotHost.Children.Add(await BuildScreenshotCenterAsync(instances));
+
+            // 游戏日历按 PlayLog 的真实记录重建（当月热力图 + 当天明细）。
+            _calendarPanel.Refresh();
+        }
+        catch (Exception ex)
+        {
+            // 刷新失败只影响这一屏，绝不能把异常抛到 UI 线程把启动器带走。
+            Log.Warn("Home", "刷新首页失败：" + ex.Message);
+        }
+        finally
+        {
+            _reloadGate.Release();
+        }
     }
 
     /// <summary>Java 是后台探测的，探测完成后单独刷新统计卡，避免「Java 运行时 0」一直挂着。</summary>
