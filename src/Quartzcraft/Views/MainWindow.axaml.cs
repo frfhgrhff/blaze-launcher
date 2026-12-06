@@ -433,19 +433,27 @@ public partial class MainWindow : Window
         new(NavKey.Home, "首页", Ico.Home),
         new(NavKey.Instances, "实例库", Ico.Library),
         new(NavKey.Download, "资源下载", Ico.Download),
-        new(NavKey.SeedMap, "种子地图", Ico.SeedMap),
-        new(NavKey.ChunkEditor, "区块编辑", Ico.Layers),
-        new(NavKey.Projection, "投影预览", Ico.Projector),
         new(NavKey.Tasks, "下载任务", Ico.TaskList),
         new(NavKey.Skin, "皮肤", Ico.Shirt),
         new(NavKey.Server, "服务器", Ico.Server),
         new(NavKey.Link, "联机", Ico.Link),
-        new(NavKey.Bot, "假人 BOT", Ico.Bot),
-        new(NavKey.Editor, "文件编辑器", Ico.Edit),
         new(NavKey.Bedrock, "基岩版", Ico.Cube),
         new(NavKey.NetEase, "网易服务器", Ico.Server),
-        new(NavKey.Assistant, "Blaze 助手", Ico.Sparkle),
-        new(NavKey.Settings, "设置", Ico.Settings),
+        new(NavKey.More, "更多功能", Ico.More),
+    };
+
+    /// <summary>
+    /// 「更多功能」聚合页里的条目（不占左栏，从 More 页进入）。
+    /// 把低频但重要的模块收进来，左栏才不至于被十几个图标塞满。
+    /// </summary>
+    public static readonly (NavKey Key, string Title, string Icon, string Desc)[] MoreItems =
+    {
+        (NavKey.SeedMap, "种子地图", Ico.SeedMap, "按种子预览地形与生物群系，和游戏里生成的一致"),
+        (NavKey.ChunkEditor, "区块编辑", Ico.Layers, "查看 / 删除 / 导出区块，MCA Selector 那套用法"),
+        (NavKey.Projection, "投影预览", Ico.Projector, "3D 预览 .schem / .litematic，可导出"),
+        (NavKey.Bot, "假人 BOT", Ico.Bot, "拉起离线假人进服挂机、测插件"),
+        (NavKey.Editor, "文件编辑器", Ico.Edit, "VS Code 式编辑 + 语法高亮 + 编译打包"),
+        (NavKey.Assistant, "Blaze 助手", Ico.Sparkle, "用中文对话执行装机、装模组、查崩溃等动作"),
     };
 
     /// <summary>当前模式（Java / 基岩）下这一项是否显示。两套模式相互独立，Java 专属模块在基岩模式下直接隐藏。</summary>
@@ -469,8 +477,17 @@ public partial class MainWindow : Window
     }
 
     /// <summary>导航标题的多语种键。BuildNav 每次重建都会走这里，切换语言即时生效。</summary>
+    /// <summary>
+    /// 导航项的本地化标题键。
+    ///
+    /// 注意：这里的每个 NavKey 都必须有对应分支，否则会落到 `_ =>` 的兜底值。
+    /// 之前漏了 FileEditor / Bedrock / NetEase / Assistant 四项，
+    /// 它们的 ToolTip 全部显示成「首页」——用户以为悬停提示坏了。
+    /// 新增导航项时记得同步这里和语言包。
+    /// </summary>
     private static string NavTitleKey(NavKey key) => key switch
     {
+        NavKey.Home => "nav.home",
         NavKey.Instances => "nav.instances",
         NavKey.InstallVersion => "nav.install_version",
         NavKey.Download => "nav.download",
@@ -482,6 +499,11 @@ public partial class MainWindow : Window
         NavKey.Server => "nav.server",
         NavKey.Link => "nav.link",
         NavKey.Bot => "nav.bot",
+        NavKey.Editor => "nav.file_editor",
+        NavKey.Bedrock => "nav.bedrock",
+        NavKey.NetEase => "nav.netease",
+        NavKey.Assistant => "nav.assistant",
+        NavKey.More => "nav.more",
         NavKey.Settings => "nav.settings",
         _ => "nav.home",
     };
@@ -517,7 +539,7 @@ public partial class MainWindow : Window
         if (_instanceRailHost is not null)
             _instanceRailHost.IsVisible = list.Count > 0 && !BedrockService.IsBedrockEdition(_app.Settings.Edition);
 
-        foreach (var instance in list.Take(9))
+        foreach (var instance in list)
         {
             // 用统一的 InstanceIcon：方块 + 加载器角标。
             // 之前这里只画方块图标，装了 Fabric 的实例看起来和纯原版一样，
@@ -585,6 +607,13 @@ public partial class MainWindow : Window
             if (button.Content is IconShape icon)
                 icon.IconBrush = selected ? Ui.Res("AccentBrush") : Ui.Res("TextSecondaryBrush");
         }
+
+        // 「设置」现在固定在底部、不在导航列表里，单独给它上浮色。
+        if (this.FindControl<Button>("SettingsBtn") is { Content: IconShape settingsIcon })
+            settingsIcon.IconBrush = _current == NavKey.Settings
+                ? Ui.Res("AccentBrush")
+                : Ui.Res("TextSecondaryBrush");
+
         MoveIndicator();
     }
 
@@ -714,6 +743,7 @@ public partial class MainWindow : Window
             NavKey.Bedrock => new BedrockPage(_app, this),
             NavKey.NetEase => new NetEasePage(_app, this),
             NavKey.Assistant => new AssistantPage(_app, this),
+            NavKey.More => new MorePage(_app, this),
             NavKey.Settings => new SettingsPage(_app, this),
             _ => new HomePage(_app, this),
         };
@@ -1427,6 +1457,9 @@ public partial class MainWindow : Window
 
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
 
+    /// <summary>左栏底部「设置」按钮：直接导航到设置页。</summary>
+    private void OnSettingsClick(object? sender, RoutedEventArgs e) => Navigate(NavKey.Settings);
+
     private void OnThemeToggle(object? sender, RoutedEventArgs e)
     {
         _app.Settings.Theme = _app.Settings.Theme == "light" ? "dark" : "light";
@@ -1876,12 +1909,31 @@ public partial class MainWindow : Window
     }
 
     /// <summary>等比缩放开 / 关：开 = 窗口变大时整体放大（比例一丝不变），关 = 只缩不放。</summary>
+    /// <summary>
+    /// 整窗等比缩放开关。
+    ///
+    /// 开：窗口变大时把整个界面等比放大（元素比例不变）。
+    /// 关：**完全不做缩放**——界面按正常布局自适应窗口尺寸。
+    ///
+    /// 之前「关」只是 DownOnly（窗口变小时才缩），窗口放大时虽然不放大，
+    /// 但 Viewbox 本身仍参与布局测量，拖动窗口过程中会在「缩放」和「原始尺寸」之间跳，
+    /// 表现就是界面偶尔「往中间缩一下」。现在关闭时把 Viewbox 的缩放彻底交给
+    /// Stretch=None 的等价行为：直接返回内容原始尺寸。
+    /// </summary>
     public void ApplyLayoutScale()
     {
-        if (this.FindControl<Viewbox>("ScaleHost") is { } host)
+        if (this.FindControl<Viewbox>("ScaleHost") is not { } host) return;
+        if (_app.Settings.LayoutScale)
         {
             host.Stretch = Stretch.Uniform;
-            host.StretchDirection = _app.Settings.LayoutScale ? StretchDirection.Both : StretchDirection.DownOnly;
+            host.StretchDirection = StretchDirection.Both;
+        }
+        else
+        {
+            // Stretch=None 表示「不做任何缩放，按内容自身尺寸」；
+            // 这样窗口尺寸变化不会引起整屏缩放跳变。
+            host.Stretch = Stretch.None;
+            host.StretchDirection = StretchDirection.DownOnly;
         }
     }
 

@@ -1423,6 +1423,12 @@ public sealed class SelfTest
         Head("汇总");        Line($"通过 {_pass} 项 / 失败 {_fail} 项 / 跳过 {_skip} 项 · 总耗时 {_total.Elapsed.TotalSeconds:F0}s");
 
         var path = Path.Combine(_dir, "自检报告.txt");
+
+        // 清理自检往「用户真实游戏目录」里装的测试版本。
+        // 自检会用真实安装流程跑一次完整下载，如果 GameDirs 里恰好有 %APPDATA%\.minecraft，
+        // 那些 launchtest-* / 整合包测试实例就会留下来，用户下次打开启动器会看到
+        // 一堆「1.21.11-Fabric」之类的陌生版本，以为是示例版本。
+        CleanupTestInstances();
         File.WriteAllText(path, _report.ToString(), new UTF8Encoding(false));
         Log.Info("SelfTest", $"自检完成：通过 {_pass}，失败 {_fail}，跳过 {_skip}，报告 {path}");
     }
@@ -1903,6 +1909,33 @@ public sealed class SelfTest
     }
 
     /// <summary>判断配置里的目录是否位于自检沙盒内（用于跳过 / 清理自检自己塞进去的路径）。</summary>
+    /// <summary>
+    /// 删掉自检在真实游戏目录里留下的测试实例。
+    ///
+    /// 只删「名字以 launchtest- 开头、或位于自检临时目录下」的实例，
+    /// 绝不碰用户自己的实例。
+    /// </summary>
+    private void CleanupTestInstances()
+    {
+        try
+        {
+            foreach (var inst in _app.Instances.Instances.ToList())
+            {
+                var isTest = inst.Name.StartsWith("launchtest-", StringComparison.OrdinalIgnoreCase)
+                             || IsUnder(inst.GameDir, _dir)
+                             || IsUnder(inst.Dir, _dir);
+                if (!isTest) continue;
+                try
+                {
+                    if (Directory.Exists(inst.Dir)) Directory.Delete(inst.Dir, true);
+                    Log.Info("SelfTest", $"已清理测试实例 {inst.Name}");
+                }
+                catch (Exception ex) { Log.Debug("SelfTest", "清理测试实例失败：" + ex.Message); }
+            }
+        }
+        catch (Exception ex) { Log.Debug("SelfTest", "清理测试实例时出错：" + ex.Message); }
+    }
+
     private static bool IsUnder(string? path, string root)
     {
         if (string.IsNullOrWhiteSpace(path)) return false;

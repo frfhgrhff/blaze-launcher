@@ -107,13 +107,31 @@ public static class SeedMapNative
     /// </summary>
     public static int ResolveVersion(string? mcVersion)
     {
+        var (id, _, _) = ResolveVersionWithWarning(mcVersion);
+        return id;
+    }
+
+    /// <summary>
+    /// 把版本号映射到 cubiomes 枚举，**并告诉调用方是否超出库的支持范围**。
+    ///
+    /// 这很关键：cubiomes 的版本表只跟到某个大版本（当前最高 1.21.4），
+    /// 而游戏早出了 1.21.5/1.21.11。地形生成算法在 1.21.5 改过（含水层与地形高度），
+    /// 用 1.21.4 的枚举去算 1.21.11 的种子，**画出来的地形一定是错的**。
+    ///
+    /// 以前这里静默取「不超过目标的最高版本」，用户看到一张像模像样的图，
+    /// 以为对得上，实际完全不是那个世界 —— 这比直接说「算不了」更糟。
+    /// 现在返回 exceeded=true，界面就会挂一条醒目的警告，说明这是「近似」结果。
+    /// </summary>
+    public static (int Version, bool Exceeded, string? Warning) ResolveVersionWithWarning(string? mcVersion)
+    {
         var versions = Versions;
-        if (versions.Count == 0) return 0;
+        if (versions.Count == 0) return (0, false, null);
 
         var target = ParseVersion(mcVersion);
-        if (target is null) return versions[^1].Mc;
+        if (target is null) return (versions[^1].Mc, false, null);
 
         VersionOption? best = null;
+        var newest = versions[^1];
         foreach (var v in versions)
         {
             var parsed = ParseVersion(v.Name);
@@ -124,9 +142,19 @@ public static class SeedMapNative
                     best = v;
             }
         }
-        return best?.Mc ?? versions[0].Mc;
-    }
 
+        if (best is null) return (versions[0].Mc, false, null);
+
+        // 目标版本比库支持的最高版本还新 → 结果是近似值
+        var newestParsed = ParseVersion(newest.Name);
+        var exceeded = newestParsed is { } np && Compare(target.Value, np) > 0;
+        if (!exceeded) return (best.Value.Mc, false, null);
+
+        var warning = $"cubiomes 目前最高只支持到 {newest.Name}，而当前实例是 {mcVersion}。" +
+                      $"地形生成算法在 {newest.Name} 之后有改动，所以这张图是 **近似结果**，" +
+                      "边界、生物群系分布可能与游戏里不一致。要精确地形请把实例降到 " + newest.Name + " 及以下。";
+        return (best.Value.Mc, true, warning);
+    }
     private static (int Major, int Minor, int Patch)? ParseVersion(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;

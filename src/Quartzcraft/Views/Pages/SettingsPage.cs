@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -308,6 +308,18 @@ public sealed class SettingsPage : PageBase
             Row("主题", null, themeBox),
             Row("强调色", null, accentPanel),
             ToggleRow("界面动效", null, App.Settings.Animations, v => { App.Settings.Animations = v; Anim.Enabled = v; Save(); }),
+            Row("启动器日志", "打开日志文件夹，排查问题时用", new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                Children =
+                {
+                    Ui.Button("打开日志", b => global::Quartzcraft.App.OpenUrl(Paths.LogsDir),
+                        icon: Ui.Icon(Ico.Folder, 13)),
+                    Ui.Button("打开数据目录", b => global::Quartzcraft.App.OpenUrl(Paths.DataDir),
+                        icon: Ui.Icon(Ico.Library, 13)),
+                },
+            }),
             ToggleRow("侧边栏显示文字", null, App.Settings.ShowSidebarLabels, v => { App.Settings.ShowSidebarLabels = v; Save(); }),
             Row("界面缩放（%）", null, scale)));
 

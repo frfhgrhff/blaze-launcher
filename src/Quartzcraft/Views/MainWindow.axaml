@@ -21,10 +21,8 @@
     <Image Name="WallpaperImage" Stretch="UniformToFill" IsVisible="False" RenderOptions.BitmapInterpolationMode="HighQuality"/>
     <Border Name="WallpaperTint" Background="#000000" Opacity="0" IsHitTestVisible="False"/>
 
-    <!-- 等比缩放：最大化后整体放大，元素比例一丝不变 -->
-    <Viewbox Name="ScaleHost" Stretch="Uniform" StretchDirection="Both">
-      <Grid Name="LayoutRoot" Width="1240" Height="780"
-            RowDefinitions="40,*" ColumnDefinitions="62,*,232" Background="Transparent">
+    <Grid Name="LayoutRoot" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+          RowDefinitions="40,*" ColumnDefinitions="62,*,232" Background="Transparent">
 
         <!-- ============ 顶栏 ============ -->
         <Border Grid.Row="0" Grid.ColumnSpan="3" Background="Transparent"
@@ -53,11 +51,16 @@
           </Grid>
         </Border>
 
-        <!-- ============ 左栏：图标导航 ============ -->
+        <!-- ============ 左栏：图标导航（四个区，从上到下） ============
+             1) 品牌按钮（固定顶部）
+             2) 主导航 —— 可滚动
+             3) 版本图标 —— 可滚动（装了多个实例时在这里横向/纵向浏览）
+             4) 底部固定：安装版本 + 设置
+        -->
         <Border Grid.Row="1" Grid.Column="0" Background="{DynamicResource PanelBrush}"
                 BorderBrush="{DynamicResource BorderBrushSoft}" BorderThickness="0,0,1,0" Padding="8,6,8,8">
           <DockPanel>
-            <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,10">
+            <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,8">
               <Button Name="BrandBtn" Width="42" Height="42" Padding="0" CornerRadius="10"
                       Background="Transparent" BorderBrush="Transparent"
                       BorderThickness="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
@@ -67,34 +70,25 @@
               </Button>
             </StackPanel>
 
-            <!-- 已安装实例：左栏直接列出来，点一下就进实例库并选中；版本类型用方块图标区分 -->
-            <Border DockPanel.Dock="Top" Name="InstanceRailHost" Margin="0,0,0,6" IsVisible="False">
-              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="320">
-                <StackPanel Name="InstanceRail" Spacing="3" HorizontalAlignment="Center"/>
-              </ScrollViewer>
-            </Border>
-
+            <!-- 底部固定区：安装版本 + 设置。
+                 这两项始终可见、不随滚动移动 —— 用户随时想装版本或改设置都能点到。 -->
             <StackPanel DockPanel.Dock="Bottom" Spacing="2" Margin="0,8,0,0">
-              <!-- 「安装版本」是动作按钮而非页面：不参与选中态，固定排在最底部 -->
               <Button Name="InstallVersionBtn" Classes="rail" Click="OnInstallVersionClick" ToolTip.Tip="安装新版本">
                 <qc:IconShape IconPath="{x:Static qc:Ico.Install}" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>
-              <Button Classes="rail" Click="OnThemeToggle" ToolTip.Tip="切换深色 / 浅色主题">
-                <qc:IconShape IconPath="M12 2a10 10 0 1 0 0 20V2Z" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
-              </Button>
-              <Button Classes="rail" Click="OnOpenLogs" ToolTip.Tip="打开启动器日志">
-                <qc:IconShape IconPath="{x:Static qc:Ico.Console}" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
+              <Button Name="SettingsBtn" Classes="rail" Click="OnSettingsClick" ToolTip.Tip="设置">
+                <qc:IconShape IconPath="{x:Static qc:Ico.Settings}" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>
             </StackPanel>
 
-            <!-- 导航区：滚轮可滚动（项目多时不压缩行距）。
-                 ClipToBounds 必须为 True：否则列表超出可视区时会画到下面的按钮上，
-                 指示器也会「压在」安装版本按钮上（用户看到的圆圈套错位置）。
-                 指示器与按钮同在滚动内容里，滚动时同步移动。 -->
-            <Grid Name="NavHost" ClipToBounds="True" MinHeight="0">
-              <ScrollViewer Name="NavScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                            Background="Transparent">
-                <Grid ClipToBounds="True">
+            <!-- 中段：主导航 + 版本图标，两块都在同一个滚动容器里，
+                 项目多时整体滚动，而不是把图标压小或溢出到下面的按钮上。 -->
+            <ScrollViewer Name="NavScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                          Background="Transparent">
+              <StackPanel ClipToBounds="True">
+
+                <!-- 主导航：选中指示器浮在图标后面 -->
+                <Grid Name="NavHost" ClipToBounds="True" MinHeight="0">
                   <Border Name="NavIndicator" Width="34" Height="34" CornerRadius="17"
                           Background="{DynamicResource AccentBrushSoft}" BorderBrush="{DynamicResource AccentBrush}"
                           BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Top"
@@ -106,8 +100,17 @@
                   <StackPanel Name="NavPanel" Spacing="4" HorizontalAlignment="Center" Margin="0,0,0,4"
                               ZIndex="1"/>
                 </Grid>
-              </ScrollViewer>
-            </Grid>
+
+                <!-- 版本图标区：已安装实例，点一下进实例库并选中。
+                     与主导航同在一个 ScrollViewer 内 → 一起滚动。 -->
+                <Border Name="InstanceRailHost" Margin="0,10,0,0" IsVisible="False">
+                  <StackPanel Spacing="6">
+                    <Border Height="1" Background="{DynamicResource BorderBrushSoft}" Margin="6,0" Opacity="0.7"/>
+                    <StackPanel Name="InstanceRail" Spacing="3" HorizontalAlignment="Center"/>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
           </DockPanel>
         </Border>
 
@@ -228,6 +231,5 @@
           </DockPanel>
         </Border>
       </Grid>
-    </Viewbox>
   </Grid>
 </Window>

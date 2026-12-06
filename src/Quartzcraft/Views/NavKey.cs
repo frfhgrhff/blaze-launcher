@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace Quartzcraft.Views
 {
@@ -27,5 +27,7 @@ namespace Quartzcraft.Views
         Bedrock = 15,
         /// <summary>网易服务器条目（Java / 基岩）。</summary>
         NetEase = 16,
+        /// <summary>「更多功能」聚合页：种子地图 / 区块编辑 / 投影 / 假人 / 编辑器 / 助手都从这里进。</summary>
+        More = 17,
     }
 }

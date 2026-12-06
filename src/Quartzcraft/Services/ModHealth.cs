@@ -67,7 +67,14 @@ public sealed class ModHealth
         public string Name { get; set; } = "";
         public string Version { get; set; } = "";
         public string FileName { get; set; } = "";
+        /// <summary>强制依赖：缺了会崩，必须提醒。</summary>
         public List<string> Required { get; } = new();
+
+        /// <summary>
+        /// 可选依赖（Fabric 的 recommends / suggests，Forge 的 mandatory=false）。
+        /// **不在体检里报警**：缺了只是少点功能，不会崩；报出来只会制造噪音。
+        /// </summary>
+        public List<string> Optional { get; } = new();
         public string? McVersion { get; set; }
         public string? JavaVersion { get; set; }
     }
@@ -219,28 +226,41 @@ public sealed class ModHealth
                 };
                 if (meta.Name.Length == 0) meta.Name = meta.Id;
 
-                // depends: { "fabric-api": "*", "minecraft": ">=1.20" }
+                // ---- 依赖：只把「缺了会崩」的算进来 ----
+                //
+                // Fabric 的元数据有三类：
+                //   depends    强制依赖，缺了加载器直接报错退出
+                //   recommends 推荐，缺了只是少功能
+                //   suggests   建议，缺了完全没影响
+                //
+                // 之前把三类混在一起、还按「有就提醒」处理，用户装十几个模组就会看到
+                // 一堆「缺少前置」的红字，其中大部分根本不影响运行 —— 这就是噪音的来源。
+                // 现在只有 depends 里的条目才算 Required。
                 if (root.TryGetProperty("depends", out var deps) && deps.ValueKind == JsonValueKind.Object)
                 {
                     foreach (var p in deps.EnumerateObject())
                     {
-                        if (!p.Name.Equals("minecraft", StringComparison.OrdinalIgnoreCase)
-                            && !p.Name.Equals("java", StringComparison.OrdinalIgnoreCase)
-                            && !p.Name.Equals("fabricloader", StringComparison.OrdinalIgnoreCase))
+                        if (IsBuiltinDependency(p.Name))
                         {
-                            meta.Required.Add(p.Name);
+                            // minecraft / java 仍要读出来做版本判断
+                            if (p.Name.Equals("minecraft", StringComparison.OrdinalIgnoreCase)
+                                && p.Value.ValueKind == JsonValueKind.String)
+                                meta.McVersion = CleanVersionConstraint(p.Value.GetString());
+                            if (p.Name.Equals("java", StringComparison.OrdinalIgnoreCase)
+                                && p.Value.ValueKind == JsonValueKind.String)
+                                meta.JavaVersion = p.Value.GetString();
+                            continue;
                         }
-                        if (p.Name.Equals("minecraft", StringComparison.OrdinalIgnoreCase)
-                            && p.Value.ValueKind == JsonValueKind.String)
-                        {
-                            meta.McVersion = CleanVersionConstraint(p.Value.GetString());
-                        }
-                        if (p.Name.Equals("java", StringComparison.OrdinalIgnoreCase)
-                            && p.Value.ValueKind == JsonValueKind.String)
-                        {
-                            meta.JavaVersion = p.Value.GetString();
-                        }
+                        meta.Required.Add(p.Name);
                     }
+                }
+
+                // recommends / suggests 记到 Optional，仅供将来做「可选增强」提示，当前不报警
+                foreach (var key in new[] { "recommends", "suggests" })
+                {
+                    if (!root.TryGetProperty(key, out var opt) || opt.ValueKind != JsonValueKind.Object) continue;
+                    foreach (var p in opt.EnumerateObject())
+                        if (!IsBuiltinDependency(p.Name)) meta.Optional.Add(p.Name);
                 }
                 return meta;
             }
@@ -262,21 +282,25 @@ public sealed class ModHealth
                 };
                 if (meta.Name.Length == 0) meta.Name = meta.Id;
 
-                // depends 在 [[dependencies.<modid>]] 段落里，这里做宽松提取：
-                // 收集所有 modId = "xxx" 且 mandatory = true 的段落
-                foreach (var line in text.Split('\n'))
+                // ---- Forge / NeoForge 依赖 ----
+                // [[dependencies.<modid>]] 段落里每条依赖都有 mandatory 字段：
+                //   mandatory = true   缺了会崩，必须提醒
+                //   mandatory = false  缺了只是少功能，不报警
+                // 解析方式：按段落切分，遇到 modId 记下 id，再找同段落里的 mandatory。
+                foreach (var block in SplitTomlDependencyBlocks(text))
                 {
-                    var t = line.Trim();
-                    if (!t.StartsWith("modId", StringComparison.OrdinalIgnoreCase)) continue;
-                    var v = StripQuotes(t.Split('=', 2).Last());
-                    if (v.Length > 0
-                        && !v.Equals("minecraft", StringComparison.OrdinalIgnoreCase)
-                        && !v.Equals("forge", StringComparison.OrdinalIgnoreCase)
-                        && !v.Equals("neoforge", StringComparison.OrdinalIgnoreCase)
-                        && !v.Equals(meta.Id, StringComparison.OrdinalIgnoreCase))
+                    var depId = TomlValue(block, "modId");
+                    if (string.IsNullOrWhiteSpace(depId)) continue;
+                    if (IsBuiltinDependency(depId) || depId.Equals(meta.Id, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    var mandatoryText = TomlValue(block, "mandatory");
+                    // 没写 mandatory 时按 Forge 默认值 true 处理
+                    var mandatory = !mandatoryText.Equals("false", StringComparison.OrdinalIgnoreCase);
+                    if (mandatory)
                     {
-                        if (!meta.Required.Contains(v)) meta.Required.Add(v);
+                        if (!meta.Required.Contains(depId)) meta.Required.Add(depId);
                     }
+                    else if (!meta.Optional.Contains(depId)) meta.Optional.Add(depId);
                 }
                 return meta;
             }
@@ -300,8 +324,56 @@ public sealed class ModHealth
         return m.Success ? m.Value : s;
     }
 
+    /// <summary>
+    /// 加载器 / 运行时自带的 id，不是「前置模组」，不该报警。
+    /// </summary>
+    private static bool IsBuiltinDependency(string id) =>
+        id.Equals("minecraft", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("java", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("fabricloader", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("fabric-loader", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("fabric", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("quilt_loader", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("quilt-loader", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("quilt", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("forge", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("neoforge", StringComparison.OrdinalIgnoreCase);
+
     private static string Str(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+
+    /// <summary>
+    /// 把 mods.toml 拆成 [[dependencies.*]] 段落列表，便于逐段读 modId / mandatory。
+    /// 只做行级切分，不引 TOML 库 —— 依赖块的结构非常固定，够用。
+    /// </summary>
+    private static List<string> SplitTomlDependencyBlocks(string text)
+    {
+        var blocks = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var inBlock = false;
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("[[dependencies", StringComparison.OrdinalIgnoreCase))
+            {
+                if (inBlock && current.Length > 0) blocks.Add(current.ToString());
+                current.Clear();
+                inBlock = true;
+                continue;
+            }
+            // 遇到下一个顶层段落就结束当前依赖块
+            if (inBlock && line.StartsWith("[[", StringComparison.Ordinal))
+            {
+                blocks.Add(current.ToString());
+                current.Clear();
+                inBlock = false;
+                continue;
+            }
+            if (inBlock) current.AppendLine(raw);
+        }
+        if (inBlock && current.Length > 0) blocks.Add(current.ToString());
+        return blocks;
+    }
 
     private static string TomlValue(string text, string key)
     {

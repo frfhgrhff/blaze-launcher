@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -89,6 +89,8 @@ public sealed class SeedMapPage : PageBase
 
     private readonly List<ToggleButton> _dimButtons = new();
     private readonly StackPanel _legend = new() { Spacing = 4 };
+    /// <summary>版本超出 cubiomes 支持范围时的警告文案（null = 无警告）。</summary>
+    private string? _versionWarning;
     private readonly TextBlock _status = new() { FontSize = 11, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap };
 
     private readonly Image _image = new() { Stretch = Stretch.Uniform };
@@ -566,7 +568,9 @@ public sealed class SeedMapPage : PageBase
         // 没有存档时按实例版本设定生成器，别让用户对着 1.21 的表看 1.8 的世界
         if (_worlds.Count == 0)
         {
-            var idx = FindMcIndex(SeedMapNative.ResolveVersion(instance.VersionId));
+            var (ver, exceeded, warn) = SeedMapNative.ResolveVersionWithWarning(instance.VersionId);
+            _versionWarning = exceeded ? warn : null;
+            var idx = FindMcIndex(ver);
             if (idx >= 0 && _versionBox.SelectedIndex != idx) _versionBox.SelectedIndex = idx;
         }
     }
@@ -578,7 +582,9 @@ public sealed class SeedMapPage : PageBase
         _seed = world.Seed;
         _seedBox.Text = world.Seed.ToString();
 
-        var idx = FindMcIndex(SeedMapNative.ResolveVersion(world.Version));
+        var (wver, wexc, wwarn) = SeedMapNative.ResolveVersionWithWarning(world.Version);
+        _versionWarning = wexc ? wwarn : null;
+        var idx = FindMcIndex(wver);
         if (idx >= 0) _versionBox.SelectedIndex = idx;
 
         ResetCenter();
@@ -674,6 +680,11 @@ public sealed class SeedMapPage : PageBase
             UpdateLegend();
             UpdateCoordReadout(_centerX, _centerZ);
 
+            // 版本超出 cubiomes 支持范围时，把「这是近似结果」说清楚 ——
+            // 否则用户会以为地图不准是启动器的 bug。
+            if (!string.IsNullOrWhiteSpace(_versionWarning))
+                _status.Text = "⚠ " + _versionWarning;
+            else
             _status.Text = result.structs.Count > 0
                 ? $"视野内 {result.structs.Count} 个结构 · {Cells}×{Cells} 格"
                 : $"{Cells}×{Cells} 格（这个范围没有标记的结构）";

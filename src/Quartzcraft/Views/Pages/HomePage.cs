@@ -25,13 +25,12 @@ public sealed class HomePage : PageBase
     private readonly StackPanel _content = new() { Spacing = 16, HorizontalAlignment = HorizontalAlignment.Stretch };
 
     private readonly StackPanel _headerHost = new();
-    private readonly StackPanel _recentHost = new();
+    private readonly HomePinnedPanel _pinnedPanel;   // 固定世界/服务器/实例
     /// <summary>启动结果卡片（失败 / 取消）的固定位置：刷新首页时只重建内容，不重建容器。</summary>
     private readonly StackPanel _bannerHost = new() { Spacing = 10 };
-    private readonly StackPanel _healthHost = new();
     private readonly StackPanel _statsHost = new();
     private readonly StackPanel _calendarHost = new();
-    private readonly HomeRecentPanel _recentPanel;
+    // （日历仍在下方单独显示）
     private readonly HomeCalendarPanel _calendarPanel;
     private McInstance? _selected;
     private LaunchOutcome? _lastOutcome;
@@ -47,19 +46,19 @@ public sealed class HomePage : PageBase
 
     public HomePage(AppServices app, MainWindow shell) : base(app, shell)
     {
-        _recentPanel = new HomeRecentPanel(app, shell, () => _ = ReloadAsync());
+        _pinnedPanel = new HomePinnedPanel(app, shell);
         _calendarPanel = new HomeCalendarPanel(app);
 
         // 顺序固定：标题 → 最近游玩（钉在首页顶部）→ 启动失败卡片 → 实例大卡 → 其余区块。
         // 最近游玩用常驻宿主，刷新只重建宿主内部，所以不会被其它区块挤走。
-        _recentHost.Children.Add(_recentPanel);
+
         _calendarHost.Children.Add(_calendarPanel);
 
         _content.Children.Add(_headerHost);
-        _content.Children.Add(_recentHost);
+        _content.Children.Add(_pinnedPanel);
         _content.Children.Add(_bannerHost);
-        _content.Children.Add(_healthHost);
-        _content.Children.Add(_statsHost);
+
+
         _content.Children.Add(_calendarHost);
 
         // 根节点就是滚动容器：内容再长也只在自己这一栏里滚，不会挤压左右两栏。
@@ -178,14 +177,14 @@ public sealed class HomePage : PageBase
             _headerHost.Children.Add(BuildHeader());
 
             // 最近游玩常驻顶部：只刷新内容，位置永远在标题下方第一块。
-            _recentPanel.Refresh();
+            _pinnedPanel.Refresh();
 
 
-            _healthHost.Children.Clear();
-            if (App.FirstRun.Problems.Count > 0) _healthHost.Children.Add(BuildHealthCard());
+            // health / stats 区块已从首页移除（首页只留固定世界/服务器/实例 + 日历）
 
-            _statsHost.Children.Clear();
-            _statsHost.Children.Add(BuildStats(instances));
+
+
+
 
 
             // 游戏日历按 PlayLog 的真实记录重建（当月热力图 + 当天明细）。

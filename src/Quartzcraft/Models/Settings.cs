@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -56,7 +56,7 @@ public sealed class Settings
 
     // 外观 / 壁纸
     /// <summary>布局等比缩放：最大化后整个界面按比例放大，元素比例一丝不变。</summary>
-    public bool LayoutScale { get; set; } = true;
+    public bool LayoutScale { get; set; } = false;   // 默认关：整窗等比缩放会让拖动窗口时界面不停跳大小
     /// <summary>自定义背景图路径（空则用纯色）。</summary>
     public string? BackgroundPath { get; set; }
     /// <summary>背景模糊半径（0 表示不模糊）。</summary>
@@ -136,43 +136,17 @@ public sealed class Settings
         }
         if (s.GameDirs.Count == 0)
         {
-            // 先把「用户已经装了版本、而且确实写得进去」的目录收进来，这样升级过来的
-            // 用户不会突然看到空实例库；再把便携目录补在末尾，作为永远可用的兜底。
-            var found = new List<string>();
-            foreach (var dir in Paths.DefaultGameDirs())
-            {
-                try
-                {
-                    if (!Directory.Exists(dir)) continue;
-                    var versionsDir = Path.Combine(dir, "versions");
-                    var hasVersions = Directory.Exists(versionsDir) && Directory.EnumerateDirectories(versionsDir).Any();
-                    if (!hasVersions && !File.Exists(Path.Combine(dir, "launcher_profiles.json"))) continue;
-                    if (!Paths.CanWrite(dir)) continue;
-                    if (!found.Contains(dir)) found.Add(dir);
-                }
-                catch { }
-            }
-
-            // 标准位置没找到，就去各盘符翻一遍——很多人的 .minecraft 放在 D 盘某个文件夹里
-            if (found.Count == 0)
-            {
-                try
-                {
-                    foreach (var dir in Paths.ScanDrivesForMinecraft().Take(6))
-                    {
-                        if (!Paths.CanWrite(dir)) continue;
-                        if (!found.Contains(dir)) found.Add(dir);
-                    }
-                }
-                catch { }
-            }
-
+            // 默认只加「便携游戏目录」（exe 同级的 .minecraft），不再自动扫 %APPDATA% 或全盘。
+            //
+            // 之前会自动把 %APPDATA%\.minecraft 和其它带 versions 的目录收进来，
+            // 用户打开启动器就看到一堆自己没在本启动器里建过的版本（甚至别的启动器的残留），
+            // 误以为是「示例版本」。启动器不该替用户决定用哪个游戏目录。
+            //
+            // 需要别的目录，到「实例库 → 添加游戏目录」手动加一次即可，加了就会记住。
             var portable = Paths.PortableGameDir;
             Paths.EnsureDir(portable);
-            if (!found.Any(d => string.Equals(d.TrimEnd('\\'), portable.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
-                found.Add(portable);
+            s.GameDirs.Add(portable);
 
-            s.GameDirs.AddRange(found);
         }
         return s;
     }
