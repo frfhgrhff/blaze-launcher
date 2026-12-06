@@ -1,0 +1,22 @@
+{
+  "name": "blaze-pack-editor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Blaze Launcher 整合包清单编辑器（在浏览器里编辑 modlist / manifest，导出可直接被启动器识别的格式）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vue-tsc": "^2.2.0"
+  }
+}

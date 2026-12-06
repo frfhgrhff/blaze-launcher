@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private NavKey _current = NavKey.Home;
     private bool _initialized;
     private StackPanel? _navPanel;
+    private ScrollViewer? _navScroll;
     private Border? _navIndicator;
     private ContentControl? _host;
     private ContentControl? _prev;
@@ -54,6 +55,7 @@ public partial class MainWindow : Window
         if (this.FindControl<TextBlock>("SideVersion") is { } version)
             version.Text = "v" + Ui.AppVersion;
         _navPanel = this.FindControl<StackPanel>("NavPanel");
+        _navScroll = this.FindControl<ScrollViewer>("NavScroll");
         _navIndicator = this.FindControl<Border>("NavIndicator");
         _host = this.FindControl<ContentControl>("PageHost");
         _prev = this.FindControl<ContentControl>("PagePrev");
@@ -430,7 +432,6 @@ public partial class MainWindow : Window
     {
         new(NavKey.Home, "首页", Ico.Home),
         new(NavKey.Instances, "实例库", Ico.Library),
-        new(NavKey.InstallVersion, "安装版本", Ico.Install, Action: true),
         new(NavKey.Download, "资源下载", Ico.Download),
         new(NavKey.SeedMap, "种子地图", Ico.SeedMap),
         new(NavKey.ChunkEditor, "区块编辑", Ico.Layers),
@@ -596,7 +597,7 @@ public partial class MainWindow : Window
     private void MoveIndicator(bool animate = true)
     {
         if (_navIndicator is null || _navPanel is null) return;
-        var visibleNav = NavItems.Where(n => !n.Action && VisibleInEdition(n.Key)).ToArray();
+        var visibleNav = NavItems.Where(n => VisibleInEdition(n.Key)).ToArray();
         var index = Array.FindIndex(visibleNav, n => n.Key == _current);
         if (index < 0)
         {
@@ -605,18 +606,34 @@ public partial class MainWindow : Window
         }
         _navIndicator.Opacity = 1;
 
-        // 用按钮的真实位置算，而不是「34 高 + 4 间距」这种写死的步长：
-        // 只要以后有人调整 rail 尺寸、间距或给某一项加个角标，写死的步长就会让圆圈
-        // 越往下偏得越多（用户看到的「圆圈歪了」就是这么来的）。
+        // 用「按 Tag 找按钮」而不是「按下标去取」：
+        // visibleNav 的下标和 _navPanel.Children 的下标曾是两套编号，
+        // 只要有一个非页面项混进 NavPanel 两套就错开，圆圈会套到上一格。
+        // 现在按 NavKey 精确定位，列表里有什么都不会错位。
+        //
+        // 参照系用 NavPanel 而不是 NavHost：指示器和按钮现在同在 ScrollViewer 的内容里，
+        // 用同为内容子级的 NavPanel 做参考，滚动时两者一起移动，不会脱节。
         var target = 0.0;
-        var buttons = _navPanel.Children.OfType<Button>().ToList();
-        if (index < buttons.Count)
+        var button = _navPanel.Children.OfType<Button>().FirstOrDefault(b => b.Tag is NavKey k && k == _current);
+        if (button is not null)
         {
-            var host = this.FindControl<Grid>("NavHost");
-            if (host is not null && buttons[index].TranslatePoint(new Avalonia.Point(0, 0), host) is { } p)
-                target = p.Y + (buttons[index].Bounds.Height - IndicatorSize) / 2;
+            if (button.TranslatePoint(new Avalonia.Point(0, 0), _navPanel) is { } p)
+                target = p.Y + (button.Bounds.Height - IndicatorSize) / 2;
             else
-                target = buttons[index].Bounds.Y + (buttons[index].Bounds.Height - IndicatorSize) / 2;
+                target = button.Bounds.Y + (button.Bounds.Height - IndicatorSize) / 2;
+        }
+
+        // 选中项自动滚入可视区：导航项比窗口高时，点到底部页面要能看见选中状态
+        if (button is not null && _navScroll is not null && _navPanel.Bounds.Height > 0)
+        {
+            var itemTop = button.Bounds.Y;
+            var itemBottom = itemTop + button.Bounds.Height;
+            var viewTop = _navScroll.Offset.Y;
+            var viewBottom = viewTop + _navScroll.Viewport.Height;
+            if (itemTop < viewTop)
+                _navScroll.Offset = _navScroll.Offset.WithY(itemTop);
+            else if (itemBottom > viewBottom)
+                _navScroll.Offset = _navScroll.Offset.WithY(itemBottom - _navScroll.Viewport.Height);
         }
         var start = _navIndicator.Margin.Top;
 
@@ -1498,20 +1515,41 @@ public partial class MainWindow : Window
             Background = Brushes.Transparent,
         };
 
-        // 每条新闻前面一枚小图标：快照/发布用方块，其它用文章类图标。
-        // 只有文字时右栏像一堵墙，加了图标后每一类内容一眼能分出来。
-        var badge = new Border
+        // 缩略图：每条新闻都有自己的官方海报（newsPageImage），直接拿来当图标。
+        // 海报还没下完 / 取不到时先显示分类小图标，下好后再替换，不会闪成空白。
+        var thumb = new Border
         {
-            Width = 20,
-            Height = 20,
-            CornerRadius = new CornerRadius(6),
+            Width = 46,
+            Height = 46,
+            CornerRadius = new CornerRadius(7),
             Background = Ui.Res("AccentBrushSoft"),
             VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(0, 2, 8, 0),
-            Child = Ui.Icon(NewsIcon(item), 12, "AccentBrush"),
+            Margin = new Thickness(0, 2, 10, 0),
+            ClipToBounds = true,
+            Child = Ui.Icon(NewsIcon(item), 15, "AccentBrush"),
         };
+
+        if (!string.IsNullOrWhiteSpace(item.ImageUrl))
+        {
+            var url = item.ImageUrl!;
+            _ = Task.Run(async () =>
+            {
+                var bmp = await NewsThumb.GetAsync(url);
+                if (bmp is null) return;
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    thumb.Background = Brushes.Transparent;
+                    thumb.Child = new Image
+                    {
+                        Source = bmp,
+                        Stretch = Stretch.UniformToFill,
+                    };
+                });
+            });
+        }
+
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
-        body.Children.Add(badge);
+        body.Children.Add(thumb);
         Grid.SetColumn(stack, 1);
         body.Children.Add(stack);
         row.Child = body;
@@ -1528,16 +1566,39 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------ 右栏：账号
 
-    /// <summary>新闻分类 → 图标。快照/版本类用命令方块，其余用星火/礼盒，避免一整列全是文字。</summary>
+    /// <summary>
+    /// 新闻分类 → 图标。
+    ///
+    /// 原来只分了「版本 / 商城 / 活动 / 其它」四类，而且判断顺序有问题：
+    /// 标题里出现 "release" 的商城新闻也会被判成版本类。现在按更具体的分类词
+    /// 逐个匹配，并给每一类配一个一眼能区分的图标，避免右栏一整列看起来一样。
+    /// </summary>
     private static string NewsIcon(NewsItem item)
     {
         var text = (item.Category + " " + item.Title).ToLowerInvariant();
-        if (text.Contains("snapshot") || text.Contains("快照") || text.Contains("pre-release") || text.Contains("release"))
-            return Ico.Cube;
-        if (text.Contains("marketplace") || text.Contains("商城") || text.Contains("store"))
+
+        // 商城 / 市场（先判，避免被 release 之类误吃）
+        if (text.Contains("marketplace") || text.Contains("商城") || text.Contains("store") || text.Contains("market"))
             return Ico.Cart;
-        if (text.Contains("event") || text.Contains("活动"))
+        // 快照 / 预发布 / 正式版
+        if (text.Contains("snapshot") || text.Contains("快照") || text.Contains("pre-release") || text.Contains("prerelease")
+            || text.Contains("release") || text.Contains("发布"))
+            return Ico.Cube;
+        // 版本更新 / 补丁
+        if (text.Contains("update") || text.Contains("patch") || text.Contains("更新") || text.Contains("修复"))
+            return Ico.Refresh;
+        // 活动 / 赛事
+        if (text.Contains("event") || text.Contains("活动") || text.Contains("festival") || text.Contains("节日"))
             return Ico.Sparkle;
+        // 影视 / 联名 / 新内容
+        if (text.Contains("movie") || text.Contains("film") || text.Contains("影视") || text.Contains("电影"))
+            return Ico.Camera;
+        // 安全 / 账号
+        if (text.Contains("security") || text.Contains("account") || text.Contains("安全") || text.Contains("账号"))
+            return Ico.Shield;
+        // 官方公告
+        if (text.Contains("announce") || text.Contains("公告") || text.Contains("news"))
+            return Ico.Bell;
         return Ico.Package;
     }
 
@@ -1906,6 +1967,15 @@ public partial class MainWindow : Window
             if (_host?.Content is PageBase page) await page.LoadAsync();
         }
     }
+
+    /// <summary>
+    /// 左栏底部的「安装版本」按钮。
+    ///
+    /// 它以前是 NavItems 里的一个 Action 项，混在导航列表中间：
+    /// 既占了选中指示器的一格（导致圆圈套错位置），语义上也不算一个「页面」。
+    /// 现在单独放在底部，点击后直接打开安装对话框。
+    /// </summary>
+    internal void OnInstallVersionClick(object? sender, RoutedEventArgs e) => OnAddGame(sender, e);
 
     /// <summary>侧边栏加号：直接安装 / 导入版本（版本粒度，可复制或引用原位置）。</summary>
     public async void OnAddGame(object? sender, RoutedEventArgs e)

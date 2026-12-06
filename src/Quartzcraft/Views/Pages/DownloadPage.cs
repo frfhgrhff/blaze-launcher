@@ -132,20 +132,22 @@ public sealed class DownloadPage : PageBase
 
         var headerActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 0 };
 
-        // BBSMC（汉化包 / 整合包）没有公开搜索 API，这里给一个明确的跳转入口，
-        // 不在列表里伪造数据。
+        // BBSMC（BBSMC.net，中文资源社区）。
+        // 它没有公开的 JSON 搜索 API，所以做两种用法：
+        //   · 直接打开站点浏览；
+        //   · 用当前搜索框的中文词去 BBSMC 查（中文名 → 详情页），
+        //     找到就打开对应的资源页，下载仍在官网完成（尊重站点登录与防盗链）。
         var bbsmc = new Button
         {
             Classes = { "ghost" },
             Padding = new Thickness(13, 7),
             Margin = new Thickness(0, 0, 8, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Content = HeaderIconText(Ico.External, "BBSMC 汉化"),
+            Content = HeaderIconText(Ico.External, "BBSMC"),
         };
-        ToolTip.SetTip(bbsmc, "打开 BBSMC（整合包汉化 / 资源）");
-        bbsmc.Click += (_, _) => global::Quartzcraft.App.OpenUrl("https://bbsmc.net/");
+        ToolTip.SetTip(bbsmc, "在 BBSMC 中文社区里找同名资源（有搜索词时直接搜）");
+        bbsmc.Click += async (_, _) => await OpenBbsmcAsync();
         headerActions.Children.Add(bbsmc);
-
         headerActions.Children.Add(_cartButton);
         headerActions.Children.Add(linkToggle);
         Grid.SetColumn(headerActions, 1);
@@ -959,6 +961,72 @@ public sealed class DownloadPage : PageBase
         return grid;
     }
 
+/// <summary>
+    /// 用当前搜索框的词去 BBSMC 找资源。
+    ///
+    /// 中文词先经 ChineseSearch 换成英文 slug（BBSMC 的 URL 用英文 slug），
+    /// 再抓详情页拿中文标题。找到就打开对应页面，找不到就打开站内列表页。
+    /// 下载仍在官网完成——尊重站点的登录与防盗链，也避免装到来路不明的 jar。
+    /// </summary>
+    private async Task OpenBbsmcAsync()
+    {
+        var keyword = (_search.Text ?? "").Trim();
+        if (keyword.Length == 0)
+        {
+            global::Quartzcraft.App.OpenUrl("https://bbsmc.net/mods");
+            return;
+        }
+
+        try
+        {
+            // 中文 → 英文 slug 候选
+            var terms = new List<string> { keyword };
+            if (ChineseSearch.ContainsChinese(keyword))
+            {
+                foreach (var (english, _) in ChineseSearch.TranslateByDictionary(keyword))
+                    terms.Add(english.Split(' ')[0]);
+                foreach (var part in keyword.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    terms.Add(part);
+            }
+
+            foreach (var term in terms.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var slug = term.ToLowerInvariant().Replace(" ", "-");
+                if (slug.Length == 0) continue;
+                var item = await App.Bbsmc.GetAsync(slug, "mod");
+                if (item is not null
+                    && item.Title.Length > 0
+                    && !item.Title.Equals(slug, StringComparison.OrdinalIgnoreCase))
+                {
+                    Toast.Show(Shell, $"已打开 BBSMC：{item.Title}", ToastKind.Success);
+                    BbsmcService.OpenPage(item);
+                    return;
+                }
+            }
+
+            // 没直连命中 → 用中文标题在列表里模糊找
+            if (ChineseSearch.ContainsChinese(keyword))
+            {
+                var found = await App.Bbsmc.FindByChineseAsync(keyword);
+                if (found is not null)
+                {
+                    Toast.Show(Shell, $"已打开 BBSMC：{found.Title}", ToastKind.Success);
+                    BbsmcService.OpenPage(found);
+                    return;
+                }
+            }
+
+            // 都没有 → 打开模组列表页
+            global::Quartzcraft.App.OpenUrl("https://bbsmc.net/mods");
+            Toast.Show(Shell, "BBSMC 里没找到同名资源，已打开模组列表页", ToastKind.Info);
+        }
+        catch (Exception ex)
+        {
+            Quartzcraft.Core.Log.Warn("BBSMC", "打开失败：" + ex.Message);
+            Toast.Show(Shell, "打开 BBSMC 失败：" + ex.Message, ToastKind.Error);
+        }
+    }
+
     private async Task<List<Entry>> FetchAsync(string keyword, int offset, int limit, CancellationToken ct)
     {
         var target = Target;
@@ -970,18 +1038,42 @@ public sealed class DownloadPage : PageBase
         var filterVersion = _onlyCompatible && !string.IsNullOrEmpty(gameVersion) ? gameVersion : null;
         var filterLoader = _onlyCompatible ? loader : null;
 
+        // 中文关键字处理：Modrinth / CurseForge 只认英文，直接查「钠」一条都搜不到。
+        // ChineseSearch 先试原文，再用内置词典 / AI 翻译把关键字改写成英文。
+        // 只在第一页改写（后面的页沿用同一个已改写词，否则每页都可能翻出不同的词）。
+        var query = keyword;
+        if (offset == 0 && ChineseSearch.ContainsChinese(keyword))
+        {
+            var outcome = await ChineseSearch.SearchAsync(
+                keyword,
+                (q, c) => App.Modrinth.SearchAsync(q, _kind.Key, filterLoader, filterVersion, limit, 0, _sort, c),
+                ResourceTranslate.For(App),
+                ct);
+
+            if (outcome.Hits.Count > 0 && !outcome.Rewritten)
+                return outcome.Hits.Select(h => ToEntry(h, target)).ToList();   // 原文直接命中
+
+            if (outcome.Rewritten && !string.IsNullOrEmpty(outcome.EffectiveQuery))
+                query = outcome.EffectiveQuery.Split(" / ")[0].Trim();          // 用改写后的英文查
+
+            _lastChineseNote = outcome.QueryNote;
+        }
+
         if (!_kind.CurseForge)
         {
-            var hits = await App.Modrinth.SearchAsync(keyword, _kind.Key, filterLoader, filterVersion, limit, offset, _sort, ct);
+            var hits = await App.Modrinth.SearchAsync(query, _kind.Key, filterLoader, filterVersion, limit, offset, _sort, ct);
             return hits.Select(h => ToEntry(h, target)).ToList();
         }
 
         // 地图 / 投影在 CurseForge 上基本不标游戏版本，带上版本过滤会一条都搜不到
         var cfVersion = _kind.Key is "world" or "schematic" ? null : filterVersion;
-        var cfHits = await App.CurseForge.SearchAsync(keyword, _kind.Key, cfVersion, limit, offset, _sort, filterLoader, null, ct);
+        var cfHits = await App.CurseForge.SearchAsync(query, _kind.Key, cfVersion, limit, offset, _sort, filterLoader, null, ct);
         return cfHits.Select(h => new Entry("curseforge", h.Id.ToString(), "", h.Title, h.Author,
             h.Description, h.IconUrl, h.Downloads, _kind.Key)).ToList();
     }
+
+    /// <summary>上一次中文搜索的说明（「已译为 sodium」这类），显示在状态栏。</summary>
+    private string? _lastChineseNote;
 
     /// <summary>把 Modrinth 的搜索命中转成列表行，并算出「不兼容 + 原因」。</summary>
     private Entry ToEntry(ModrinthService.Hit h, ResourceTarget? target)

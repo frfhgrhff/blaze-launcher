@@ -145,6 +145,28 @@ dotnet build Quartzcraft.sln -c Release
 - 可选接入 OpenAI 兼容大模型：Pollinations（免 Key）、OpenRouter、Gemini、Groq、Ollama、LM Studio、自定义接口
 - 助手设置里可测试连通性；聊天记录持久化
 
+### 中文资源与互转
+
+- **中文关键字搜索**：Modrinth / CurseForge 只认英文，用「钠」「小地图」搜不到东西。
+  启动器内置常见模组的中英对照词典，命中就直接用英文查；没命中时可用你自己配置的
+  AI 翻译兜底。结果全部来自接口真实返回，不伪造。
+- **BBSMC.net 资源入口**：接入中文资源社区 [BBSMC.net](https://bbsmc.net)（不是早已关停的 MCBBS）。
+  用当前搜索词可直接跳到对应资源页；下载仍在官网完成，尊重站点的登录与防盗链。
+- **投影蓝图库**：投影页可一键打开 [MCS 蓝图站](https://www.mcschematic.top/topics/litematica-blueprints)
+  浏览 Litematica 蓝图；站点提供公开 JSON API，后续可做站内列表。
+- **Java / 基岩存档互转**：迁移世界种子与生成设置。
+  ⚠ 两种存档格式完全不同，**不存在无损转换**；建筑、红石、容器、实体无法迁移，
+  导入后由游戏按种子重新生成地形。原始存档不会被修改。
+
+### 界面细节
+
+- 侧边栏可滚轮滚动，选中项自动滑入可视区；「安装版本」是动作按钮，固定在底部不参与选中态
+- 实例库分两级：进入先是实例总览，点具体实例才进管理页
+- 版本图标使用 Minecraft Wiki 官方等轴测渲染图（草方块＝纯原版、金块＝愚人节、
+  命令方块＝快照、原石块＝远古版）；装了加载器的实例额外叠加加载器徽标
+- 右侧新闻使用每条新闻的**官方海报图**作缩略图
+- 文件编辑器：语法高亮覆盖 Rust / Vue / CSS / TypeScript 等，文件树带语言徽标
+
 ### 其他
 
 - 投影预览（3D 体素渲染 + `.schem` 导出 / 编辑）
@@ -167,6 +189,25 @@ dotnet build Quartzcraft.sln -c Release
 | RCON | 自写 Source RCON 客户端 |
 
 第三方 NuGet 依赖见 `src/Quartzcraft/Quartzcraft.csproj`。
+
+### 辅助工具（其它语言）
+
+启动器主体是 C#；仓库里另有几个独立小工具，各自用最合适的语言写，
+它们不参与 exe 构建，只服务于开发与发布流程：
+
+| 目录 | 语言 | 作用 |
+| --- | --- | --- |
+| `tools/qc-hash` | Rust | 批量校验资源哈希（sha1 / sha256）。发布前校验整个 `libraries/` + `assets/` 目录时，多线程 + 流式读取比在启动器进程里算快得多。用法见该目录注释。 |
+| `web/pack-editor` | Vue + TypeScript + CSS | 整合包清单编辑器。在浏览器里编辑 / 校验 / 互转 Modrinth、CurseForge、Quartzcraft 三种清单格式，导出后可直接导入启动器。 |
+
+```bash
+# Rust 哈希工具
+cd tools/qc-hash && cargo build --release
+./target/release/qc-hash --verify hashes.txt
+
+# 前端清单编辑器
+cd web/pack-editor && npm install && npm run dev
+```
 
 ---
 

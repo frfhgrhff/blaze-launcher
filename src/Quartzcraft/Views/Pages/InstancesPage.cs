@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -30,6 +30,13 @@ public sealed class InstancesPage : PageBase
     private readonly ScrollViewer _detailScroll;
     private Control? _emptyView;
 
+    // 两级视图：总览（实例网格） / 管理（详情）
+    private bool _inManageView;
+    private ScrollViewer? _listScroll;
+    private Control? _detailHost;
+    private Control? _overviewGrid;
+    private readonly StackPanel _overviewPanel = new() { Spacing = 14 };
+
     private static readonly (string Title, string Icon)[] Tabs =
     {
         ("概览", Ico.Cube), ("世界", Ico.Globe), ("资源包", Ico.Layers), ("光影", Ico.Sparkle),
@@ -52,14 +59,28 @@ public sealed class InstancesPage : PageBase
 
     public InstancesPage(AppServices app, MainWindow shell) : base(app, shell)
     {
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("352,*") };
+        // 外层：总览 / 管理 两种视图叠在同一格，用可见性切换
+        var root = new Grid();
 
-        var listScroll = new ScrollViewer { Content = _listPanel, Padding = new Thickness(24, 4, 12, 24) };
+        // ---------- 总览视图：只有一个实例网格 ----------
+        _overviewGrid = new ScrollViewer
+        {
+            Content = _overviewPanel,
+            Padding = new Thickness(28, 8, 28, 28),
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+        };
+        root.Children.Add(_overviewGrid);
+
+        // ---------- 管理视图：左窄栏切换实例 + 右侧详情 ----------
+        var manage = new Grid { ColumnDefinitions = new ColumnDefinitions("236,*") };
+
+        _listScroll = new ScrollViewer { Content = _listPanel, Padding = new Thickness(16, 4, 8, 20) };
         var left = new Grid { RowDefinitions = new RowDefinitions("Auto,*") };
         left.Children.Add(BuildLeftHeader());
-        Grid.SetRow(listScroll, 1);
-        left.Children.Add(listScroll);
-        root.Children.Add(left);
+        Grid.SetRow(_listScroll, 1);
+        left.Children.Add(_listScroll);
+        manage.Children.Add(left);
 
         var detailScroll = new ScrollViewer { Content = _detailContent, Padding = new Thickness(4) };
         _detailScroll = detailScroll;
@@ -72,42 +93,105 @@ public sealed class InstancesPage : PageBase
             Child = _detailPanel,
         };
         Grid.SetColumn(right, 1);
-        root.Children.Add(right);
+        manage.Children.Add(right);
+        _detailHost = manage;
+        root.Children.Add(manage);
 
         Content = root;
         _search.TextChanged += (_, _) => _ = RenderListAsync();
+        ApplyViewMode();
+    }
+
+    /// <summary>
+    /// 当前是否处在「实例管理」视图（false = 实例库总览）。
+    ///
+    /// 用户反馈：实例库一进来就是左右分栏、右边直接摊开某实例的管理页，
+    /// 信息过载。现在改成两级：
+    ///   · 实例库 → 只有实例网格（卡片列表），一眼看全；
+    ///   · 点某个实例 → 才进入实例管理（左边列表收起为窄栏、右边是详情页）。
+    /// 这样「总览」和「管理」是两次明确的进入动作，不会一进来就迷路。
+    /// </summary>
+
+    /// <summary>进入实例管理视图。</summary>
+    private void EnterManageView(McInstance instance)
+    {
+        _inManageView = true;
+        _selected = instance;
+        App.Settings.SelectedInstance = instance.Name;
+        App.Settings.Save();
+        ApplyViewMode();
+        _ = RenderDetailAsync();
+    }
+
+    /// <summary>返回实例库总览。</summary>
+    private void ExitManageView()
+    {
+        _inManageView = false;
+        ApplyViewMode();
+    }
+
+    /// <summary>根据视图模式切换左右两栏的可见性。</summary>
+    private void ApplyViewMode()
+    {
+        if (_listScroll is null || _detailHost is null) return;
+        if (_inManageView)
+        {
+            // 管理视图：左栏收窄成实例切换条，右栏显示详情
+            _listScroll.Width = 236;
+            _listScroll.IsVisible = true;
+            _detailHost.IsVisible = true;
+            _overviewGrid.IsVisible = false;
+        }
+        else
+        {
+            // 总览视图：左栏隐藏，右侧整块给实例网格
+            _listScroll.IsVisible = false;
+            _detailHost.IsVisible = false;
+            _overviewGrid.IsVisible = true;
+        }
     }
 
     private Control BuildLeftHeader()
     {
-        var panel = new StackPanel { Spacing = 10, Margin = new Thickness(24, 8, 12, 10) };
+        var panel = new StackPanel { Spacing = 8, Margin = new Thickness(12, 6, 8, 8) };
+
+        // 返回实例库总览
+        var back = new Button
+        {
+            Classes = { "sm" },
+            Padding = new Thickness(8, 4),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Children =
+                {
+                    Ui.Icon(Ico.ChevronLeft, 12, "TextSecondaryBrush"),
+                    new TextBlock { Text = "实例库", FontSize = 11.5, Foreground = Ui.Res("TextSecondaryBrush") },
+                },
+            },
+        };
+        ToolTip.SetTip(back, "返回实例库总览");
+        back.Click += (_, _) => ExitManageView();
+        panel.Children.Add(back);
+
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
         var title = new StackPanel { Spacing = 2 };
-        title.Children.Add(new TextBlock { Text = "实例库", FontSize = 21, FontWeight = FontWeight.SemiBold });
+        title.Children.Add(new TextBlock { Text = "实例管理", FontSize = 16, FontWeight = FontWeight.SemiBold });
         row.Children.Add(title);
 
         var create = new Button
         {
-            Classes = { "primary" },
-            Padding = new Thickness(12, 8),
-            Margin = new Thickness(0, 0, 6, 0),
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                Children =
-                {
-                    Ui.Icon(Ico.Plus, 14, "TextPrimaryBrush"),
-                    new TextBlock { Text = "新建", FontSize = 12.5, FontWeight = FontWeight.Bold, Foreground = Brushes.White },
-                },
-            },
+            Classes = { "icon" },
+            Content = Ui.Icon(Ico.Plus, 16),
         };
         ToolTip.SetTip(create, "新建实例");
         create.Click += async (_, _) => await CreateInstanceAsync();
         Grid.SetColumn(create, 1);
         row.Children.Add(create);
 
-        var more = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.More, 18) };
+        var more = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.More, 16) };
         ToolTip.SetTip(more, "更多操作");
         more.Click += (_, _) => ShowMoreMenu(more);
         Grid.SetColumn(more, 2);
@@ -141,7 +225,11 @@ public sealed class InstancesPage : PageBase
 
     public override async Task LoadAsync()
     {
+        // 从侧边栏点「实例库」进来 → 先在总览（只看实例网格），
+        // 点具体实例才进管理页。这样不会一进来就被详情页的信息淹没。
+        _inManageView = false;
         await RefreshAsync();
+        ApplyViewMode();
     }
 
     public async Task RefreshAsync()
@@ -153,18 +241,23 @@ public sealed class InstancesPage : PageBase
         _selected ??= App.Instances.Instances.FirstOrDefault();
         _animateList = true;
         await RenderListAsync();
-        await RenderDetailAsync();
+        if (_inManageView) await RenderDetailAsync();
+        ApplyViewMode();
     }
 
+    /// <summary>从侧边栏 / 首页「实例管理」直接进入某个实例的管理页。</summary>
     public async Task OpenInstanceAsync(McInstance instance)
     {
         _selected = App.Instances.Find(instance.GameDir, instance.Name) ?? instance;
         _tabIndex = 0;
         _animateList = true;
+        _inManageView = true;
+        App.Settings.SelectedInstance = instance.Name;
+        App.Settings.Save();
         await RenderListAsync();
         await RenderDetailAsync();
+        ApplyViewMode();
     }
-
     public void RefreshConsole()
     {
         if (_tabIndex == 5) _ = RenderDetailAsync();
@@ -172,8 +265,201 @@ public sealed class InstancesPage : PageBase
 
     // ---------------------------------------------------------------- 列表
 
+
+    /// <summary>
+    /// 实例库总览：把每个实例摊成一张大卡片（图标 + 名称 + 版本 + 最近游玩 + 启动按钮）。
+    /// 点击卡片任意位置进入「实例管理」，点卡片上的「直接启动」则不进管理页直接开游戏。
+    /// </summary>
+    private void RenderOverview()
+    {
+        _overviewPanel.Children.Clear();
+
+        var keyword = _search.Text?.Trim() ?? "";
+        var all = App.Instances.Instances
+            .Where(i => string.IsNullOrEmpty(keyword)
+                        || i.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase)
+                        || (i.DisplayName ?? "").Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(i => App.Stats.Get(i).LastLaunch ?? DateTime.MinValue)
+            .ThenBy(i => i.DisplayName ?? i.Name, StringComparer.CurrentCulture)
+            .ToList();
+
+        // 标题行
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+        var titles = new StackPanel { Spacing = 2 };
+        titles.Children.Add(new TextBlock { Text = "实例库", FontSize = 22, FontWeight = FontWeight.SemiBold });
+        titles.Children.Add(new TextBlock
+        {
+            Text = all.Count == 0 ? "还没有实例，先新建一个" : $"共 {all.Count} 个实例 · 点卡片进入管理",
+            FontSize = 12, Foreground = Ui.Res("TextMutedBrush"),
+        });
+        header.Children.Add(titles);
+
+        var searchBox = new TextBox
+        {
+            Watermark = "搜索实例…",
+            MinHeight = 34,
+            Width = 200,
+            Text = keyword,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0),
+        };
+        searchBox.TextChanged += (_, _) =>
+        {
+            _search.Text = searchBox.Text;
+        };
+        Grid.SetColumn(searchBox, 1);
+        header.Children.Add(searchBox);
+
+        var create = Ui.Button("新建实例", b => { _ = CreateInstanceAsync(); }, accent: true, icon: Ui.Icon(Ico.Plus, 14, "TextPrimaryBrush"));
+        create.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(create, 2);
+        header.Children.Add(create);
+        _overviewPanel.Children.Add(header);
+
+        if (all.Count == 0)
+        {
+            _overviewPanel.Children.Add(Ui.Card(Ui.EmptyState(Ico.Library, "还没有实例",
+                "新建一个原版实例开始，下载器会自动补齐所有游戏文件。",
+                "新建实例", b => { _ = CreateInstanceAsync(); }), "16"));
+            return;
+        }
+
+        var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var instance in all) wrap.Children.Add(OverviewCard(instance));
+        _overviewPanel.Children.Add(wrap);
+    }
+
+    /// <summary>总览里的一张实例卡片。</summary>
+
+    /// <summary>加载器 → 徽标图片（沿用 Assets/icons 里已有的各加载器官网图标）。</summary>
+    private static Avalonia.Media.Imaging.Bitmap? LoaderBadge(IReadOnlyList<string> loaders)
+    {
+        foreach (var l in loaders)
+        {
+            var key = l.ToLowerInvariant();
+            var asset = key switch
+            {
+                var s when s.Contains("fabric") => "icons/fabric.png",
+                var s when s.Contains("quilt") => "icons/quilt.png",
+                var s when s.Contains("neoforge") => "icons/neoforge.png",
+                var s when s.Contains("forge") => "icons/forge.png",
+                _ => null,
+            };
+            if (asset is not null)
+            {
+                var img = Ui.Img(asset);
+                if (img is not null) return img;
+            }
+        }
+        return null;
+    }
+
+    private Control OverviewCard(McInstance instance)
+    {
+        var kind = Views.Controls.VersionIcons.ForInstance(instance.VersionId, instance.Type, instance.Loaders);
+        var stats = App.Stats.Get(instance);
+
+        var stack = new StackPanel { Spacing = 8 };
+
+        // 顶部：方块图标 +（有加载器时叠加加载器徽标）+ 名称 / 版本
+        var top = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+
+        // 方块图标 + 右下角加载器徽标：
+        // 草方块只代表「纯原版」；装了 Fabric/Forge 的实例在右下角叠一个加载器图标，
+        // 一眼就能区分「原版」和「模组版」，不用靠读文字。
+        var iconBox = new Grid { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Top };
+        iconBox.Children.Add(new Views.Controls.BlockIcon { Kind = kind, IconSize = 40 });
+        if (!string.IsNullOrWhiteSpace(instance.LoaderText) && instance.Loaders.Count > 0)
+        {
+            var loaderIcon = LoaderBadge(instance.Loaders);
+            if (loaderIcon is not null)
+            {
+                iconBox.Children.Add(new Border
+                {
+                    Width = 18,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(9),
+                    Background = Ui.Res("PanelBrush"),
+                    BorderBrush = Ui.Res("BorderBrushSoft"),
+                    BorderThickness = new Thickness(1),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Child = new Image { Source = loaderIcon, Stretch = Stretch.Uniform, Margin = new Thickness(2.5) },
+                });
+            }
+        }
+        top.Children.Add(iconBox);
+
+        var names = new StackPanel { Spacing = 3, Margin = new Thickness(10, 0, 0, 0) };
+        names.Children.Add(new TextBlock
+        {
+            Text = instance.DisplayName ?? instance.Name,
+            FontSize = 14, FontWeight = FontWeight.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 190,
+        });
+        names.Children.Add(new TextBlock
+        {
+            Text = $"{instance.VersionId} · {instance.LoaderText}",
+            FontSize = 11, Foreground = Ui.Res("TextMutedBrush"),
+            TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 190,
+        });
+        Grid.SetColumn(names, 1);
+        top.Children.Add(names);
+        stack.Children.Add(top);
+
+        // 最近游玩
+        stack.Children.Add(new TextBlock
+        {
+            Text = stats.LastLaunch is { } last ? "最后游玩 " + Fmt.TimeAgo(last) : "还没启动过",
+            FontSize = 10.5, Foreground = Ui.Res("TextMutedBrush"),
+        });
+
+        // 操作
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 2, 0, 0) };
+        var play = new Button
+        {
+            Classes = { "sm" },
+            Padding = new Thickness(10, 5),
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 5,
+                Children =
+                {
+                    Ui.Icon(Ico.Play, 12, "TextPrimaryBrush"),
+                    new TextBlock { Text = "直接启动", FontSize = 11.5 },
+                },
+            },
+        };
+        play.Click += async (_, _) => await Shell.LaunchAsync(instance, new LaunchOptions());
+        actions.Children.Add(play);
+
+        var manage = new Button { Classes = { "sm" }, Padding = new Thickness(10, 5), Content = new TextBlock { Text = "管理", FontSize = 11.5 } };
+        manage.Click += (_, _) => EnterManageView(instance);
+        actions.Children.Add(manage);
+        stack.Children.Add(actions);
+
+        var card = new Border
+        {
+            Classes = { "card", "hovercard" },
+            Width = 246,
+            Margin = new Thickness(0, 0, 12, 12),
+            Padding = new Thickness(14),
+            Child = stack,
+        };
+        card.Cursor = new Cursor(StandardCursorType.Hand);
+        card.PointerPressed += (_, e) =>
+        {
+            // 点卡片空白处 = 进入管理（按钮自己处理点击，不会冒泡到这里）
+            if (e.Source is Button) return;
+            EnterManageView(instance);
+        };
+        return card;
+    }
+
     private async Task RenderListAsync()
     {
+        // 总览视图的实例网格（与管理视图共用同一份过滤结果）
+        RenderOverview();
         _listPanel.Children.Clear();
         var keyword = _search.Text?.Trim() ?? "";
         var instances = App.Instances.Instances
@@ -349,6 +635,7 @@ public sealed class InstancesPage : PageBase
         {
             if (e.GetCurrentPoint(card).Properties.IsLeftButtonPressed)
             {
+                // 管理视图里点左侧列表 = 切换当前实例（不再切视图）
                 _selected = instance;
                 App.Settings.SelectedInstance = instance.Name;
                 App.Settings.Save();

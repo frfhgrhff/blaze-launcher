@@ -96,6 +96,10 @@ public sealed class ProjectionPage : PageBase
         var demo = Ui.Button("看示例", _ => { var task = OpenDemoAsync(); });
         var fit = Ui.Button("适应视图", _ => { _view.FitView(); UpdateHud(); }, icon: Ui.Icon(Ico.Cube, 13));
         var reset = Ui.Button("重置视角", _ => { _view.ResetView(); UpdateHud(); }, icon: Ui.Icon(Ico.Refresh, 13));
+        // 蓝图库：mcschematic.top（MCS 蓝图站）的 Litematica 主题页
+        var blueprints = Ui.Button("蓝图库", _ => BlueprintService.OpenSite(), icon: Ui.Icon(Ico.External, 13));
+        ToolTip.SetTip(blueprints, "打开 MCS 蓝图站（mcschematic.top）浏览投影蓝图");
+        actions.Children.Add(blueprints);
         actions.Children.Add(open);
         actions.Children.Add(demo);
         actions.Children.Add(fit);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -8,6 +8,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Quartzcraft.Core;
 using Quartzcraft.Services;
 
 namespace Quartzcraft.Views.Pages;
@@ -66,6 +67,28 @@ public sealed class BedrockPage : PageBase
         res.Children.Add(resRow);
         root.Children.Add(Ui.Card(res, "16"));
 
+        // ---------- 存档互转 ----------
+        // Java 与基岩版存档格式完全不同，只能迁移种子与生成设置；
+        // 界面上把限制写在按钮上方，避免用户误当成无损转换。
+        var conv = new StackPanel { Spacing = 9 };
+        conv.Children.Add(new TextBlock { Text = "存档互转", FontSize = 15, FontWeight = FontWeight.SemiBold });
+        conv.Children.Add(new TextBlock
+        {
+            Text = SaveConverter.Disclaimer,
+            FontSize = 11,
+            Foreground = Ui.Res("WarningBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 660,
+        });
+
+        var convRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        convRow.Children.Add(Ui.Button("Java 存档 → 基岩版", b => { _ = ConvertAsync(toBedrock: true); },
+            icon: Ui.Icon(Ico.ChevronRight, 13)));
+        convRow.Children.Add(Ui.Button("基岩版存档 → Java", b => { _ = ConvertAsync(toBedrock: false); },
+            icon: Ui.Icon(Ico.ChevronRight, 13)));
+        conv.Children.Add(convRow);
+        root.Children.Add(Ui.Card(conv, "16"));
+
         root.Children.Add(Ui.Wrap(
             "提示：基岩版模式下，种子地图 / 区块编辑 / 投影预览 / 假人 BOT / 联机 / 本地服务器这些 Java 专属模块会隐藏，" +
             "避免点了之后报错。切回 Java 模式即恢复。", 11, "TextMutedBrush"));
@@ -81,6 +104,51 @@ public sealed class BedrockPage : PageBase
     public override async Task LoadAsync()
     {
         await DetectAsync();
+    }
+
+    /// <summary>
+    /// 存档互转：选源目录 → 选输出目录 → 转换 → 提示结果。
+    ///
+    /// 刻意做成两次选择（源 / 输出分开）：转换只会写新目录，绝不覆盖源存档。
+    /// 转换完成后把输出目录告诉用户，并给一个「打开文件夹」按钮。
+    /// </summary>
+    private async Task ConvertAsync(bool toBedrock)
+    {
+        var src = await Quartzcraft.Core.FilePicker.PickFolderAsync(Shell,
+            toBedrock ? "选择 Java 存档目录（含 level.dat）" : "选择基岩版存档目录");
+        if (string.IsNullOrWhiteSpace(src)) return;
+
+        var output = await Quartzcraft.Core.FilePicker.PickFolderAsync(Shell, "选择输出位置（转换结果会写进这里）");
+        if (string.IsNullOrWhiteSpace(output)) return;
+
+        try
+        {
+            var name = Path.GetFileName(src!.TrimEnd(Path.DirectorySeparatorChar));
+            var result = toBedrock
+                ? await SaveConverter.JavaToBedrockAsync(src!, output!, name)
+                : await SaveConverter.BedrockToJavaAsync(src!, output!, name);
+
+            if (result.Ok)
+            {
+                Toast.Show(Shell, result.Message, ToastKind.Success, 8000);
+                if (result.OutputDir is not null)
+                {
+                    var open = await Views.Dialogs.ConfirmDialog.ShowAsync(Shell, "转换完成",
+                        result.Message + "\n\n输出目录：\n" + result.OutputDir +
+                        "\n\n要现在打开这个文件夹吗？", "打开文件夹");
+                    if (open) global::Quartzcraft.App.OpenUrl(result.OutputDir);
+                }
+            }
+            else
+            {
+                Toast.Show(Shell, result.Message, ToastKind.Error, 8000);
+            }
+        }
+        catch (Exception ex)
+        {
+            Quartzcraft.Core.Log.Error("SaveConvert", ex.Message);
+            Toast.Show(Shell, "转换失败：" + ex.Message, ToastKind.Error, 8000);
+        }
     }
 
     private async Task DetectAsync()

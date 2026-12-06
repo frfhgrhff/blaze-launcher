@@ -1,4 +1,4 @@
-﻿<Window xmlns="https://github.com/avaloniaui"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:qc="using:Quartzcraft"
         x:Class="Quartzcraft.Views.MainWindow"
@@ -70,6 +70,10 @@
             </Border>
 
             <StackPanel DockPanel.Dock="Bottom" Spacing="2" Margin="0,8,0,0">
+              <!-- 「安装版本」是动作按钮而非页面：不参与选中态，固定排在最底部 -->
+              <Button Name="InstallVersionBtn" Classes="rail" Click="OnInstallVersionClick" ToolTip.Tip="安装新版本">
+                <qc:IconShape IconPath="{x:Static qc:Ico.Install}" IconSize="16" IconBrush="{DynamicResource AccentBrush}"/>
+              </Button>
               <Button Classes="rail" Click="OnThemeToggle" ToolTip.Tip="切换深色 / 浅色主题">
                 <qc:IconShape IconPath="M12 2a10 10 0 1 0 0 20V2Z" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>
@@ -78,17 +82,26 @@
               </Button>
             </StackPanel>
 
-            <!-- 选中指示器是浮在图标后面的圆形；切换时先拉成竖胶囊再回到圆形 -->
-            <Grid Name="NavHost" ClipToBounds="False">
-              <Border Name="NavIndicator" Width="34" Height="34" CornerRadius="17"
-                      Background="{DynamicResource AccentBrushSoft}" BorderBrush="{DynamicResource AccentBrush}"
-                      BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Top"
-                      IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5">
-                <Border.RenderTransform>
-                  <ScaleTransform ScaleX="1" ScaleY="1"/>
-                </Border.RenderTransform>
-              </Border>
-              <StackPanel Name="NavPanel" Spacing="4" HorizontalAlignment="Center"/>
+            <!-- 导航区：滚轮可滚动（项目多时不压缩行距）。
+                 ClipToBounds 必须为 True：否则列表超出可视区时会画到下面的按钮上，
+                 指示器也会「压在」安装版本按钮上（用户看到的圆圈套错位置）。
+                 指示器与按钮同在滚动内容里，滚动时同步移动。 -->
+            <Grid Name="NavHost" ClipToBounds="True" MinHeight="0">
+              <ScrollViewer Name="NavScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                            Background="Transparent">
+                <Grid ClipToBounds="True">
+                  <Border Name="NavIndicator" Width="34" Height="34" CornerRadius="17"
+                          Background="{DynamicResource AccentBrushSoft}" BorderBrush="{DynamicResource AccentBrush}"
+                          BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Top"
+                          IsHitTestVisible="False" RenderTransformOrigin="0.5,0.5" ZIndex="0">
+                    <Border.RenderTransform>
+                      <ScaleTransform ScaleX="1" ScaleY="1"/>
+                    </Border.RenderTransform>
+                  </Border>
+                  <StackPanel Name="NavPanel" Spacing="4" HorizontalAlignment="Center" Margin="0,0,0,4"
+                              ZIndex="1"/>
+                </Grid>
+              </ScrollViewer>
             </Grid>
           </DockPanel>
         </Border>

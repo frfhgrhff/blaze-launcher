@@ -25,3 +25,15 @@ _shots/
 # 本地验收用的临时数据目录（启动器数据 / 测试用游戏目录 / 截图）
 _qc*/
 _shots*/
+
+## 前端（web/pack-editor）
+node_modules/
+*.tsbuildinfo
+web/*/dist/
+
+## Rust（tools/qc-hash）
+tools/*/target/
+Cargo.lock
+
+## 编辑器
+.vscode/

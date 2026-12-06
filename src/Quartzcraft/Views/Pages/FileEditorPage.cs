@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -723,6 +723,36 @@ public sealed class FileEditorPage : PageBase
         return name.StartsWith('.');
     }
 
+    /// <summary>
+    /// 文件的语言徽标。返回 null 表示「不显示徽标」（目录 / 未知扩展名 / 无 Tag 的语言）。
+    ///
+    /// 复用 EditorLanguage 已有的 EditorLanguage.LanguageSpec（Display / AccentKey / Tag），
+    /// 这样加新语言只需要在 EditorLanguage.Languages 里加一行，文件树徽标会自动跟上。
+    /// 常见扩展名（.rs/.vue/.css/.ts）走自带 XSHD，其余的靠扩展名映射兜底。
+    /// </summary>
+    private static EditorLanguage.LanguageSpec? LanguageBadge(string path)
+    {
+        var spec = EditorLanguage.Describe(path);
+        if (spec is not null && !string.IsNullOrWhiteSpace(spec.Tag)) return spec;
+
+        // Describe 只覆盖带 XSHD 的语言；这里给常见纯文本类型补几个徽标，
+        // 让文件树一眼能分辨出「这是什么文件」。
+        var ext = EditorLanguage.Extension(path).ToLowerInvariant();
+        return ext switch
+        {
+            ".xml" or ".axaml" or ".xaml" => new EditorLanguage.LanguageSpec("XAML", "", new[] { ext }, null, "<!--", "-->", "<>", "InfoBrush", "XAML"),
+            ".csproj" or ".props" or ".targets" or ".sln" => new EditorLanguage.LanguageSpec("MSBuild", "", new[] { ext }, null, "<!--", "-->", "<>", "InfoBrush", "MSB"),
+            ".cs" => new EditorLanguage.LanguageSpec("C#", "", new[] { ext }, "//", "/*", "*/", "()[]{}", "SuccessBrush", "CS"),
+            ".py" => new EditorLanguage.LanguageSpec("Python", "", new[] { ext }, "#", null, null, "()[]{}", "WarningBrush", "PY"),
+            ".java" => new EditorLanguage.LanguageSpec("Java", "", new[] { ext }, "//", "/*", "*/", "()[]{}", "DangerBrush", "JAVA"),
+            ".sql" => new EditorLanguage.LanguageSpec("SQL", "", new[] { ext }, "--", "/*", "*/", "()", "InfoBrush", "SQL"),
+            ".bat" or ".cmd" => new EditorLanguage.LanguageSpec("Batch", "", new[] { ext }, "REM", null, null, "()", "TextSecondaryBrush", "BAT"),
+            ".txt" or ".log" => new EditorLanguage.LanguageSpec("Text", "", new[] { ext }, null, null, null, "", "TextMutedBrush", "TXT"),
+            ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".ico" => new EditorLanguage.LanguageSpec("Image", "", new[] { ext }, null, null, null, "", "TextMutedBrush", "IMG"),
+            _ => null,
+        };
+    }
+
     private TreeViewItem BuildNode(string path)
     {
         var isDir = Directory.Exists(path);
@@ -738,6 +768,34 @@ public sealed class FileEditorPage : PageBase
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         });
+
+        // 文件的语言徽标（RS / VUE / CSS / TS / JSON …）。
+        // 目录不加；识别不出语言的文件也不加，避免一排无意义的灰块。
+        if (!isDir && LanguageBadge(path) is { } badge)
+        {
+            var accent = Ui.Res(badge.AccentKey);
+            IBrush tint = accent is ISolidColorBrush sb
+                ? new SolidColorBrush(sb.Color, 0.15)
+                : Brushes.Transparent;
+            row.Children.Add(new Border
+            {
+                Background = tint,
+                BorderBrush = accent,
+                BorderThickness = new Thickness(0.8),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(4, 0.5),
+                Margin = new Thickness(5, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = badge.Tag,
+                    FontSize = 9,
+                    FontWeight = FontWeight.SemiBold,
+                    Foreground = accent,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            });
+        }
 
         var item = new TreeViewItem { Header = row, Tag = path };
         ToolTip.SetTip(item, path);

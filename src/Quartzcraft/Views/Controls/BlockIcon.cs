@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
@@ -7,27 +7,36 @@ using Avalonia.Media.Imaging;
 
 namespace Quartzcraft.Views.Controls;
 
-/// <summary>方块图标种类。用真实 16×16 材质贴到等轴测立方体上，而不是手涂三块纯色。</summary>
+/// <summary>方块图标种类。</summary>
 public enum BlockIconKind
 {
+    /// <summary>纯原版（草方块）。只有「没有加载器」的正式版实例才是这个图标。</summary>
     Grass,
+    /// <summary>快照（命令方块）。</summary>
     Command,
+    /// <summary>远古版（原石块）。</summary>
     Cobble,
+    /// <summary>金块：愚人节版本 / 下载列表里的快照。</summary>
     Gold,
+    /// <summary>装了 Fabric / Forge / NeoForge / Quilt 等加载器（界面会叠加加载器图标）。</summary>
+    Modded,
     Emerald,
     Diamond,
     Redstone,
 }
 
 /// <summary>
-/// 小型等轴测方块图标。
+/// 方块图标。
 ///
-/// 之前的实现是用三块纯色多边形「画」出来的，用户一眼就看出是手绘。
-/// 现在改成把游戏里的真实 16×16 材质（Assets/tex/*.png）通过仿射变换贴到
-/// 顶面 / 左面 / 右面三个平行四边形上，再叠一层固定比例的明暗，观感与游戏内方块一致。
+/// 历史：最早手涂三块纯色（一眼假）；后来改成把 16×16 原始材质做仿射变换贴三面，
+/// 但草方块的顶面/侧面接缝、明暗比例都不对，观感仍然别扭。
 ///
-/// 材质由 <see cref="Quartzcraft.Views.Ui.Img"/> 读取并缓存（同一张图只解码一次），
-/// 图标可以在 16~48px 之间任意缩放。
+/// 现在直接用 Minecraft Wiki 的官方等轴测渲染图（300×300 PNG，Assets/icons/ver-*.png）：
+///   · 光影、透视、边缘都是官方渲染，与游戏内一致；
+///   · 高质量插值缩放，16~64px 都清晰；
+///   · 不再自己算仿射矩阵，也就不会出现「草方块贴图不正常」。
+///
+/// 图片缺失时才回落到几何绘制，避免离线时整块空白。
 /// </summary>
 public sealed class BlockIcon : Control
 {
@@ -59,8 +68,8 @@ public sealed class BlockIcon : Control
     {
         IsHitTestVisible = false;
         Width = Height = 24;
-        // 材质是 16×16 像素画，放大时用最近邻才不会有糊边。
-        RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.None);
+        // 素材本身是高分辨率渲染图，用高质量插值缩放（最近邻会毛边）。
+        RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -82,107 +91,65 @@ public sealed class BlockIcon : Control
 
     public override void Render(DrawingContext context)
     {
-        var s = Math.Min(Bounds.Width, Bounds.Height);
+        var w = Bounds.Width;
+        var h = Bounds.Height;
+        var s = Math.Min(w, h);
         if (s <= 2) return;
 
-        var k = (s - 2) / 24.0;
-        var ox = (Bounds.Width - 24 * k) / 2;
-        var oy = (Bounds.Height - 24 * k) / 2;
+        var (asset, fallbackColor) = AssetFor(Kind);
+        if (asset is not null)
+        {
+            // 官方渲染图是正方形，等比铺满控件
+            var dest = new Rect((w - s) / 2, (h - s) / 2, s, s);
+            context.DrawImage(asset, new Rect(asset.Size), dest);
+            return;
+        }
 
+        DrawFallback(context, s, fallbackColor);
+    }
+
+    /// <summary>图标对应的等轴测渲染图。</summary>
+    private static (Bitmap? Asset, Color Fallback) AssetFor(BlockIconKind kind) => kind switch
+    {
+        BlockIconKind.Grass => (Ui.Img("icons/ver-vanilla.png"), Color.Parse("#7CB342")),
+        BlockIconKind.Command => (Ui.Img("icons/ver-snapshot.png"), Color.Parse("#C98A4B")),
+        BlockIconKind.Cobble => (Ui.Img("icons/ver-old.png"), Color.Parse("#8C8C8C")),
+        BlockIconKind.Gold => (Ui.Img("icons/ver-april.png"), Color.Parse("#E8C33A")),
+        // 装了加载器的实例：草方块打底，调用方在右侧叠加加载器图标
+        BlockIconKind.Modded => (Ui.Img("icons/ver-vanilla.png"), Color.Parse("#7CB342")),
+        BlockIconKind.Emerald => (null, Color.Parse("#3FA96B")),
+        BlockIconKind.Diamond => (null, Color.Parse("#4FC7C9")),
+        BlockIconKind.Redstone => (null, Color.Parse("#B8402F")),
+        _ => (null, Color.Parse("#8B5E34")),
+    };
+
+    /// <summary>图片不可用时的几何兜底。只在资源缺失时出现。</summary>
+    private static void DrawFallback(DrawingContext ctx, double s, Color baseColor)
+    {
+        var k = s / 24.0;
+        double ox = 0, oy = 0;
         Point P(double x, double y) => new(ox + x * k, oy + y * k);
 
-        // 三个面的四个角（24 单位坐标系）
-        var topPoly = new[] { P(12, 2.2), P(21.8, 7.2), P(12, 12.2), P(2.2, 7.2) };
-        var leftPoly = new[] { P(2.2, 7.2), P(12, 12.2), P(12, 21.8), P(2.2, 16.8) };
-        var rightPoly = new[] { P(12, 12.2), P(21.8, 7.2), P(21.8, 16.8), P(12, 21.8) };
+        var top = Polygon(new[] { P(12, 2.2), P(21.8, 7.2), P(12, 12.2), P(2.2, 7.2) });
+        var left = Polygon(new[] { P(2.2, 7.2), P(12, 12.2), P(12, 21.8), P(2.2, 16.8) });
+        var right = Polygon(new[] { P(12, 12.2), P(21.8, 7.2), P(21.8, 16.8), P(12, 21.8) });
 
-        var gTop = Polygon(topPoly);
-        var gLeft = Polygon(leftPoly);
-        var gRight = Polygon(rightPoly);
-
-        var (topTex, sideTex, fallback) = Textures(Kind);
-        var pen = new Pen(new SolidColorBrush(Darken(fallback, 0.55), 0.5), Math.Max(0.6, k * 0.5));
-
-        // 顶面：单位方块 → 菱形。u=(20,0)/16, v=(10,5)/16
-        DrawFace(context, topTex, fallback, Lighten(fallback, 0.18), gTop, topPoly,
-            new Matrix(20.0 / 16, 0, 10.0 / 16, 5.0 / 16, 2.2, 7.2), k, ox, oy, 0.0, pen);
-
-        // 左面：u=(10,5)/16, v=(0,10)/16
-        DrawFace(context, sideTex, Darken(fallback, 0.34), Darken(fallback, 0.34), gLeft, leftPoly,
-            new Matrix(10.0 / 16, 5.0 / 16, 0, 10.0 / 16, 2.2, 7.2), k, ox, oy, 0.30, pen);
-
-        // 右面：u=(10,-5)/16, v=(0,10)/16
-        DrawFace(context, sideTex, Darken(fallback, 0.18), Darken(fallback, 0.18), gRight, rightPoly,
-            new Matrix(10.0 / 16, -5.0 / 16, 0, 10.0 / 16, 12, 12.2), k, ox, oy, 0.15, pen);
+        var pen = new Pen(new SolidColorBrush(Darken(baseColor, 0.5), 0.6), Math.Max(0.6, k * 0.4));
+        ctx.DrawGeometry(new SolidColorBrush(Lighten(baseColor, 0.18)), pen, top);
+        ctx.DrawGeometry(new SolidColorBrush(Darken(baseColor, 0.34)), pen, left);
+        ctx.DrawGeometry(new SolidColorBrush(Darken(baseColor, 0.16)), pen, right);
     }
 
-    private static void DrawFace(
-        DrawingContext ctx, Bitmap? tex, Color fill, Color borderFill, Geometry clip, Point[] poly,
-        Matrix unitMap, double k, double ox, double oy, double shade, Pen pen)
-    {
-        // 先把单位矩阵缩放到实际像素并平移到图标原点
-        var m = new Matrix(
-            unitMap.M11 * k, unitMap.M12 * k,
-            unitMap.M21 * k, unitMap.M22 * k,
-            ox + unitMap.M31 * k, oy + unitMap.M32 * k);
-
-        if (tex is not null)
-        {
-            using (ctx.PushTransform(m))
-                ctx.DrawImage(tex, new Rect(0, 0, 16, 16));
-        }
-        else
-        {
-            ctx.DrawGeometry(new SolidColorBrush(fill), null, clip);
-        }
-
-        if (shade > 0)
-        {
-            using (ctx.PushGeometryClip(clip))
-            {
-                var minX = double.MaxValue; var maxX = double.MinValue;
-                var minY = double.MaxValue; var maxY = double.MinValue;
-                foreach (var p in poly)
-                {
-                    minX = Math.Min(minX, p.X); maxX = Math.Max(maxX, p.X);
-                    minY = Math.Min(minY, p.Y); maxY = Math.Max(maxY, p.Y);
-                }
-                ctx.FillRectangle(new SolidColorBrush(Colors.Black, shade),
-                    new Rect(minX, minY, maxX - minX, maxY - minY));
-            }
-        }
-
-        ctx.DrawGeometry(null, pen, clip);
-    }
-
-    private static Geometry Polygon(Point[] pts)
+    private static Geometry Polygon(IReadOnlyList<Point> pts)
     {
         var g = new StreamGeometry();
         using (var c = g.Open())
         {
             c.BeginFigure(pts[0], true);
-            for (var i = 1; i < pts.Length; i++) c.LineTo(pts[i]);
+            for (var i = 1; i < pts.Count; i++) c.LineTo(pts[i]);
             c.EndFigure(true);
         }
         return g;
-    }
-
-    private static (Bitmap? Top, Bitmap? Side, Color Fallback) Textures(BlockIconKind kind) => kind switch
-    {
-        BlockIconKind.Grass => (Tex("tex/grass_block_top.png"), Tex("tex/grass_block_side.png"), Color.Parse("#7CB342")),
-        BlockIconKind.Command => (Tex("tex/command_block_front.png"), Tex("tex/command_block_side.png"), Color.Parse("#C98A4B")),
-        BlockIconKind.Cobble => (Tex("tex/cobblestone.png"), Tex("tex/cobblestone.png"), Color.Parse("#8C8C8C")),
-        BlockIconKind.Gold => (Tex("tex/gold_block.png"), Tex("tex/gold_block.png"), Color.Parse("#E8C33A")),
-        BlockIconKind.Emerald => (null, null, Color.Parse("#3FA96B")),
-        BlockIconKind.Diamond => (null, null, Color.Parse("#4FC7C9")),
-        BlockIconKind.Redstone => (null, null, Color.Parse("#B8402F")),
-        _ => (null, null, Color.Parse("#8B5E34")),
-    };
-
-    private static Bitmap? Tex(string relative)
-    {
-        try { return Quartzcraft.Views.Ui.Img(relative); }
-        catch { return null; }
     }
 
     private static Color Lighten(Color c, double amount) => Color.FromArgb(c.A,
@@ -194,30 +161,50 @@ public sealed class BlockIcon : Control
         (byte)(c.R * (1 - amount)), (byte)(c.G * (1 - amount)), (byte)(c.B * (1 - amount)));
 }
 
-/// <summary>版本 → 方块图标的判定。原版=草方块，快照=命令方块，远古=圆石；下载列表 release=草方块 / snapshot=金块。</summary>
+/// <summary>
+/// 版本 → 方块图标的判定。
+///
+/// 约定（用户指定）：
+///   · 草方块   = 纯原版（**必须没有任何加载器**）
+///   · 金块     = 愚人节版本
+///   · 命令方块 = 快照
+///   · 原石块   = 远古版
+///
+/// 历史 bug：原来的 ForInstance 完全不看 loaders 参数，装了 Fabric 的实例也被判成
+/// 「纯原版」贴上草方块。现在只要有加载器就不走草方块分支。
+/// </summary>
 public static class VersionIcons
 {
+    /// <summary>已安装实例的图标。</summary>
     public static BlockIconKind ForInstance(string? versionId, string? type, IReadOnlyList<string>? loaders)
     {
         var id = (versionId ?? "").Trim().ToLowerInvariant();
         var t = (type ?? "").Trim().ToLowerInvariant();
 
+        // 1) 版本性质优先：远古 / 快照 / 愚人节
         if (t is "old_alpha" or "old_beta") return BlockIconKind.Cobble;
         if (IsAncient(id)) return BlockIconKind.Cobble;
+        if (IsAprilFools(id)) return BlockIconKind.Gold;
         if (t == "snapshot" || IsSnapshot(id)) return BlockIconKind.Command;
+
+        // 2) 有加载器 → 不是「纯原版」
+        if (loaders is { Count: > 0 }) return BlockIconKind.Modded;
+
+        // 3) 剩下的才是纯原版
         return BlockIconKind.Grass;
     }
 
+    /// <summary>下载列表的图标：正式版草方块、快照/愚人节金块、远古圆石。</summary>
     public static BlockIconKind ForDownload(string? versionId, string? type)
     {
         var id = (versionId ?? "").Trim().ToLowerInvariant();
         var t = (type ?? "").Trim().ToLowerInvariant();
-        if (t == "snapshot" || IsSnapshot(id)) return BlockIconKind.Gold;
         if (t is "old_alpha" or "old_beta" || IsAncient(id)) return BlockIconKind.Cobble;
+        if (IsAprilFools(id)) return BlockIconKind.Gold;
+        if (t == "snapshot" || IsSnapshot(id)) return BlockIconKind.Gold;
         return BlockIconKind.Grass;
     }
 
-    /// <summary>版本分类 → 下载列表图标：正式版草方块、快照金块、远古圆石。</summary>
     public static BlockIconKind ForDownloadKind(Services.VersionKind kind) => kind switch
     {
         Services.VersionKind.Snapshot => BlockIconKind.Gold,
@@ -226,11 +213,10 @@ public static class VersionIcons
         _ => BlockIconKind.Grass,
     };
 
-    /// <summary>已安装实例 → 方块图标：正式版草方块、快照命令方块、远古圆石。</summary>
     public static BlockIconKind ForInstanceKind(Services.VersionKind kind) => kind switch
     {
         Services.VersionKind.Snapshot => BlockIconKind.Command,
-        Services.VersionKind.AprilFools => BlockIconKind.Command,
+        Services.VersionKind.AprilFools => BlockIconKind.Gold,
         Services.VersionKind.Ancient => BlockIconKind.Cobble,
         _ => BlockIconKind.Grass,
     };
@@ -239,6 +225,19 @@ public static class VersionIcons
         id.Contains("snapshot") || id.Contains("weekly") ||
         id.StartsWith("pre") || id.StartsWith("rc") ||
         (id.Length >= 5 && char.IsDigit(id[0]) && char.IsDigit(id[1]) && id[2] == 'w');
+
+    private static bool IsAprilFools(string id)
+    {
+        string[] known =
+        {
+            "2.0", "15w14a", "1.rv-pre1", "3d shareware v1.34", "20w14infinite",
+            "22w13oneblockatatime", "23w13a_or_b", "24w14potato", "25w14craftmine",
+        };
+        foreach (var k in known)
+            if (id.Equals(k, StringComparison.OrdinalIgnoreCase)) return true;
+        return id.Contains("oneblockatatime") || id.Contains("potato")
+               || id.Contains("craftmine") || id.Contains("shareware");
+    }
 
     private static bool IsAncient(string id)
     {

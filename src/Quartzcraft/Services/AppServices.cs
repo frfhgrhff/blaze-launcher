@@ -24,6 +24,8 @@ public sealed class AppServices
     public VersionInstaller Installer { get; }
     public ModrinthService Modrinth { get; }
     public CurseForgeService CurseForge { get; }
+    public BbsmcService Bbsmc { get; }
+    public BlueprintService Blueprints { get; }
     public ModpackInstaller Modpacks { get; }
     public DependencyInstaller Depends { get; }
     public ResourceUpdater Updater { get; }
@@ -90,6 +92,8 @@ public sealed class AppServices
         Installer = new VersionInstaller(this);
         Modrinth = new ModrinthService();
         CurseForge = new CurseForgeService();
+        Bbsmc = new BbsmcService();
+        Blueprints = new BlueprintService();
         Modpacks = new ModpackInstaller(this);
         Depends = new DependencyInstaller(this);
         Updater = new ResourceUpdater(this);
