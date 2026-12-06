@@ -77,7 +77,7 @@
             <StackPanel DockPanel.Dock="Bottom" Spacing="2" Margin="0,8,0,0">
               <!-- 「安装版本」是动作按钮而非页面：不参与选中态，固定排在最底部 -->
               <Button Name="InstallVersionBtn" Classes="rail" Click="OnInstallVersionClick" ToolTip.Tip="安装新版本">
-                <qc:IconShape IconPath="{x:Static qc:Ico.Install}" IconSize="16" IconBrush="{DynamicResource AccentBrush}"/>
+                <qc:IconShape IconPath="{x:Static qc:Ico.Install}" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>
               <Button Classes="rail" Click="OnThemeToggle" ToolTip.Tip="切换深色 / 浅色主题">
                 <qc:IconShape IconPath="M12 2a10 10 0 1 0 0 20V2Z" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>

@@ -119,7 +119,7 @@ public sealed class FileEditorPage : PageBase
 
     // ---------- 编译 / 打包 ----------
     private readonly EditorBuildService _builder = new();
-    private readonly ComboBox _targetBox = new() { Width = 260, Height = 30 };
+    private readonly ComboBox _targetBox = new() { Width = 170, Height = 30, MinWidth = 120 };
     private readonly List<string> _projectPaths = new();
     private readonly StackPanel _outputRows = new() { Spacing = 0 };
     private readonly List<(string Text, bool Error)> _pendingRows = new();

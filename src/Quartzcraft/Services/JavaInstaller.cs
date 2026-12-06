@@ -20,11 +20,26 @@ namespace Quartzcraft.Services;
 /// </summary>
 public sealed class JavaInstaller
 {
-    private static readonly HttpClient Http = CreateClient();
+    /// <summary>
+    /// 元数据查询用的短超时客户端。
+    ///
+    /// 之前整段共用一个 10 分钟超时的 client：Adoptium 的 release 查询一旦网络不通，
+    /// 用户要干等 10 分钟才看到「安装失败」——自检也会被这一个用例卡满十分钟。
+    /// 元数据只是几 KB 的 JSON，30 秒足够；真正的安装包下载才需要长超时。
+    /// </summary>
+    private static readonly HttpClient Http = CreateClient(TimeSpan.FromSeconds(30));
 
-    private static HttpClient CreateClient()
+    /// <summary>下载安装包用的长超时客户端（一百多 MB，慢网要几分钟）。</summary>
+    private static readonly HttpClient DownloadHttp = CreateClient(TimeSpan.FromMinutes(15));
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000",
+        Justification = "FastHttp.CreateHandler() 返回的 handler 所有权交给 HttpClient（disposeHandler: true）。")]
+    private static HttpClient CreateClient(TimeSpan timeout)
     {
-        var c = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        // 复用 FastHttp 的 handler：IPv4 优先。
+        // 裸 HttpClient 在本机会因为「通告了 IPv6 但没有路由」卡满超时，
+        // 表现为「Java 自动安装一直转圈然后失败」。
+        var c = new HttpClient(FastHttp.CreateHandler(), disposeHandler: true) { Timeout = timeout };
         c.DefaultRequestHeaders.UserAgent.ParseAdd("Quartzcraft/" + Views.Ui.AppVersion);
         return c;
     }
@@ -120,7 +135,7 @@ public sealed class JavaInstaller
         Paths.EnsureDir(Paths.CacheDir);
 
         log?.Invoke($"正在下载 Java {major}（{pkg.Version}，{pkg.Size / 1024.0 / 1024.0:0.#} MB）…");
-        using (var resp = await Http.GetAsync(pkg.Url, HttpCompletionOption.ResponseHeadersRead, ct))
+        using (var resp = await DownloadHttp.GetAsync(pkg.Url, HttpCompletionOption.ResponseHeadersRead, ct))
         {
             resp.EnsureSuccessStatusCode();
             await using var src = await resp.Content.ReadAsStreamAsync(ct);

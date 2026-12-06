@@ -910,7 +910,8 @@ public sealed class SelfTest
 
         await CheckAsync("陶瓦联机下载源（Release 解析 + 镜像 Range）", async () =>
         {
-            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(25) };
+            // 镜像响应慢，25 秒常常不够（首个镜像超时后就没时间试第二个）
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(45) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("Quartzcraft/1.2");
             var json = await http.GetStringAsync("https://api.github.com/repos/burningtnt/Terracotta/releases/latest");
             using var doc = System.Text.Json.JsonDocument.Parse(json);
@@ -923,7 +924,7 @@ public sealed class SelfTest
             }
             if (winUrl is null) throw new Exception("Release 里没有 Windows x64 产物");
 
-            foreach (var prefix in new[] { "https://ghproxy.net/", "https://gh-proxy.com/" })
+            foreach (var prefix in new[] { "https://gh-proxy.com/", "https://ghproxy.net/" })
             {
                 try
                 {

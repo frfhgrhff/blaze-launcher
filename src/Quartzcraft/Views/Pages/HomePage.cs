@@ -28,10 +28,8 @@ public sealed class HomePage : PageBase
     private readonly StackPanel _recentHost = new();
     /// <summary>启动结果卡片（失败 / 取消）的固定位置：刷新首页时只重建内容，不重建容器。</summary>
     private readonly StackPanel _bannerHost = new() { Spacing = 10 };
-    private readonly StackPanel _heroHost = new();
     private readonly StackPanel _healthHost = new();
     private readonly StackPanel _statsHost = new();
-    private readonly StackPanel _shotHost = new();
     private readonly StackPanel _calendarHost = new();
     private readonly HomeRecentPanel _recentPanel;
     private readonly HomeCalendarPanel _calendarPanel;
@@ -60,10 +58,8 @@ public sealed class HomePage : PageBase
         _content.Children.Add(_headerHost);
         _content.Children.Add(_recentHost);
         _content.Children.Add(_bannerHost);
-        _content.Children.Add(_heroHost);
         _content.Children.Add(_healthHost);
         _content.Children.Add(_statsHost);
-        _content.Children.Add(_shotHost);
         _content.Children.Add(_calendarHost);
 
         // 根节点就是滚动容器：内容再长也只在自己这一栏里滚，不会挤压左右两栏。
@@ -184,8 +180,6 @@ public sealed class HomePage : PageBase
             // 最近游玩常驻顶部：只刷新内容，位置永远在标题下方第一块。
             _recentPanel.Refresh();
 
-            _heroHost.Children.Clear();
-            _heroHost.Children.Add(BuildHero(_selected));
 
             _healthHost.Children.Clear();
             if (App.FirstRun.Problems.Count > 0) _healthHost.Children.Add(BuildHealthCard());
@@ -193,8 +187,6 @@ public sealed class HomePage : PageBase
             _statsHost.Children.Clear();
             _statsHost.Children.Add(BuildStats(instances));
 
-            _shotHost.Children.Clear();
-            _shotHost.Children.Add(await BuildScreenshotCenterAsync(instances));
 
             // 游戏日历按 PlayLog 的真实记录重建（当月热力图 + 当天明细）。
             _calendarPanel.Refresh();

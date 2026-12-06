@@ -108,8 +108,8 @@ public sealed class TerracottaService
     // ghfast.top、hub.gitmirror.com、gh.llkk.cc 已经不可用，继续留着只会让用户白等。
     private static readonly string[] ProxyPrefixes =
     {
-        "https://ghproxy.net/",
         "https://gh-proxy.com/",
+        "https://ghproxy.net/",
         "https://gh-proxy.net/",
         "",   // 直连放最后：能直连的地区反而最快，但被墙时会卡满超时
     };
