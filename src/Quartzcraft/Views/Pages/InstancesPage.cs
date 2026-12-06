@@ -360,7 +360,6 @@ public sealed class InstancesPage : PageBase
 
     private Control OverviewCard(McInstance instance)
     {
-        var kind = Views.Controls.VersionIcons.ForInstance(instance.VersionId, instance.Type, instance.Loaders);
         var stats = App.Stats.Get(instance);
 
         var stack = new StackPanel { Spacing = 8 };
@@ -371,27 +370,11 @@ public sealed class InstancesPage : PageBase
         // 方块图标 + 右下角加载器徽标：
         // 草方块只代表「纯原版」；装了 Fabric/Forge 的实例在右下角叠一个加载器图标，
         // 一眼就能区分「原版」和「模组版」，不用靠读文字。
-        var iconBox = new Grid { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Top };
-        iconBox.Children.Add(new Views.Controls.BlockIcon { Kind = kind, IconSize = 40 });
-        if (!string.IsNullOrWhiteSpace(instance.LoaderText) && instance.Loaders.Count > 0)
-        {
-            var loaderIcon = LoaderBadge(instance.Loaders);
-            if (loaderIcon is not null)
-            {
-                iconBox.Children.Add(new Border
-                {
-                    Width = 18,
-                    Height = 18,
-                    CornerRadius = new CornerRadius(9),
-                    Background = Ui.Res("PanelBrush"),
-                    BorderBrush = Ui.Res("BorderBrushSoft"),
-                    BorderThickness = new Thickness(1),
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                    Child = new Image { Source = loaderIcon, Stretch = Stretch.Uniform, Margin = new Thickness(2.5) },
-                });
-            }
-        }
+        // 方块 + 加载器角标统一由 InstanceIcon 负责（与侧边栏快捷入口同一个控件），
+        // 避免两处各画一套、结果一处有角标一处没有。
+        var iconBox = new Views.Controls.InstanceIcon(
+            40, instance.VersionId, instance.Type, instance.Loaders);
+        iconBox.VerticalAlignment = VerticalAlignment.Top;
         top.Children.Add(iconBox);
 
         var names = new StackPanel { Spacing = 3, Margin = new Thickness(10, 0, 0, 0) };
@@ -564,15 +547,12 @@ public sealed class InstancesPage : PageBase
         var isSelected = _selected is not null && _selected.Name == instance.Name && _selected.GameDir == instance.GameDir;
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
 
+        // 自定义图标优先；否则用统一的 InstanceIcon（方块 + 加载器角标），
+        // 与管理页其它位置、总览卡片、侧边栏保持一致。
         Control iconView = instance.IconPath is { } icon && File.Exists(icon) && ImageUtil.Load(icon) is { } bmp
             ? new Image { Source = bmp, Stretch = Stretch.Uniform, Margin = new Thickness(4) }
-            : new Views.Controls.BlockIcon
-            {
-                Kind = Views.Controls.VersionIcons.ForInstance(instance.VersionId, instance.Type, instance.Loaders),
-                IconSize = 30,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
+            : new Views.Controls.InstanceIcon(
+                30, instance.VersionId, instance.Type, instance.Loaders);
 
         var iconBox = new Border
         {

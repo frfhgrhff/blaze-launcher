@@ -2104,9 +2104,29 @@ public sealed class FileEditorPage : PageBase
             Toast.Show(Shell, "已有编译在运行，请先停止", ToastKind.Warning);
             return;
         }
+
+        // 编译前先保存所有未落盘的标签。
+        // 不保存的话，dotnet build 编译的是磁盘上的旧代码，
+        // 用户改了却没生效，会以为「编译有问题」。
+        var unsaved = _tabs.Where(t => t.Dirty && !t.Large).ToList();
+        foreach (var tab in unsaved)
+        {
+            if (!await SaveAsync(tab))
+            {
+                Toast.Show(Shell, "有文件保存失败，已取消编译", ToastKind.Warning, 4000);
+                return;
+            }
+        }
+        if (unsaved.Count > 0)
+            Toast.Show(Shell, $"已保存 {unsaved.Count} 个文件", ToastKind.Info, 1600);
         if (!await EnsureBuildTargetAsync()) return;
 
         var index = _targetBox.SelectedIndex;
+        if (index < 0 || index >= _projectPaths.Count)
+        {
+            Toast.Show(Shell, "没有选中可编译的项目", ToastKind.Warning, 4000);
+            return;
+        }
         var target = _projectPaths[index];
         _buildWorkDir = Path.GetDirectoryName(target) ?? _folder ?? Environment.CurrentDirectory;
 

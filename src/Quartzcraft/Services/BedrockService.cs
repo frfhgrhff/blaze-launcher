@@ -63,7 +63,7 @@ public static class BedrockService
             using var process = Process.Start(psi);
             if (process is null) return new List<BedrockInstall>();
 
-            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
             var finished = await Task.WhenAny(stdoutTask, Task.Delay(TimeSpan.FromSeconds(15), ct));
             if (finished != stdoutTask)
             {

@@ -38,11 +38,14 @@ public sealed class BbsmcService
 
     private static HttpClient CreateClient()
     {
+#pragma warning disable CA2000
+        // handler 由 HttpClient 托管（disposeHandler: true），不单独释放。
         var handler = new HttpClientHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             AllowAutoRedirect = true,
         };
+#pragma warning restore CA2000
         // handler 由 HttpClient 托管（disposeHandler: true），这里不要 using。
         var c = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(25) };
         // BBSMC 的 CDN 会拦掉没有浏览器 UA 的请求

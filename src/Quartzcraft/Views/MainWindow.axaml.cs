@@ -519,7 +519,11 @@ public partial class MainWindow : Window
 
         foreach (var instance in list.Take(9))
         {
-            var kind = Views.Controls.VersionIcons.ForInstance(instance.VersionId, instance.Type, instance.Loaders);
+            // 用统一的 InstanceIcon：方块 + 加载器角标。
+            // 之前这里只画方块图标，装了 Fabric 的实例看起来和纯原版一样，
+            // 而实例库总览卡片却带加载器徽标，两处不一致。
+            var icon = new Views.Controls.InstanceIcon(
+                26, instance.VersionId, instance.Type, instance.Loaders);
             var button = new Button
             {
                 Width = 42,
@@ -530,13 +534,7 @@ public partial class MainWindow : Window
                 BorderThickness = new Thickness(0),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Content = new Views.Controls.BlockIcon
-                {
-                    Kind = kind,
-                    IconSize = 26,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                },
+                Content = icon,
             };
             button.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
             ToolTip.SetTip(button,

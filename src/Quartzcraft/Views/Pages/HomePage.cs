@@ -18,6 +18,7 @@ using Quartzcraft.Views.Home;
 namespace Quartzcraft.Views.Pages;
 
 /// <summary>首页：最近游玩、当前实例大卡、账号与快速入口、游戏日历。</summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "重载闸门 SemaphoreSlim 是纯托管对象，页面随导航回收，不持有非托管句柄。")]
 public sealed class HomePage : PageBase
 {
     /// <summary>页面根内容。用固定顺序的宿主容器拼装，刷新时只换内容，不改变区块顺序。</summary>

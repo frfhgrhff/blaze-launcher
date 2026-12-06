@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -31,6 +31,7 @@ namespace Quartzcraft.Views.Pages;
 /// 助手「动手」的能力来自 <see cref="AssistantActions"/>（本地关键词匹配，真去执行），
 /// 闲聊和复杂问题才交给用户配置的在线模型。动作结果是一条带「已执行 / 未执行」标记的特殊消息。
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "对话的 CTS 是纯托管对象，页面切走时已取消，随页面回收。")]
 public sealed class AssistantPage : PageBase
 {
     /// <summary>当前活着的助手页，供主窗口 / 错误提示直接调用（未接线时为 null）。</summary>
@@ -1140,13 +1141,23 @@ public sealed class AssistantPage : PageBase
 
     private async void OnInputKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.Key == Key.ImeProcessed) return;
-        if (IsImeComposing()) return;
-        if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        // async void 没有 catch 的话，异常会直接冒到 SynchronizationContext 把进程带走。
+        // 键盘处理器尤其危险：用户随手一按就可能触发。
+        try
         {
-            e.Handled = true;
-            if (_busy) return;
-            await SendAsync();
+            if (e.Key == Key.ImeProcessed) return;
+            if (IsImeComposing()) return;
+            if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                e.Handled = true;
+                if (_busy) return;
+                await SendAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Quartzcraft.Core.Log.Warn("Assistant", "发送失败：" + ex.Message);
+            Toast.Show(Shell, "发送失败：" + ex.Message, ToastKind.Error);
         }
     }
 

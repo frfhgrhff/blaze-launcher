@@ -8,7 +8,8 @@
         Background="{DynamicResource AppBrush}"
         WindowStartupLocation="CenterScreen"
         SystemDecorations="None"
-        TransparencyLevelHint="None">
+        TransparencyLevelHint="None"
+        Icon="/Assets/blaze.ico">
 
   <Window.Styles>
     <StyleInclude Source="avares://BlazeLauncher/Styles/Base.axaml"/>
@@ -29,8 +30,12 @@
         <Border Grid.Row="0" Grid.ColumnSpan="3" Background="Transparent"
                 PointerPressed="OnTitleBarPressed" DoubleTapped="OnTitleBarDoubleTapped">
           <Grid ColumnDefinitions="*,Auto">
-            <StackPanel Orientation="Horizontal" Margin="16,0" VerticalAlignment="Center" Spacing="9">
-              <qc:IconShape IconPath="{x:Static qc:Ico.Cube}" IconSize="13" IconBrush="{DynamicResource AccentBrush}"/>
+            <StackPanel Orientation="Horizontal" Margin="16,0" VerticalAlignment="Center" Spacing="7">
+              <!-- 标题旁的图标：官方旋风人（Breeze）图，与应用图标一致 -->
+              <Image Source="avares://BlazeLauncher/Assets/breeze-title.png"
+                     Width="16" Height="16" Stretch="Uniform"
+                     RenderOptions.BitmapInterpolationMode="HighQuality"
+                     VerticalAlignment="Center"/>
               <TextBlock Text="Blaze Launcher" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
             </StackPanel>
 
@@ -57,7 +62,7 @@
                       Background="Transparent" BorderBrush="Transparent"
                       BorderThickness="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                       Click="OnBrandClick" ToolTip.Tip="回到首页">
-                <Image Source="avares://BlazeLauncher/Assets/blaze.png" Width="36" Height="36" Stretch="Uniform"
+                <Image Source="avares://BlazeLauncher/Assets/breeze-brand.png" Width="36" Height="36" Stretch="Uniform"
                        RenderOptions.BitmapInterpolationMode="HighQuality"/>
               </Button>
             </StackPanel>

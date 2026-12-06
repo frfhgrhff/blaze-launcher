@@ -19,6 +19,7 @@ namespace Quartzcraft.Views.Controls;
 ///
 /// 刻意不做的事：不伪造译文。没有 Key 就老老实实显示英文 + 「未配置 AI，无法翻译」。
 /// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification = "翻译控件的 CTS 是纯托管对象，控件随视觉树回收；取消逻辑已在 DetachedFromVisualTree 里处理。")]
 public sealed class TranslatedText : UserControl
 {
     private readonly ResourceTranslate _translator;
@@ -93,7 +94,21 @@ public sealed class TranslatedText : UserControl
         menu.Items.Add(copy);
         ContextMenu = menu;
 
+        // 只在真正可见时翻译，离开可视树就取消：
+        // 列表滚动会不断创建 / 回收这些控件，不取消的话
+        // 滚走的那一批仍在占并发名额，新滚进来的就要排队，
+        // 表现同样是「一直卡在翻译中」。
         AttachedToVisualTree += (_, _) => _ = TranslateAsync();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            try
+            {
+                _cts?.Cancel();
+                _cts?.Dispose();
+                _cts = null;
+            }
+            catch { }
+        };
 
         if (!_translator.CanTranslate)
         {
@@ -129,7 +144,10 @@ public sealed class TranslatedText : UserControl
             return;
         }
 
+        // 换新 CTS 前先释放旧的：反复重试会不断累积未释放的 CTS，
+        // 每个都挂着 linked token 注册，久了会拖慢线程池。
         _cts?.Cancel();
+        _cts?.Dispose();
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
 

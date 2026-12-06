@@ -31,11 +31,14 @@ public sealed class BlueprintService
 
     private static HttpClient CreateClient()
     {
-        var c = new HttpClient(new HttpClientHandler
+        // handler 由 HttpClient 托管（disposeHandler: true 为默认），不要单独释放。
+#pragma warning disable CA2000
+        var handler = new HttpClientHandler
         {
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
-        })
-        { Timeout = TimeSpan.FromSeconds(25) };
+        };
+        var c = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(25) };
+#pragma warning restore CA2000
         c.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
         c.DefaultRequestHeaders.Accept.ParseAdd("application/json");

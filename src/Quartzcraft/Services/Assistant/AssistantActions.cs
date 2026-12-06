@@ -83,7 +83,7 @@ public sealed class AssistantActions
             if (named is not null)
             {
                 status($"正在安装 {named.DisplayName}");
-                var outcome = await _app.Depends.InstallAsync(instance, named, false, msg => status(msg));
+                var outcome = await _app.Depends.InstallAsync(instance, named, false, msg => status(msg), ct);
                 return AssistantActionResult.Done(outcome.Ok
                     ? (outcome.Skipped
                         ? $"{named.DisplayName} 早就装好了（{outcome.FileName}），没重复下载。"
@@ -92,9 +92,9 @@ public sealed class AssistantActions
             }
 
             status("正在补齐基础前置");
-            var results = await _app.Depends.InstallEssentialsAsync(instance, msg => status(msg));
+            var results = await _app.Depends.InstallEssentialsAsync(instance, msg => status(msg), ct);
             var lines = results.Select(r => (r.Ok ? "· " : "× ") + r.Message).ToList();
-            await _app.Instances.ScanAsync();
+            await _app.Instances.ScanAsync(ct);
             var okAll = results.All(r => r.Ok);
             return AssistantActionResult.Done(
                 $"{instance.LoaderText} 实例「{instance.DisplayName ?? instance.Name}」的前置检查结果：\n" +
@@ -127,7 +127,7 @@ public sealed class AssistantActions
                 Type = type,
             }, msg => status(msg), ct);
 
-            await _app.Instances.ScanAsync();
+            await _app.Instances.ScanAsync(ct);
             _navigate(NavKey.Instances);
             return AssistantActionResult.Done($"装好了：{name}。\n已经切到「实例库」，点一下就能启动。");
         }

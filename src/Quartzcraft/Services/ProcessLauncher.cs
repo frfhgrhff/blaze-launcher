@@ -147,7 +147,11 @@ public static class ImageUtil
         {
             if (!File.Exists(path)) return null;
             using var fs = File.OpenRead(path);
+            // Bitmap 的所有权转给 Store 的缓存，由缓存统一持有到进程结束；
+            // 这里不能 using，否则返回的是已释放对象（CA2000 属误报）。
+#pragma warning disable CA2000
             var bmp = new Avalonia.Media.Imaging.Bitmap(fs);
+#pragma warning restore CA2000
             Store(path, 0, bmp);
             return bmp;
         }

@@ -82,7 +82,30 @@ public sealed class EditorBuildService
             process.Start();
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            await process.WaitForExitAsync().ConfigureAwait(false);
+
+            // 编译超时：dotnet 恢复阶段可能因网络问题长时间挂住（NuGet 源不可达时尤其明显）。
+            // 之前没有超时，界面会永远停在「正在编译…」，用户只能强杀。
+            // 10 分钟足够任何正常项目的完整构建；超时按失败处理并给出明确原因。
+            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+            try
+            {
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                sw.Stop();
+                Emit("编译超时（10 分钟），已终止。常见原因：NuGet 还原卡住 / 网络不可达。", true);
+                return (-1, sw.Elapsed, false);
+            }
+
+            // 关键：WaitForExitAsync 返回时，BeginOutputReadLine 的异步回调可能还没把
+            // 最后几行投递完（尤其是以 error 结尾的诊断行）。不等这一步的话，
+            // 用户会看到「编译失败但输出是空的」「最后一个错误不显示」——
+            // 这正是此前「编译好像有问题但又说不上来」的根因。
+            // 无参 WaitForExit() 会等到所有异步输出事件都处理完毕。
+            try { process.WaitForExit(); } catch { }
+
             sw.Stop();
             return (process.ExitCode, sw.Elapsed, _stopRequested);
         }

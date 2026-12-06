@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -125,6 +125,18 @@ public sealed class ResourceTranslate
     private readonly string _cacheDir;
     private readonly string _optionsPath;
     private readonly ConcurrentDictionary<string, Task<Result>> _inFlight = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 全局并发闸门。
+    ///
+    /// 之前只有批量接口限流，单条 TranslateAsync 不限——而下载页一屏会同时挂 20 个
+    /// TranslatedText，每个挂载即发请求，于是 20 个 AI 请求一起涌出去，
+    /// 用户看到的就是「一直卡在翻译中」。
+    /// 现在所有翻译共用这个闸门，同时最多 2 个在跑，其余排队。
+    /// 2 而不是更高：AI 接口本身有速率限制，并发太高反而全被限流、整体更慢。
+    /// </summary>
+    private static readonly SemaphoreSlim GlobalGate = new(2, 2);
+
     private bool _enabled = true;
 
     public ResourceTranslate(ITranslateEngine engine, string? cacheDir = null)
@@ -187,9 +199,21 @@ public sealed class ResourceTranslate
 
     private async Task<Result> TranslateCoreAsync(string path, string id, string title, string text, CancellationToken ct)
     {
+        // 全局限流：同一时刻最多 2 条翻译在跑。
+        // 不做限流时，一屏 20 条资源会同时发 20 个请求，AI 接口排队 + 限流，
+        // 表现就是「一直卡在翻译中」且迟迟不出结果。
+        var acquired = false;
         try
         {
-            var translated = await _engine.TranslateAsync(title, Clamp(text), ct);
+            await GlobalGate.WaitAsync(ct).ConfigureAwait(false);
+            acquired = true;
+
+            // 单条超时：AI 接口偶尔会挂住不返回，无限等会让控件永远停在「翻译中」。
+            // 60 秒足够翻一段简介；超时就回退原文，用户可以手动重试。
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+
+            var translated = await _engine.TranslateAsync(title, Clamp(text), timeout.Token).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(translated))
                 return new Result(text, false, "AI 返回空译文，先显示原文");
             if (LooksLikeNoTranslation(text, translated))
@@ -197,6 +221,12 @@ public sealed class ResourceTranslate
 
             WriteCache(path, id, title, text, translated);
             return new Result(translated, true, "已翻译");
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // 是超时取消，不是用户主动取消
+            // 超时已通过 linked token 传给引擎，这里不需要额外动作
+            return new Result(text, false, "翻译超时（60 秒），先显示原文");
         }
         catch (OperationCanceledException)
         {
@@ -206,6 +236,10 @@ public sealed class ResourceTranslate
         {
             Log.Warn("ResourceTranslate", "翻译失败：" + ex.GetType().Name + " " + ex.Message);
             return new Result(text, false, "翻译失败，先显示原文：" + ex.Message);
+        }
+        finally
+        {
+            if (acquired) GlobalGate.Release();
         }
     }
 
