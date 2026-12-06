@@ -53,8 +53,12 @@ public sealed class InstancesPage : PageBase
     /// <summary>开发用：切到指定子页并等待渲染完成。</summary>
     public async Task ShowTabForShotsAsync(int index)
     {
+        // 截图 / 自检要直接看子页，必须先切到管理视图，
+        // 否则会拍到总览（两级视图改造后容易漏这一步）。
+        _inManageView = true;
         _tabIndex = Math.Clamp(index, 0, Tabs.Length - 1);
         await RenderDetailAsync();
+        ApplyViewMode();
     }
 
     public InstancesPage(AppServices app, MainWindow shell) : base(app, shell)
@@ -856,6 +860,8 @@ public sealed class InstancesPage : PageBase
         else
             Add("复制实例", () => DuplicateAsync(instance));
         Add("导出为压缩包", () => ExportAsync(instance));
+        Add("导出启动配方…", () => ExportRecipeAsync(instance));
+        Add("导入启动配方…", () => ImportRecipeAsync(instance));
         Add("升级到新版本…", () => UpgradeAsync(instance));
         Add("设置分组…", () => SetGroupAsync(instance));
         if (!string.IsNullOrWhiteSpace(instance.Group))
@@ -1685,6 +1691,104 @@ public sealed class InstancesPage : PageBase
         }
     }
 
+    /// <summary>
+    /// 模组体检结果卡片。
+    ///
+    /// 分级显示：错误（会崩）在前、警告（可能出问题）在后，每条都给出「怎么办」。
+    /// 全部正常时只留一行绿色的「依赖关系正常」，不占版面。
+    /// </summary>
+    private Control ModHealthCard(McInstance instance, ModHealth.Report report)
+    {
+        var stack = new StackPanel { Spacing = 8 };
+
+        if (!report.HasProblems)
+        {
+            var ok = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            ok.Children.Add(Ui.Icon(Ico.Check, 14, "SuccessBrush"));
+            ok.Children.Add(new TextBlock
+            {
+                Text = report.Headline,
+                FontSize = 11.5,
+                Foreground = Ui.Res("TextMutedBrush"),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            return ok;
+        }
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        head.Children.Add(Ui.Icon(report.ErrorCount > 0 ? Ico.Warn : Ico.Info, 15,
+            report.ErrorCount > 0 ? "DangerBrush" : "WarningBrush"));
+        head.Children.Add(new TextBlock
+        {
+            Text = report.Headline,
+            FontSize = 13,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        stack.Children.Add(head);
+
+        // 错误优先，其次警告；同类里按类型聚在一起
+        var ordered = report.Issues
+            .Where(i => i.Level != ModHealth.Severity.Info)
+            .OrderBy(i => i.Level == ModHealth.Severity.Error ? 0 : 1)
+            .ThenBy(i => i.Kind)
+            .Take(12);
+
+        foreach (var issue in ordered)
+        {
+            var row = new StackPanel { Spacing = 2 };
+
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            line.Children.Add(new Border
+            {
+                Background = Ui.Res(issue.Level == ModHealth.Severity.Error ? "DangerBrush" : "WarningBrush"),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(5, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = issue.Kind,
+                    FontSize = 9.5,
+                    FontWeight = FontWeight.SemiBold,
+                    Foreground = Brushes.White,
+                },
+            });
+            line.Children.Add(new TextBlock
+            {
+                Text = issue.FileName,
+                FontSize = 11.5,
+                FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 420,
+            });
+            row.Children.Add(line);
+
+            row.Children.Add(new TextBlock
+            {
+                Text = issue.Message,
+                FontSize = 11,
+                Foreground = Ui.Res("TextSecondaryBrush"),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 560,
+            });
+
+            if (!string.IsNullOrWhiteSpace(issue.FixHint))
+                row.Children.Add(new TextBlock
+                {
+                    Text = "→ " + issue.FixHint,
+                    FontSize = 11,
+                    Foreground = Ui.Res("AccentBrush"),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 560,
+                });
+
+            stack.Children.Add(row);
+        }
+
+        return Ui.Card(stack, "14");
+    }
+
     private Control ModTab(McInstance instance)
     {
         var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
@@ -1717,6 +1821,20 @@ public sealed class InstancesPage : PageBase
         add.Margin = new Thickness(8, 0, 0, 0);
         header.Children.Add(add);
         stack.Children.Add(header);
+
+        // 模组体检：启动前先把「缺前置 / 重复 / 空 jar / 版本不符」摆出来。
+        // 这些是崩溃日志里最难自查的几类问题，放在最上面比藏在列表里有用。
+        var healthHost = new StackPanel { Spacing = 8 };
+        stack.Children.Add(healthHost);
+        _ = Task.Run(async () =>
+        {
+            var report = await ModHealth.InspectAsync(instance);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                healthHost.Children.Clear();
+                healthHost.Children.Add(ModHealthCard(instance, report));
+            });
+        });
 
         // 前置模组面板放在列表上方：缺 Fabric API 时，用户最先该看到的就是这一块
         stack.Children.Add(DependencyPanel(instance));
@@ -2235,6 +2353,98 @@ public sealed class InstancesPage : PageBase
             await RefreshAsync();
         }
         catch (Exception ex) { Toast.Show(this, ex.Message, ToastKind.Error); }
+    }
+
+    /// <summary>
+    /// 导出「启动配方」：一份几 KB 的 JSON，只含配置与模组清单，不含 jar。
+    /// 适合发给朋友「照这个配」，对方导入后启动器会自动对齐版本与参数。
+    /// </summary>
+    private async Task ExportRecipeAsync(McInstance instance)
+    {
+        try
+        {
+            var recipe = LaunchRecipe.FromInstance(instance);
+            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            var suggested = Path.Combine(desktop,
+                (instance.DisplayName ?? instance.Name) + LaunchRecipe.FileSuffix);
+
+            var path = await Core.FilePicker.SaveFileAsync(Shell, "保存启动配方", suggested, "启动配方", "json");
+            if (string.IsNullOrWhiteSpace(path)) return;
+
+            if (await LaunchRecipe.SaveAsync(recipe, path!))
+            {
+                var open = await Views.Dialogs.ConfirmDialog.ShowAsync(Shell, "已导出启动配方",
+                    $"配方包含：\n{LaunchRecipe.Summarize(recipe)}\n\n" +
+                    "注意：配方不含 mod jar 本体，对方导入后需要自己装同样的模组。\n\n" +
+                    $"保存位置：\n{path}\n\n要打开所在文件夹吗？", "打开文件夹");
+                if (open && Path.GetDirectoryName(path) is { } dir)
+                    global::Quartzcraft.App.OpenUrl(dir);
+            }
+            else Toast.Show(Shell, "导出失败，详见日志", ToastKind.Error);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Recipe", ex.Message);
+            Toast.Show(Shell, "导出配方失败：" + ex.Message, ToastKind.Error);
+        }
+    }
+
+    /// <summary>
+    /// 导入「启动配方」到当前实例。
+    ///
+    /// 只覆盖配置类字段（内存 / 参数 / 标题 / 服务器 / 隔离），
+    /// 不动存档、账号与图标；导入后列出「对方有而你没有」的模组文件名。
+    /// </summary>
+    private async Task ImportRecipeAsync(McInstance instance)
+    {
+        try
+        {
+            var path = await Core.FilePicker.PickFileAsync(Shell, "选择启动配方", "启动配方", "json");
+            if (string.IsNullOrWhiteSpace(path)) return;
+
+            var recipe = await LaunchRecipe.LoadAsync(path!);
+            if (recipe is null)
+            {
+                Toast.Show(Shell, "这个文件不是有效的启动配方", ToastKind.Error);
+                return;
+            }
+
+            var preview = LaunchRecipe.Summarize(recipe);
+            var confirm = await Views.Dialogs.ConfirmDialog.ShowAsync(Shell, "导入启动配方",
+                $"{preview}\n\n" +
+                $"目标实例：{instance.DisplayName ?? instance.Name}（当前 {instance.VersionId}）\n\n" +
+                "导入会覆盖当前实例的内存、参数、窗口标题、默认服务器与隔离设置。\n" +
+                "存档、账号、图标不受影响。\n\n确认导入吗？", "确认导入");
+            if (!confirm) return;
+
+            var changed = LaunchRecipe.ApplyTo(recipe, instance);
+            App.Game.SaveInstanceMetadata(instance);
+
+            var missing = LaunchRecipe.MissingMods(recipe, instance);
+            var msg = changed.Count > 0
+                ? "已应用：" + string.Join("、", changed)
+                : "配方里没有需要修改的配置项";
+
+            if (missing.Count > 0)
+            {
+                var list = string.Join("\n", missing.Take(12).Select(m => "  · " + m));
+                if (missing.Count > 12) list += $"\n  … 还有 {missing.Count - 12} 个";
+                msg += $"\n\n配方里还有 {missing.Count} 个模组本地没有：\n{list}\n\n" +
+                       "这些需要你自己去下载（启动器不代下，避免装来路不明的 jar）。";
+            }
+            else if (recipe.Mods.Count > 0)
+            {
+                msg += "\n\n模组清单与本地一致，可以直接启动。";
+            }
+
+            await Views.Dialogs.ConfirmDialog.ShowAsync(Shell, "导入完成", msg, "知道了");
+            await RenderDetailAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Recipe", ex.Message);
+            Toast.Show(Shell, "导入配方失败：" + ex.Message, ToastKind.Error);
+        }
     }
 
     private async Task DuplicateAsync(McInstance instance)

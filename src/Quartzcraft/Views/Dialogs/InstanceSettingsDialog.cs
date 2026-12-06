@@ -79,6 +79,53 @@ public sealed class InstanceSettingsDialog : DialogBase
         Body.Children.Add(SectionTitle("启动参数"));
         Body.Children.Add(Field("默认服务器", _server));
         Body.Children.Add(Field("窗口标题", _windowTitle));
+
+        // JVM 参数：预设 + 手动编辑。
+        // 手写满屏 -XX: 开关对新手不友好，且容易写出互相冲突的参数（两个 -XX:+Use?GC
+        // 会让 JVM 直接启动失败）。这里给一组带说明的预设，选中即填入；
+        // 参数框始终可编辑，预设只是「起手式」，不会锁死用户。
+        var presetRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var presetBox = new ComboBox
+        {
+            MinWidth = 240,
+            MinHeight = 32,
+            PlaceholderText = "选择预设（可再手动改）",
+            ItemsSource = JvmPresets.All.Select(p => (p.Recommended ? "★ " : "") + p.Name).ToList(),
+        };
+        var presetHint = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false,
+        };
+
+        presetBox.SelectionChanged += (_, _) =>
+        {
+            var idx = presetBox.SelectedIndex;
+            if (idx < 0 || idx >= JvmPresets.All.Count) return;
+            var preset = JvmPresets.All[idx];
+            // 应用时自动清掉同族冲突参数，避免 +UseG1GC 和 +UseZGC 并存
+            var merged = JvmPresets.Apply(Tokenize(_jvm.Text), preset);
+            _jvm.Text = JvmPresets.ToText(merged);
+            presetHint.Text = preset.Summary + "\n\n" + preset.Detail;
+            presetHint.IsVisible = true;
+        };
+
+        presetRow.Children.Add(presetBox);
+        presetRow.Children.Add(Ui.Button("查看说明", _ =>
+        {
+            var idx = presetBox.SelectedIndex;
+            var preset = idx >= 0 && idx < JvmPresets.All.Count ? JvmPresets.All[idx] : null;
+            presetHint.Text = preset is null
+                ? "先选一个预设，再点这里看它做了什么、有什么代价。"
+                : preset.Summary + "\n\n" + preset.Detail;
+            presetHint.IsVisible = true;
+        }, icon: Ui.Icon(Ico.Info, 13)));
+
+        Body.Children.Add(Field("JVM 参数预设", new StackPanel { Spacing = 7, Children = { presetRow, presetHint } },
+            "预设只填空，不会覆盖你自己写的 -D 参数；同族的冲突参数会被自动替换。"));
+
         Body.Children.Add(Field("JVM 参数", _jvm));
         Body.Children.Add(Field("游戏参数", _gameArgs));
         Body.Children.Add(SectionTitle("外观"));
