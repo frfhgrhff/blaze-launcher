@@ -43,7 +43,8 @@ public sealed class BbsmcService
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
             AllowAutoRedirect = true,
         };
-        var c = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
+        // handler 由 HttpClient 托管（disposeHandler: true），这里不要 using。
+        var c = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(25) };
         // BBSMC 的 CDN 会拦掉没有浏览器 UA 的请求
         c.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
