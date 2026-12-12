@@ -772,6 +772,7 @@ public sealed class DownloadPage : PageBase
 
     public override void OnNavigatedAway()
     {
+        App.Cart.Changed -= OnCartChanged;   // 购物车是长生命周期服务，不取消会每次进页多订阅一次
         UnhookInstances();
         _cts?.Cancel();
     }

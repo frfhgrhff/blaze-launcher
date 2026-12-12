@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -25,15 +25,26 @@ public sealed class AccountChangedEventArgs : EventArgs
 public sealed class AccountService
 {
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly AppServices _app;
 
-    /// <summary>微软账号需要你在 Azure 门户注册一个“移动和桌面应用”并填写此处的客户端 ID。</summary>
-    public const string MicrosoftClientId = "";
+    /// <summary>
+    /// 微软账号登录用的 Azure 客户端 ID。
+    ///
+    /// 正版登录需要用户在 Azure 门户注册一个「移动和桌面应用」并填入它的客户端 ID，
+    /// 这是微软的强制要求（不能内置通用 ID）。
+    /// 用户填在「设置 → 账号」里，这里读出来用。
+    /// </summary>
+    public string MicrosoftClientId =>
+        string.IsNullOrWhiteSpace(_app.Settings.MicrosoftClientId)
+            ? ""
+            : _app.Settings.MicrosoftClientId.Trim();
 
     public AccountStore Store { get; }
     public event EventHandler<AccountChangedEventArgs>? Changed;
 
     public AccountService(AppServices app)
     {
+        _app = app;
         Store = app.AccountStore;
     }
 
@@ -161,7 +172,7 @@ public sealed class AccountService
     public async Task<DeviceCodeInfo?> StartMicrosoftLoginAsync(string clientId, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(clientId))
-            throw new InvalidOperationException("尚未配置微软应用客户端 ID：请在「账号」页选择「离线账号」，或于 AccountService.MicrosoftClientId 填写自行申请的 Azure 客户端 ID。");
+            throw new InvalidOperationException("尚未配置微软应用客户端 ID。正版登录需要你到「设置 → 账号」填写一个 Azure 客户端 ID（免费申请，步骤见设置页说明）。在此之前可以先用「离线账号」进游戏。");
 
         var form = new Dictionary<string, string>
         {

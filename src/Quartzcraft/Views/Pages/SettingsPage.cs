@@ -36,6 +36,7 @@ public sealed class SettingsPage : PageBase
         ("Java", Ico.Java),
         ("下载", Ico.Download),
         ("联机", Ico.Link),
+        ("账号", Ico.Users),
         ("其他", Ico.Settings),
         ("关于", Ico.Info),
     };
@@ -119,7 +120,8 @@ public sealed class SettingsPage : PageBase
             case 2: RenderJava(); break;
             case 3: RenderDownload(); break;
             case 4: RenderLink(); break;
-            case 5: RenderOther(); break;
+            case 5: RenderAccount(); break;
+            case 6: RenderOther(); break;
             default: RenderAbout(); break;
         }
     }
@@ -1010,6 +1012,57 @@ public sealed class SettingsPage : PageBase
     }
 
     // ---------------------------------------------------------------- 联机
+
+    /// <summary>
+    /// 「账号」分区：正版登录所需的 Azure 客户端 ID。
+    ///
+    /// 为什么需要用户自己填：微软要求每个应用注册自己的客户端 ID，
+    /// 不能内置一个通用的（否则任何人都能冒充）。之前硬编码空串，
+    /// 结果就是「正版账号不可用」而且用户完全不知道该怎么办。
+    /// </summary>
+    private void RenderAccount()
+    {
+        var box = new TextBox
+        {
+            Text = App.Settings.MicrosoftClientId,
+            Watermark = "例如 00000000-0000-0000-0000-000000000000",
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 12,
+            Width = 380,
+        };
+        box.LostFocus += (_, _) =>
+        {
+            var v = box.Text?.Trim() ?? "";
+            if (v == App.Settings.MicrosoftClientId) return;
+            App.Settings.MicrosoftClientId = v;
+            Save();
+        };
+
+        var hint = new TextBlock
+        {
+            Text = "申请步骤：portal.azure.com → 应用注册 → 新注册 → 账户类型选「个人 Microsoft 账户」" +
+                   "→ 平台选「移动和桌面应用」→ 允许公共客户端流 → 把「应用程序(客户端) ID」填到上面。" +
+                   "不填也能用「离线账号」进游戏。",
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 520,
+        };
+
+        var status = new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(App.Settings.MicrosoftClientId)
+                ? "当前未配置 —— 正版登录不可用"
+                : "已配置",
+            FontSize = 11.5,
+            Foreground = Ui.Res(string.IsNullOrWhiteSpace(App.Settings.MicrosoftClientId) ? "WarningBrush" : "SuccessBrush"),
+        };
+
+        _content.Children.Add(SectionCard("正版登录（微软账号）", null,
+            Row("Azure 客户端 ID", "微软要求每个启动器注册自己的应用 ID。", box),
+            Row("状态", null, status),
+            Row("怎么申请", null, hint)));
+    }
 
     private void RenderLink()
     {

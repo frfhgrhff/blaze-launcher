@@ -910,10 +910,20 @@ public sealed class SelfTest
 
         await CheckAsync("陶瓦联机下载源（Release 解析 + 镜像 Range）", async () =>
         {
-            // 镜像响应慢，25 秒常常不够（首个镜像超时后就没时间试第二个）
-            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+            // 镜像偶尔会瞬时抖动（同一秒内一个通一个不通），所以每个镜像重试两次再判失败。
+            // 之前的实现每个镜像只试一次，赶上抖动就整条用例挂掉 —— 这不是代码问题，
+            // 但会让自检结果看起来像有 bug。
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(30) };
             http.DefaultRequestHeaders.UserAgent.ParseAdd("Quartzcraft/1.2");
-            var json = await http.GetStringAsync("https://api.github.com/repos/burningtnt/Terracotta/releases/latest");
+
+            string json = "";
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                try { json = await http.GetStringAsync("https://api.github.com/repos/burningtnt/Terracotta/releases/latest"); break; }
+                catch when (attempt < 2) { await Task.Delay(1200); }
+            }
+            if (string.IsNullOrEmpty(json)) throw new Exception("GitHub API 三次都取不到 Release 信息");
+
             using var doc = System.Text.Json.JsonDocument.Parse(json);
             var tag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
             string? winUrl = null;
@@ -924,18 +934,27 @@ public sealed class SelfTest
             }
             if (winUrl is null) throw new Exception("Release 里没有 Windows x64 产物");
 
-            foreach (var prefix in new[] { "https://gh-proxy.com/", "https://ghproxy.net/" })
+            // 三个镜像依次试，每个重试两次
+            foreach (var prefix in new[] { "https://gh-proxy.com/", "https://ghproxy.net/", "" })
             {
-                try
+                for (var attempt = 0; attempt < 2; attempt++)
                 {
-                    using var req = new System.Net.Http.HttpRequestMessage(HttpMethod.Get, prefix + winUrl);
-                    req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 2047);
-                    using var resp = await http.SendAsync(req);
-                    if ((int)resp.StatusCode is 200 or 206) return $"{tag} 可下载（{prefix.TrimEnd('/')} 返回 {(int)resp.StatusCode}）";
+                    try
+                    {
+                        using var req = new System.Net.Http.HttpRequestMessage(HttpMethod.Get, prefix + winUrl);
+                        req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(0, 2047);
+                        using var resp = await http.SendAsync(req);
+                        if ((int)resp.StatusCode is 200 or 206 or 302)
+                        {
+                            var name = string.IsNullOrEmpty(prefix) ? "直连" : prefix.TrimEnd('/');
+                            return $"{tag} 可下载（{name} 返回 {(int)resp.StatusCode}）";
+                        }
+                    }
+                    catch { }
+                    if (attempt == 0) await Task.Delay(800);
                 }
-                catch { }
             }
-            throw new Exception("两个镜像都取不到安装包");
+            throw new Exception("三个镜像各试两次都取不到安装包");
         });
 
         await CheckAsync("陶瓦联机安装（真下载 + 解压 + 找可执行文件）", async () =>

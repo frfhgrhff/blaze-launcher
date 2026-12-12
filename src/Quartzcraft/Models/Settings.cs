@@ -95,6 +95,16 @@ public sealed class Settings
     public string? AssistantBaseUrl { get; set; }
 
     // 服务器
+
+    /// <summary>
+    /// 微软账号登录用的 Azure 客户端 ID。
+    ///
+    /// 正版登录需要你自己在 Azure 门户注册一个「移动和桌面应用」并填入它的客户端 ID，
+    /// 这是微软的强制要求（不能内置一个通用 ID，否则任何人都能冒充你的应用）。
+    /// 之前这里是硬编码空串，导致「正版账号不可用」而且用户完全不知道该怎么办 ——
+    /// 现在放进设置里，用户可以在「设置 → 账号」自行填写。
+    /// </summary>
+    public string MicrosoftClientId { get; set; } = "";
     public string ServerJavaArgs { get; set; } = "-XX:+UseG1GC -Xmx2G";
 
     // 其他

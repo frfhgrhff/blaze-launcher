@@ -24,6 +24,8 @@ public sealed class InstancesPage : PageBase
     private readonly TextBox _search = new() { Watermark = "搜索实例…", MinHeight = 34 };
     private McInstance? _selected;
     private int _tabIndex;
+    /// <summary>搜索防抖：每按一个键就全量重渲染列表，实例多时会明显卡顿。</summary>
+    private Avalonia.Threading.DispatcherTimer? _searchDebounce;
     private readonly StackPanel _detailContent = new() { Spacing = 14 };
     private readonly ScrollViewer _detailScroll;
     private Control? _emptyView;
@@ -101,7 +103,7 @@ public sealed class InstancesPage : PageBase
         root.Children.Add(detailHost);
 
         Content = root;
-        _search.TextChanged += (_, _) => _ = RenderListAsync();
+        _search.TextChanged += (_, _) => DebounceSearch();
         ApplyViewMode();
     }
 
@@ -164,6 +166,13 @@ public sealed class InstancesPage : PageBase
         open.Click += (_, _) => global::Quartzcraft.App.OpenUrl(App.CurrentGameDir);
         menu.Items.Add(open);
         menu.ShowAt(anchor);
+    }
+
+    /// <summary>离开页面时停掉搜索防抖计时器。</summary>
+    public override void OnNavigatedAway()
+    {
+        _searchDebounce?.Stop();
+        _searchDebounce = null;
     }
 
     public override async Task LoadAsync()
@@ -592,6 +601,28 @@ public sealed class InstancesPage : PageBase
     /// 两级视图改造后，管理页不再有「左侧实例列表」，
     /// 所以这里只需要重画总览网格；旧的列表渲染逻辑已删除。
     /// </summary>
+    /// <summary>
+    /// 搜索输入防抖：200ms 内的连续输入只触发一次重渲染。
+    ///
+    /// 之前每按一个键就全量重建实例列表（每个卡片都要建图标、文本、按钮），
+    /// 实例多的时候打字会明显卡顿。
+    /// </summary>
+    private void DebounceSearch()
+    {
+        _searchDebounce?.Stop();
+        _searchDebounce = new Avalonia.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(200),
+        };
+        _searchDebounce.Tick += (_, _) =>
+        {
+            _searchDebounce?.Stop();
+            _searchDebounce = null;
+            _ = RenderListAsync();
+        };
+        _searchDebounce.Start();
+    }
+
     private Task RenderListAsync()
     {
         RenderOverview();

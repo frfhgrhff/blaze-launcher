@@ -401,6 +401,19 @@ public sealed class SeedMapPage : PageBase
 
     // ------------------------------------------------------------------ 生命周期
 
+    /// <summary>
+    /// 离开页面时停掉防抖计时器。
+    ///
+    /// 这个计时器每 180ms 触发一次重新渲染。页面切走后如果不停止，
+    /// 它会继续在后台跑（而且渲染的还是已卸载的控件），既浪费 CPU，
+    /// 也可能在控件已释放后访问导致异常。
+    /// </summary>
+    public override void OnNavigatedAway()
+    {
+        _debounce?.Stop();
+        _debounce = null;
+    }
+
     public override async Task LoadAsync()
     {
         _zoomBox.ItemsSource = ZoomLabels.ToList();
