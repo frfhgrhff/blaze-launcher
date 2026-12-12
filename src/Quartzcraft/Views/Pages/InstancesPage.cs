@@ -1681,6 +1681,307 @@ public sealed class InstancesPage : PageBase
     /// 分级显示：错误（会崩）在前、警告（可能出问题）在后，每条都给出「怎么办」。
     /// 全部正常时只留一行绿色的「依赖关系正常」，不占版面。
     /// </summary>
+    /// <summary>
+    /// 模组依赖图卡片。
+    ///
+    /// 体检告诉你「缺什么」，这张卡告诉你「关系长什么样」：
+    ///   · 核心前置：被很多模组依赖的（删了会崩一片）
+    ///   · 孤岛模组：没有任何东西依赖它的（可能删得掉）
+    ///   · 缺失项：声明了但找不到的
+    /// </summary>
+    /// <summary>
+    /// 实例快照区：创建 / 回滚 / 删除快照。
+    ///
+    /// 快照只记「配置 + 模组清单」，不复制 jar 本体（体积太大）。
+    /// 所以回滚的语义是恢复配置并告诉你缺哪些模组，界面上必须说清楚。
+    /// </summary>
+    private Control BuildSnapshotSection(McInstance instance)
+    {
+        var stack = new StackPanel { Spacing = 9 };
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        head.Children.Add(Ui.Icon(Ico.Clock, 14, "AccentBrush"));
+        head.Children.Add(new TextBlock
+        {
+            Text = "实例快照",
+            FontSize = 13,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        stack.Children.Add(head);
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = "记录当前版本 / 加载器 / 模组清单。回滚只恢复配置，不会找回删掉的模组文件。",
+            FontSize = 11,
+            Foreground = Ui.Res("TextMutedBrush"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        var listHost = new StackPanel { Spacing = 6 };
+        var hint = new TextBlock { FontSize = 11, Foreground = Ui.Res("TextMutedBrush") };
+
+        void Refresh()
+        {
+            listHost.Children.Clear();
+            var all = InstanceSnapshot.List(instance);
+            if (all.Count == 0)
+            {
+                hint.Text = "还没有快照。建议在装/卸模组之前先创建一个。";
+                return;
+            }
+            hint.Text = $"共 {all.Count} 个快照（最多保留 10 个）";
+            foreach (var snap in all) listHost.Children.Add(BuildSnapshotRow(instance, snap, Refresh));
+        }
+
+        var create = Ui.Button("创建快照", async b =>
+        {
+            b.IsEnabled = false;
+            try
+            {
+                var name = await Views.Dialogs.TextInputDialog.ShowAsync(Shell, "创建实例快照",
+                    "给这个快照写个备注（例如「装钠之前」）", "");
+                if (name is null) return;
+                await InstanceSnapshot.CreateAsync(instance, name);
+                Refresh();
+                Toast.Show(Shell, "快照已创建", ToastKind.Success, 2000);
+            }
+            catch (Exception ex) { Toast.Show(Shell, "创建失败：" + ex.Message, ToastKind.Error); }
+            finally { b.IsEnabled = true; }
+        }, accent: true, icon: Ui.Icon(Ico.Plus, 13, "TextPrimaryBrush"));
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        row.Children.Add(create);
+        row.Children.Add(hint);
+        stack.Children.Add(row);
+
+        Refresh();
+        stack.Children.Add(listHost);
+        return Ui.Card(stack, "14");
+    }
+
+    private Control BuildSnapshotRow(McInstance instance, InstanceSnapshot.Manifest snap, Action onChanged)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };
+
+        var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock
+        {
+            Text = snap.Name,
+            FontSize = 12,
+            FontWeight = FontWeight.Medium,
+        });
+        text.Children.Add(new TextBlock
+        {
+            Text = snap.Describe(),
+            FontSize = 10.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+        });
+        grid.Children.Add(text);
+
+        var rollback = Ui.Button("回滚", async b =>
+        {
+            b.IsEnabled = false;
+            try
+            {
+                var (ok, missing, msg) = InstanceSnapshot.RollbackConfig(App, instance, snap);
+                if (!ok)
+                {
+                    Toast.Show(Shell, msg, ToastKind.Error, 4000);
+                    return;
+                }
+
+                Toast.Show(Shell, msg, missing.Count > 0 ? ToastKind.Warning : ToastKind.Success, 5000);
+                if (missing.Count > 0)
+                {
+                    var tips = string.Join("\n", missing.Take(8));
+                    await Views.Dialogs.TextInputDialog.ShowAsync(Shell, "以下模组需要重新安装",
+                        tips + (missing.Count > 8 ? $"\n…共 {missing.Count} 个" : ""), "");
+                }
+                _ = RenderDetailAsync();
+            }
+            catch (Exception ex) { Toast.Show(Shell, "回滚失败：" + ex.Message, ToastKind.Error); }
+            finally { b.IsEnabled = true; }
+        }, icon: Ui.Icon(Ico.Refresh, 13));
+        Grid.SetColumn(rollback, 1);
+        rollback.Margin = new Thickness(8, 0, 0, 0);
+        grid.Children.Add(rollback);
+
+        var del = Ui.Button("", b =>
+        {
+            if (!InstanceSnapshot.Delete(instance, snap.Id)) return;
+            onChanged();
+        }, icon: Ui.Icon(Ico.Trash, 13));
+        ToolTip.SetTip(del, "删除这个快照");
+        Grid.SetColumn(del, 2);
+        del.Margin = new Thickness(6, 0, 0, 0);
+        grid.Children.Add(del);
+
+        return new Border
+        {
+            Padding = new Thickness(10, 7),
+            CornerRadius = new CornerRadius(8),
+            Background = Ui.Res("Panel2Brush"),
+            Child = grid,
+        };
+    }
+
+    private Control ModGraphCard(ModGraph.Graph graph)
+    {
+        var stack = new StackPanel { Spacing = 10 };
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        head.Children.Add(Ui.Icon(Ico.Link, 14, "AccentBrush"));
+        head.Children.Add(new TextBlock
+        {
+            Text = "依赖关系",
+            FontSize = 13,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        head.Children.Add(new TextBlock
+        {
+            Text = graph.Describe(),
+            FontSize = 11,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 0, 0, 0),
+        });
+        stack.Children.Add(head);
+
+        if (graph.Nodes.Count == 0)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = "还没有模组，装几个之后这里会显示依赖关系。",
+                FontSize = 11.5,
+                Foreground = Ui.Res("TextMutedBrush"),
+            });
+            return Ui.Card(stack, "14");
+        }
+
+        // ---- 核心前置 ----
+        var core = graph.CoreMods().ToList();
+        if (core.Count > 0)
+        {
+            stack.Children.Add(SectionLabel("核心前置（被依赖最多）", Ico.Shield));
+            var wrap = new WrapPanel();
+            foreach (var n in core)
+            {
+                var badge = new Border
+                {
+                    Classes = { "pill" },
+                    Margin = new Thickness(0, 0, 6, 4),
+                    Background = Ui.Res("AccentBrushSofter"),
+                    Child = new TextBlock
+                    {
+                        Text = $"{n.Name} × {n.DependedBy.Count}",
+                        FontSize = 10.5,
+                        Foreground = Ui.Res("AccentBrush"),
+                    },
+                };
+                ToolTip.SetTip(badge, "被 " + string.Join("、", n.DependedBy.Take(6)) +
+                    (n.DependedBy.Count > 6 ? " 等" : "") + " 依赖");
+                wrap.Children.Add(badge);
+            }
+            stack.Children.Add(wrap);
+        }
+
+        // ---- 缺失项 ----
+        if (graph.Missing.Count > 0)
+        {
+            stack.Children.Add(SectionLabel("声明了但找不到", Ico.Warn));
+            var wrap = new WrapPanel();
+            foreach (var id in graph.Missing.Take(20))
+            {
+                wrap.Children.Add(new Border
+                {
+                    Classes = { "pill" },
+                    Margin = new Thickness(0, 0, 6, 4),
+                    Background = Ui.Res("DangerBrushSofter"),
+                    Child = new TextBlock { Text = id, FontSize = 10.5, Foreground = Ui.Res("DangerBrush") },
+                });
+            }
+            stack.Children.Add(wrap);
+        }
+
+        // ---- 孤岛模组 ----
+        var isolated = graph.Isolated().Take(8).ToList();
+        if (isolated.Count > 0)
+        {
+            stack.Children.Add(SectionLabel("没有被依赖的模组", Ico.Info));
+            var wrap = new WrapPanel();
+            foreach (var n in isolated)
+            {
+                var badge = new Border
+                {
+                    Classes = { "pill" },
+                    Margin = new Thickness(0, 0, 6, 4),
+                    Child = new TextBlock
+                    {
+                        Text = n.Name,
+                        FontSize = 10.5,
+                        Foreground = Ui.Res("TextSecondaryBrush"),
+                    },
+                };
+                ToolTip.SetTip(badge, "没有其他模组依赖它。如果是独立功能（如优化、小地图），这是正常的。");
+                wrap.Children.Add(badge);
+            }
+            stack.Children.Add(wrap);
+        }
+
+        // ---- 完整边列表（可折叠）
+        if (graph.Edges.Count > 0)
+        {
+            var detail = new StackPanel { Spacing = 4, IsVisible = false };
+            var nameOf = graph.Nodes.ToDictionary(n => n.Id, n => n.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var (from, to) in graph.Edges.Take(60))
+            {
+                var a = nameOf.TryGetValue(from, out var an) ? an : from;
+                var b = nameOf.TryGetValue(to, out var bn) ? bn : to;
+                detail.Children.Add(new TextBlock
+                {
+                    Text = $"  {a}  →  {b}",
+                    FontSize = 10.5,
+                    Foreground = Ui.Res("TextMutedBrush"),
+                });
+            }
+            if (graph.Edges.Count > 60)
+                detail.Children.Add(new TextBlock
+                {
+                    Text = $"  …还有 {graph.Edges.Count - 60} 条",
+                    FontSize = 10.5,
+                    Foreground = Ui.Res("TextMutedBrush"),
+                });
+
+            var toggle = Ui.Button($"展开全部 {graph.Edges.Count} 条依赖",
+                b =>
+                {
+                    detail.IsVisible = !detail.IsVisible;
+                    b.Content = detail.IsVisible ? "收起" : $"展开全部 {graph.Edges.Count} 条依赖";
+                }, icon: Ui.Icon(Ico.ChevronRight, 13));
+            stack.Children.Add(toggle);
+            stack.Children.Add(detail);
+        }
+
+        return Ui.Card(stack, "14");
+    }
+
+    /// <summary>卡片内的小节标题。</summary>
+    private static Control SectionLabel(string text, string icon)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        row.Children.Add(Ui.Icon(icon, 11, "TextMutedBrush"));
+        row.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return row;
+    }
+
     private Control ModHealthCard(McInstance instance, ModHealth.Report report)
     {
         var stack = new StackPanel { Spacing = 8 };
@@ -1822,6 +2123,23 @@ public sealed class InstancesPage : PageBase
 
         // 前置模组面板放在列表上方：缺 Fabric API 时，用户最先该看到的就是这一块
         stack.Children.Add(DependencyPanel(instance));
+
+        // 依赖图：谁依赖谁、哪些是核心前置、哪些是孤岛
+        var graphHost = new StackPanel { Spacing = 8 };
+        stack.Children.Add(graphHost);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var graph = await ModGraph.BuildAsync(instance);
+                await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    graphHost.Children.Add(ModGraphCard(graph)));
+            }
+            catch (Exception ex) { Log.Debug("Mod", "依赖图构建失败：" + ex.Message); }
+        });
+
+        // 实例快照：装模组前后留个存档点，出事能退回配置
+        stack.Children.Add(BuildSnapshotSection(instance));
 
         if (files.Count == 0)
         {

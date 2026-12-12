@@ -209,6 +209,56 @@ public sealed class SettingsPage : PageBase
         return box;
     }
 
+    /// <summary>下载源测速：点一下分别测各源的首字节时间与吞吐。</summary>
+    private Control BuildSpeedTestRow()
+    {
+        var status = new TextBlock
+        {
+            Text = "未测速",
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var list = new StackPanel { Spacing = 3, IsVisible = false };
+
+        var button = Ui.Button("开始测速", async b =>
+        {
+            b.IsEnabled = false;
+            status.Text = "正在测速…";
+            list.Children.Clear();
+            list.IsVisible = true;
+            try
+            {
+                var progress = new Progress<SpeedTest.Result>(r =>
+                {
+                    list.Children.Add(new TextBlock
+                    {
+                        Text = "  " + r.Describe(),
+                        FontSize = 10.5,
+                        Foreground = Ui.Res(r.Ok ? "TextSecondaryBrush" : "DangerBrush"),
+                    });
+                });
+
+                var results = await SpeedTest.TestAllAsync(progress);
+                var best = results.FirstOrDefault(r => r.Ok);
+                status.Text = best is not null
+                    ? $"最快：{best.Name}（{best.FirstByteMs} ms{(best.Mbps > 0 ? $"，{best.Mbps:0.0} MB/s" : "")}）"
+                    : "所有源都连不上";
+            }
+            catch (Exception ex) { status.Text = "测速失败：" + ex.Message; }
+            finally { b.IsEnabled = true; }
+        }, icon: Ui.Icon(Ico.Trend, 13));
+
+        var stack = new StackPanel { Spacing = 6 };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        row.Children.Add(button);
+        row.Children.Add(status);
+        stack.Children.Add(row);
+        stack.Children.Add(list);
+        return stack;
+    }
+
     private Control BuildUpdateRow()
     {
         var status = new TextBlock
@@ -1073,6 +1123,7 @@ public sealed class SettingsPage : PageBase
 
         _content.Children.Add(SectionCard("下载", null,
             Row("下载源", null, sourceBox),
+            Row("下载源测速", "实测各源对同一文件的响应速度，帮你判断该选哪个。", BuildSpeedTestRow()),
             Row("并发线程", "默认 85；机械硬盘可降到 16–32。", threadsRight),
             ToggleRow("启用限速", null, App.Settings.EnableSpeedLimit, v =>
             {

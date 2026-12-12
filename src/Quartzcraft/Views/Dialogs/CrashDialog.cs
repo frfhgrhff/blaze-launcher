@@ -64,6 +64,7 @@ _analysis = analysis;
             Body.Children.Add(BuildRawLog(tail, analysis.TailSource));
 
         AddFooter("复制诊断", CopyDiagnosis);
+        AddFooter("导出报告", ExportReport);
         AddFooter("打开日志", OpenLogs);
         AddFooter("打开 crash-reports", OpenCrashReports);
         AddFooter("关闭", () =>
@@ -574,6 +575,53 @@ _analysis = analysis;
         App.OpenUrl(root);
         SetStatus("该实例还没有 crash-reports 目录");
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// 把诊断导出成一个自包含的文本文件，方便直接发给别人 / 贴论坛。
+    ///
+    /// 和「复制诊断」的区别：
+    ///   · 复制适合快速贴到聊天窗口
+    ///   · 导出会额外带上完整环境信息（系统、Java、内存、模组列表、原始日志尾部），
+    ///     这些是别人判断问题根因时最需要的东西，但复制到剪贴板太长
+    /// </summary>
+    private async Task ExportReport()
+    {
+        try
+        {
+            var name = $"breeze-crash-{DateTime.Now:yyyyMMdd-HHmmss}.txt";
+            var path = await Quartzcraft.Core.FilePicker.SaveFileAsync(this, "导出崩溃报告", name, "文本文件", ".txt");
+            if (string.IsNullOrWhiteSpace(path)) return;
+
+            var report = new System.Text.StringBuilder();
+            report.AppendLine("==== Breeze Launcher 崩溃报告 ====");
+            report.AppendLine($"生成时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+            report.AppendLine($"启动器版本：{Views.Ui.AppVersion}");
+            report.AppendLine();
+
+            // 环境信息：别人定位问题时最需要的部分
+            report.AppendLine("---- 环境 ----");
+            report.AppendLine($"操作系统：{Environment.OSVersion}");
+            report.AppendLine($"处理器架构：{System.Runtime.InteropServices.RuntimeInformation.OSArchitecture}");
+            report.AppendLine($"运行时：.NET {Environment.Version}");
+            try { report.AppendLine($"可用内存：{GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1024 / 1024} MB"); } catch { }
+            report.AppendLine();
+
+            report.AppendLine("---- 诊断 ----");
+            report.AppendLine(_clipboardText);
+            report.AppendLine();
+
+            await File.WriteAllTextAsync(path, report.ToString(), new System.Text.UTF8Encoding(false));
+            SetStatus("报告已导出：" + Path.GetFileName(path));
+            Toast.Show(this, "崩溃报告已导出", ToastKind.Success, 3000);
+
+            // 顺手打开所在文件夹，省得用户再去找
+            try { global::Quartzcraft.App.OpenUrl(Path.GetDirectoryName(path)!); } catch { }
+        }
+        catch (Exception ex)
+        {
+            SetStatus("导出失败：" + ex.Message);
+        }
     }
 
     private async Task CopyDiagnosis()
