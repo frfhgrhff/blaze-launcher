@@ -867,6 +867,12 @@ public partial class MainWindow : Window
         }
 
         Navigate(NavKey.Home);
+
+        // 启动时的后台任务分成两条独立的线，互不阻塞：
+        //   · 环境探测（Java / 实例扫描）—— 首页要用，但慢一点没关系
+        //   · 检查更新 —— 纯网络请求，不该排在环境探测后面等着
+        // 之前两者被串在同一个 Task.Run 里，更新检查必须等扫描跑完才开始，
+        // 网络慢时用户可能进首页十几秒才看到更新提示。
         _ = Task.Run(async () =>
         {
             try
@@ -875,9 +881,8 @@ public partial class MainWindow : Window
                 await _app.Instances.ScanAsync();
             }
             catch (Exception ex) { Log.Warn("Startup", ex.Message); }
+        });
 
-        // 启动时检查更新：只在用户开了「启动时检查更新」时跑一次，失败静默。
-        // 刻意放到后台、且不阻塞首屏 —— 网络慢时不该让用户等着看首页。
         if (_app.Settings.NotifyUpdate)
         {
             _ = Task.Run(async () =>
@@ -888,14 +893,13 @@ public partial class MainWindow : Window
                     if (update is not { HasUpdate: true }) return;
                     await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                     {
-                        Toast.Show(this, $"发现新版本 {update.LatestTag}，可在「设置 → 检查更新」查看",
+                        Toast.Show(this, $"发现新版本 {update.LatestTag}，可在「设置 → 检查更新」一键更新",
                             ToastKind.Info, 5000);
                     });
                 }
                 catch (Exception ex) { Log.Debug("Update", ex.Message); }
             });
         }
-        });
 
         // 提权重启后自动继续启动用户点过的实例（只做一次）
         var cargs = Environment.GetCommandLineArgs();

@@ -25,8 +25,8 @@ public sealed class ScreenshotBrowserDialog : Window
     private readonly AppServices _app;
     private readonly McInstance? _fixedInstance;
 
-    private readonly ComboBox _instanceBox = new() { MinWidth = 210, MinHeight = 32, FontSize = 12.5 };
-    private readonly ComboBox _worldBox = new() { MinWidth = 190, MinHeight = 32, FontSize = 12.5 };
+    private readonly ComboBox _instanceBox = new() { MinWidth = 210, MinHeight = 34, FontSize = 12.5 };
+    private readonly ComboBox _worldBox = new() { MinWidth = 190, MinHeight = 34, FontSize = 12.5 };
     private readonly TextBlock _countText = new() { FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), VerticalAlignment = VerticalAlignment.Center };
     private readonly StackPanel _groupsHost = new() { Spacing = 14 };
 

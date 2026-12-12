@@ -180,6 +180,13 @@ public sealed class SettingsPage : PageBase
         return row;
     }
 
+    /// <summary>
+    /// 「检查更新」一行：检查 + 一键更新。
+    ///
+    /// 之前只把 Release 页面在浏览器里打开，用户还得自己下载、解压、覆盖。
+    /// 现在检查到新版本后直接给「立即更新」按钮：下载 → 解压 → 生成替换脚本 → 重启。
+    /// 脚本会先把旧版本备份到 backup-<版本>，出问题可以手动回滚。
+    /// </summary>
     private Control BuildUpdateRow()
     {
         var status = new TextBlock
@@ -189,7 +196,52 @@ public sealed class SettingsPage : PageBase
             Foreground = Ui.Res("TextMutedBrush"),
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var button = Ui.Button("检查更新", async b =>
+
+        var bar = new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Height = 4,
+            Width = 260,
+            IsVisible = false,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        var updateBtn = Ui.Button("立即更新", async b =>
+        {
+            b.IsEnabled = false;
+            bar.IsVisible = true;
+            try
+            {
+                var check = await UpdateChecker.CheckAsync();
+                if (check is not { HasUpdate: true } || string.IsNullOrWhiteSpace(check.DownloadUrl))
+                {
+                    status.Text = "没有可用的更新包";
+                    return;
+                }
+
+                var progress = new Progress<UpdateInstaller.Progress>(p =>
+                {
+                    status.Text = p.Message;
+                    bar.Value = p.Percent;
+                });
+
+                var script = await UpdateInstaller.PrepareAsync(check.DownloadUrl!, check.LatestTag, progress);
+                if (script is null) return;
+
+                status.Text = "即将重启完成更新…";
+                await Task.Delay(600);
+                UpdateInstaller.RunAndExit(script);
+            }
+            finally
+            {
+                b.IsEnabled = true;
+                bar.IsVisible = false;
+            }
+        }, accent: true, icon: Ui.Icon(Ico.Download, 13));
+        updateBtn.IsVisible = false;
+
+        var checkBtn = Ui.Button("检查更新", async b =>
         {
             b.IsEnabled = false;
             status.Text = "正在检查…";
@@ -204,19 +256,21 @@ public sealed class SettingsPage : PageBase
                 if (r.HasUpdate)
                 {
                     status.Text = $"发现新版本 {r.LatestTag}";
-                    if (!string.IsNullOrWhiteSpace(r.DownloadUrl))
-                        global::Quartzcraft.App.OpenUrl(r.DownloadUrl!);
+                    updateBtn.IsVisible = true;
                 }
                 else
                 {
                     status.Text = $"已是最新版（{r.CurrentVersion}）";
+                    updateBtn.IsVisible = false;
                 }
             }
             finally { b.IsEnabled = true; }
         }, icon: Ui.Icon(Ico.Refresh, 13));
 
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        row.Children.Add(button);
+        row.Children.Add(checkBtn);
+        row.Children.Add(updateBtn);
+        row.Children.Add(bar);
         row.Children.Add(status);
         return row;
     }

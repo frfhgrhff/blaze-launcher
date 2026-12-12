@@ -24,6 +24,12 @@ public sealed class Settings
     public List<string> GameDirs { get; set; } = new();
     public string? SelectedInstance { get; set; }
 
+    // ---- 实例库的视图偏好（排序 / 分组筛选 / 卡片或紧凑）
+    // 之前这些只存在页面内存里，切走再回来就重置，用户每次都要重新设一遍。
+    public int InstanceSort { get; set; }
+    public int InstanceGroupFilter { get; set; }
+    public bool InstanceCompact { get; set; }
+
     // 「引用原位置」导入的外部版本文件夹完整路径（不复制文件，一切修改在原位置进行）
     public List<string> ExternalVersions { get; set; } = new();
 

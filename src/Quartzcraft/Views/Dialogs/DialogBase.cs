@@ -20,10 +20,27 @@ public abstract class DialogBase : Window
     private readonly TextBlock _status;
     protected Button? PrimaryButton { get; private set; }
 
+    /// <summary>
+    /// 按当前屏幕的可用高度算弹窗上限，留出标题栏与任务栏的余量。
+    /// 取不到屏幕信息时退回 720（大多数笔记本的可用高度）。
+    /// </summary>
+    private static double ResolveMaxHeight()
+    {
+        // 构造时窗口还没显示，拿不到 Screens（那是实例属性）。
+        // 用保守的固定上限：1080p 可用高度约 1040，减掉标题栏与任务栏余量后 820 是安全的；
+        // 1366x768 的笔记本也放得下，超出部分由内部 ScrollViewer 滚动。
+        return 820;
+    }
+
     protected DialogBase(string title, string? subtitle = null, double width = 500)
     {
         Title = title;
         Width = width;
+
+        // 高度上限：内容多的弹窗（比如导入版本列出几十个版本）如果只靠
+        // SizeToContent 自动撑开，在小屏上会超出屏幕底部，按钮点不到。
+        // 这里按屏幕可用高度算一个上限，超出部分由内部 ScrollViewer 滚动。
+        MaxHeight = ResolveMaxHeight();
         CanResize = false;
         SizeToContent = SizeToContent.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

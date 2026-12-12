@@ -37,7 +37,7 @@ public sealed class CreateInstanceDialog : DialogBase
     public string? PresetVersion { get; init; }
 
     private readonly ComboBox _versionBox = new() { MinHeight = 34, Width = 220, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-    private readonly TextBox _search = new() { Watermark = "搜索版本，例如 1.20.1 / 1.21", MinHeight = 32 };
+    private readonly TextBox _search = new() { Watermark = "搜索版本，例如 1.20.1 / 1.21", MinHeight = 34 };
     private readonly TextBox _nameBox = new() { MinHeight = 34 };
     private readonly ComboBox _dirBox = new() { MinHeight = 34 };
     private readonly ComboBox _loaderVersionBox = new() { MinHeight = 34 };

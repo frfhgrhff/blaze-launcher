@@ -73,6 +73,10 @@ public sealed class InstancesPage : PageBase
 
     public InstancesPage(AppServices app, MainWindow shell) : base(app, shell)
     {
+        // 视图偏好从设置恢复：排序 / 分组筛选 / 卡片或紧凑
+        _overviewSort = App.Settings.InstanceSort;
+        _overviewGroupFilter = App.Settings.InstanceGroupFilter;
+        _overviewCompact = App.Settings.InstanceCompact;
         // 外层：总览 / 管理 两种视图叠在同一格，用可见性切换
         var root = new Grid();
 
@@ -316,6 +320,8 @@ public sealed class InstancesPage : PageBase
         {
             if (sort.SelectedIndex < 0 || sort.SelectedIndex == _overviewSort) return;
             _overviewSort = sort.SelectedIndex;
+                App.Settings.InstanceSort = _overviewSort;   // 记住用户的选择，下次进来不用重设
+                App.Settings.Save();
             RenderOverview();
         };
         tools.Children.Add(sort);
@@ -341,6 +347,8 @@ public sealed class InstancesPage : PageBase
         {
             if (groupFilter.SelectedIndex < 0 || groupFilter.SelectedIndex == _overviewGroupFilter) return;
             _overviewGroupFilter = groupFilter.SelectedIndex;
+                App.Settings.InstanceGroupFilter = _overviewGroupFilter;
+                App.Settings.Save();
             RenderOverview();
         };
         tools.Children.Add(groupFilter);
@@ -352,7 +360,13 @@ public sealed class InstancesPage : PageBase
             VerticalAlignment = VerticalAlignment.Center,
         };
         ToolTip.SetTip(viewToggle, _overviewCompact ? "切换到卡片视图" : "切换到紧凑列表");
-        viewToggle.Click += (_, _) => { _overviewCompact = !_overviewCompact; RenderOverview(); };
+            viewToggle.Click += (_, _) =>
+            {
+                _overviewCompact = !_overviewCompact;
+                App.Settings.InstanceCompact = _overviewCompact;
+                App.Settings.Save();
+                RenderOverview();
+            };
         tools.Children.Add(viewToggle);
 
         _overviewPanel.Children.Add(tools);

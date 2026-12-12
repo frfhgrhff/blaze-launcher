@@ -79,7 +79,7 @@ public sealed class SeedMapPage : PageBase
     {
         FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
         FontSize = 12.5,
-        MinHeight = 32,
+        MinHeight = 34,
         Watermark = "输入世界种子",
     };
     private readonly ComboBox _versionBox = new() { HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = 12 };

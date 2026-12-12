@@ -75,8 +75,8 @@ public sealed class DownloadPage : PageBase
     private readonly Border _filterBar;
     private readonly Border _linkHost;
     private readonly TextBox _linkUrls = new() { AcceptsReturn = true, MinHeight = 64, Watermark = "每行一个 http/https 直链，例如 https://cdn.modrinth.com/data/…/xxx.jar" };
-    private readonly TextBox _linkName = new() { Watermark = "文件名（可选，留空自动推导）", MinHeight = 32 };
-    private readonly TextBox _linkDir = new() { MinHeight = 32 };
+    private readonly TextBox _linkName = new() { Watermark = "文件名（可选，留空自动推导）", MinHeight = 34 };
+    private readonly TextBox _linkDir = new() { MinHeight = 34 };
     private Button _linkStart = null!;
     private Button _linkPause = null!;
     private Button _linkCancel = null!;

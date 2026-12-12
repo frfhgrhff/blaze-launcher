@@ -141,7 +141,7 @@ public sealed class ChunkEditorPage : PageBase
         Increment = 16,
         Value = ChunkNbt.WorldMinY,
         Width = 86,
-        MinHeight = 32,
+        MinHeight = 34,
         FormatString = "0",
     };
 
@@ -152,7 +152,7 @@ public sealed class ChunkEditorPage : PageBase
         Increment = 16,
         Value = ChunkNbt.WorldMaxY,
         Width = 86,
-        MinHeight = 32,
+        MinHeight = 34,
         FormatString = "0",
     };
 

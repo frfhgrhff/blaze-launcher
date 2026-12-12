@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
@@ -150,6 +150,9 @@ public sealed class TasksPage : PageBase
             ? $"{t.StateText} · {t.Items.Count} 个文件"
             : $"{t.StateText} · {t.Percent:0}% · {FormatSize(t.Received)}/{FormatSize(t.Total)} · {FormatSpeed(t.Speed)}" +
               (t.Eta > TimeSpan.Zero ? $" · 剩余 {FormatEta(t.Eta)}" : "");
+        // 显示实际在用的下载源：镜像站和官方速度差很多，用户有权知道走的是哪条线
+        if (!t.IsFinished && t.Items.Select(x => x.Mirror).FirstOrDefault(m => !string.IsNullOrWhiteSpace(m)) is { } activeMirror)
+            detail += " · " + activeMirror;
         title.Children.Add(new TextBlock
         {
             Text = detail,
