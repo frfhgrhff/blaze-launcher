@@ -8,7 +8,7 @@ namespace Quartzcraft.Views.Dialogs;
 /// <summary>命令行参数说明（--help）。正式用户一般用不到，但排障时能看到启动器支持哪些入口。</summary>
 public sealed class HelpDialog : DialogBase
 {
-    private HelpDialog() : base("命令行参数", "Blaze Launcher · 一般双击 exe 启动即可，下面是排障用的入口", 540)
+    private HelpDialog() : base("命令行参数", "Breeze Launcher · 一般双击 exe 启动即可，下面是排障用的入口", 540)
     {
         var mono = new FontFamily("Cascadia Mono, Consolas, 'Noto Sans Mono', monospace");
         foreach (var (title, lines) in Groups)
@@ -32,8 +32,8 @@ public sealed class HelpDialog : DialogBase
     {
         ("通用", new[]
         {
-            "BlazeLauncher.exe              正常启动",
-            "BlazeLauncher.exe --help       显示本说明",
+            "BreezeLauncher.exe              正常启动",
+            "BreezeLauncher.exe --help       显示本说明",
         }),
         ("排障（需先设置环境变量 QC_DEV=1）", new[]
         {

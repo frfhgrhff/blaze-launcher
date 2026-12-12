@@ -901,7 +901,8 @@ public sealed class DownloadPage : PageBase
         {
             if (gen != _loadGen) return;
             if (skeleton) { _list.Children.Clear(); skeleton = false; }
-            _status.Text = "加载失败：" + ex.Message;
+            // 加载失败时先做一次联网诊断，把「为什么失败」说清楚，而不是只贴异常信息。
+            _ = ExplainFailureAsync(ex);
             _hasMore = false;
         }
         finally
@@ -1024,6 +1025,34 @@ public sealed class DownloadPage : PageBase
         {
             Quartzcraft.Core.Log.Warn("BBSMC", "打开失败：" + ex.Message);
             Toast.Show(Shell, "打开 BBSMC 失败：" + ex.Message, ToastKind.Error);
+        }
+    }
+
+    /// <summary>
+    /// 把「加载失败」翻译成用户能动手解决的话。
+    ///
+    /// 直接贴 HttpRequestException 的英文消息对普通玩家没用。
+    /// 这里先探一次网络，能区分：本地完全不通 / 只有 Modrinth 或 CurseForge 被限制 /
+    /// 服务端临时故障。三种情况的建议完全不同。
+    /// </summary>
+    private async Task ExplainFailureAsync(Exception ex)
+    {
+        try
+        {
+            var report = await Connectivity.CheckAsync(force: true);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                var target = _kind.CurseForge ? "CurseForge" : "Modrinth";
+                _status.Text = report.AllOk
+                    ? $"{target} 暂时不可用（其他服务正常，可能是服务端波动）。稍后点「重试」，或在设置里切换下载源。"
+                    : report.Summary() + $"。{target} 的内容因此取不到。";
+            });
+        }
+        catch (Exception inner)
+        {
+            Quartzcraft.Core.Log.Debug("Download", "诊断失败：" + inner.Message);
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                _status.Text = "加载失败：" + ex.Message);
         }
     }
 
@@ -1208,7 +1237,7 @@ public sealed class DownloadPage : PageBase
         var translate = new Button { Classes = { "sm" }, Padding = new Thickness(8, 5), Content = "译" };
         ToolTip.SetTip(translate, Services.ResourceTranslate.For(App).CanTranslate
             ? "把简介翻译成简体中文（结果会缓存）"
-            : "先在设置里给 Blaze 助手配置 AI，才能翻译简介");
+            : "先在设置里给 Breeze 助手配置 AI，才能翻译简介");
         translate.IsEnabled = Services.ResourceTranslate.For(App).CanTranslate;
         var showingTranslation = false;
         translate.Click += async (_, _) =>

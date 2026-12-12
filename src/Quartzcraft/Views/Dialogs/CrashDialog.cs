@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -623,7 +623,7 @@ _analysis = analysis;
     private string BuildClipboardText(CrashAnalysis analysis, IReadOnlyList<string> output)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("【Blaze Launcher · 崩溃诊断】");
+        sb.AppendLine("【Breeze Launcher · 崩溃诊断】");
         if (_instance is not null)
             sb.AppendLine($"实例：{_instance.DisplayName ?? _instance.Name}（{_instance.VersionId}）");
         sb.AppendLine($"退出码：{analysis.ExitCode}" +

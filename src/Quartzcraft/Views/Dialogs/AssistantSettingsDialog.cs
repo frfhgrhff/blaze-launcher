@@ -11,7 +11,7 @@ using Quartzcraft.Services;
 
 namespace Quartzcraft.Views.Dialogs;
 
-/// <summary>Blaze 助手的模型配置：免费在线接口 / 本地 Ollama / 自定义 OpenAI 兼容地址。</summary>
+/// <summary>Breeze 助手的模型配置：免费在线接口 / 本地 Ollama / 自定义 OpenAI 兼容地址。</summary>
 public sealed class AssistantSettingsDialog : DialogBase
 {
     private readonly AppServices _app;
@@ -23,7 +23,7 @@ public sealed class AssistantSettingsDialog : DialogBase
     private readonly TextBlock _testState = new() { FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap };
 
     public AssistantSettingsDialog(AppServices app)
-        : base("Blaze 助手设置", "接一个大模型用于闲聊和问答；安装、启动等动作仍由本地指令直接执行。", 540)
+        : base("Breeze 助手设置", "接一个大模型用于闲聊和问答；安装、启动等动作仍由本地指令直接执行。", 540)
     {
         _app = app;
         var current = AssistantService.GetProvider(app.Settings.AssistantProvider);

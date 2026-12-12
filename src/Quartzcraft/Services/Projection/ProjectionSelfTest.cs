@@ -24,7 +24,7 @@ public static class ProjectionSelfTest
         Directory.CreateDirectory(dir);
         _pass = _fail = 0;
         Log.Clear();
-        Log.AppendLine("Blaze Launcher · 3D 投影预览自检");
+        Log.AppendLine("Breeze Launcher · 3D 投影预览自检");
         Log.AppendLine($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Log.AppendLine($"目录：{dir}");
         Log.AppendLine();
@@ -145,7 +145,7 @@ public static class ProjectionSelfTest
 
         var png = Path.Combine(dir, "自检-边界空列预览.png");
         var schem = Path.Combine(dir, "自检-边界空列-v1.schem");
-        // 故意写成旧版 v1：截图里能同时看到「Blaze 投影 v1」和可用的「升级到 v2」按钮
+        // 故意写成旧版 v1：截图里能同时看到「Breeze 投影 v1」和可用的「升级到 v2」按钮
         SchemWriter.Write(proj, schem, 1);
         Snapshot(view, png, 900, 700);
 
@@ -264,7 +264,7 @@ public static class ProjectionSelfTest
 
         var v1 = ProjectionLoader.Load(src);
         Assert(v1.FormatVersion == 1, $"v1 文件读回 FormatVersion={v1.FormatVersion}，应为 1");
-        Assert(ProjectionFormatVersion.Detect(v1) == 1, "v1 文件应被判定为 Blaze 投影 v1");
+        Assert(ProjectionFormatVersion.Detect(v1) == 1, "v1 文件应被判定为 Breeze 投影 v1");
         Assert(v1.NonAirCount == 32, $"v1 读回 {v1.NonAirCount} 块，应为 32");
 
         var report = FormatConverter.Convert(src, dst);
@@ -278,12 +278,12 @@ public static class ProjectionSelfTest
 
         var v2 = ProjectionLoader.Load(dst);
         Assert(v2.FormatVersion == 3, $"v2 文件内部应为 Sponge v3，实际 v{v2.FormatVersion}");
-        Assert(ProjectionFormatVersion.Detect(v2) == 2, "升级后的文件应被判定为 Blaze 投影 v2");
+        Assert(ProjectionFormatVersion.Detect(v2) == 2, "升级后的文件应被判定为 Breeze 投影 v2");
         Assert(v2.NonAirCount == 32, $"v2 读回 {v2.NonAirCount} 块，应为 32");
 
         return $"v1 → v2：{report.BlockCount} 块，读回 {report.OutputBlockCount} 块（一致）；\n" +
                $"保存到 {dst}\n" +
-               $"（升级前 Blaze v{report.SourceAppVersion} / 升级后 Blaze v{report.TargetVersion} = Sponge v{report.TargetWireVersion}）";
+               $"（升级前 Breeze v{report.SourceAppVersion} / 升级后 Breeze v{report.TargetVersion} = Sponge v{report.TargetWireVersion}）";
     }
 
     // ------------------------------------------------------------ 工具

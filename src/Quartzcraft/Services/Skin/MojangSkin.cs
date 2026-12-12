@@ -102,7 +102,7 @@ public static class MojangSkinClient
             AllowAutoRedirect = true,
         };
         var client = new HttpClient(handler) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("BlazeLauncher/1.0 (C# Avalonia; skin fetch)");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("BreezeLauncher/1.0 (C# Avalonia; skin fetch)");
         return client;
     }
 

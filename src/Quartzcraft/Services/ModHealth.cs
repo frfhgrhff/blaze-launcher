@@ -75,6 +75,15 @@ public sealed class ModHealth
         /// **不在体检里报警**：缺了只是少点功能，不会崩；报出来只会制造噪音。
         /// </summary>
         public List<string> Optional { get; } = new();
+
+        /// <summary>
+        /// 这个 jar 内部 META-INF/jars/ 里内嵌的模组 id（Fabric 的 Jar-in-Jar）。
+        ///
+        /// Fabric 允许把依赖直接打进依赖方 jar：游戏启动时 Loader 会展开这些内嵌 jar 并注册。
+        /// 所以「顶层 mods 里找不到」不等于缺失 —— 它可能就在某个 jar 内部。
+        /// 不读这一层的话，fabric-api 的子模块、xaerolib、mixinextras 这类会被误报成缺前置。
+        /// </summary>
+        public List<string> Embedded { get; } = new();
         public string? McVersion { get; set; }
         public string? JavaVersion { get; set; }
     }
@@ -131,6 +140,14 @@ public sealed class ModHealth
                 .GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
+            // 内嵌 jar 提供的 id 也算「已安装」——
+            // Fabric 的 JiJ 会让 Loader 自动展开它们，顶层 mods 里没有反而是正常的。
+            // 单独放一个集合，不并入 byId：否则「重复模组」检查会把内嵌的也算成重复项。
+            var providedIds = new HashSet<string>(byId.Keys, StringComparer.OrdinalIgnoreCase);
+            foreach (var meta in metas)
+                foreach (var embedded in meta.Embedded)
+                    providedIds.Add(embedded);
+
             // 1) 重复模组
             foreach (var (id, list) in byId)
             {
@@ -154,15 +171,21 @@ public sealed class ModHealth
                     var depId = dep.Trim();
                     if (depId.Length == 0) continue;
                     if (builtin.Contains(depId, StringComparer.OrdinalIgnoreCase)) continue;
-                    if (byId.ContainsKey(depId)) continue;
+                    // 顶层或内嵌 jar 提供了这个 id，就不算缺失
+                    if (providedIds.Contains(depId)) continue;
 
                     // 有些模组把依赖写成 "fabric-api" 而实际 id 是 "fabric"，模糊放宽一次
-                    var fuzzy = byId.Keys.Any(k =>
+                    var fuzzy = providedIds.Any(k =>
                         k.Contains(depId, StringComparison.OrdinalIgnoreCase) ||
                         depId.Contains(k, StringComparison.OrdinalIgnoreCase));
                     if (fuzzy) continue;
 
                     // 已知前置可以用内置清单补齐
+                    // Fabric API 的子模块（fabric-*-api-v*）统一由 fabric-api 提供。
+                    // 少数模组把它们写成 depends，但实际开发时是跟在 fabric-api 里的，
+                    // 内嵌扫描没覆盖到时这条兜底能避免误报。
+                    if (IsFabricApiModule(depId) && providedIds.Contains("fabric-api")) continue;
+
                     var known = DependencyInstaller.KnownDependencies
                         .FirstOrDefault(d => d.Slug.Equals(depId, StringComparison.OrdinalIgnoreCase));
 
@@ -262,6 +285,10 @@ public sealed class ModHealth
                     foreach (var p in opt.EnumerateObject())
                         if (!IsBuiltinDependency(p.Name)) meta.Optional.Add(p.Name);
                 }
+
+                // 收集内嵌 jar 的 id：这些依赖不需要顶层有 jar，Loader 会自动展开
+                foreach (var id in ReadEmbeddedIds(zip))
+                    meta.Embedded.Add(id);
                 return meta;
             }
 
@@ -302,6 +329,10 @@ public sealed class ModHealth
                     }
                     else if (!meta.Optional.Contains(depId)) meta.Optional.Add(depId);
                 }
+
+                // Forge/NeoForge 的 JiJ 声明在 META-INF/jarjar/metadata.json
+                foreach (var id in ReadEmbeddedIds(zip))
+                    meta.Embedded.Add(id);
                 return meta;
             }
 
@@ -315,6 +346,55 @@ public sealed class ModHealth
     }
 
     /// <summary>把 "&gt;=1.20 &lt;1.21" 这类约束收拾成可比较的版本号。</summary>
+    /// <summary>
+    /// 读一个 jar 里所有内嵌 jar 的 mod id（Fabric 的 Jar-in-Jar）。
+    ///
+    /// Fabric 允许模组把依赖直接打进自己的 jar：
+    ///   某个模组.jar
+    ///   └── META-INF/jars/
+    ///       ├── dependency-a.jar
+    ///       └── dependency-b.jar
+    ///
+    /// 游戏启动时 Loader 会展开这些内嵌 jar 并注册为可用模组。
+    /// 所以判断「前置是否缺失」时，这些 id 也必须算作已满足。
+    ///
+    /// 只读一层：实际项目里多层嵌套极罕见，而递归读有被恶意 jar 拖死的风险。
+    /// 读不出来就跳过 —— 内嵌 jar 解析失败不该影响体检结论。
+    /// </summary>
+    private static List<string> ReadEmbeddedIds(ZipArchive zip)
+    {
+        var ids = new List<string>();
+        try
+        {
+            foreach (var entry in zip.Entries)
+            {
+                if (!entry.FullName.StartsWith("META-INF/jars/", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!entry.FullName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+
+                try
+                {
+                    using var inner = entry.Open();
+                    using var buffer = new MemoryStream();
+                    inner.CopyTo(buffer);
+                    buffer.Position = 0;
+
+                    using var innerZip = new ZipArchive(buffer, ZipArchiveMode.Read);
+                    var metaEntry = innerZip.GetEntry("fabric.mod.json");
+                    if (metaEntry is null) continue;
+
+                    using var stream = metaEntry.Open();
+                    using var doc = JsonDocument.Parse(stream);
+                    var id = Str(doc.RootElement, "id");
+                    if (!string.IsNullOrWhiteSpace(id) && !ids.Contains(id, StringComparer.OrdinalIgnoreCase))
+                        ids.Add(id);
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return ids;
+    }
+
     private static string? CleanVersionConstraint(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
@@ -327,6 +407,14 @@ public sealed class ModHealth
     /// <summary>
     /// 加载器 / 运行时自带的 id，不是「前置模组」，不该报警。
     /// </summary>
+    /// <summary>
+    /// Fabric API 的子模块 id，形如 fabric-networking-api-v1 / fabric-rendering-fluids-v1。
+    /// 这些模块由 fabric-api 统一提供，装了 fabric-api 就不该算缺失。
+    /// </summary>
+    private static bool IsFabricApiModule(string id) =>
+        id.StartsWith("fabric-", StringComparison.OrdinalIgnoreCase) &&
+        id.Contains("-api-", StringComparison.OrdinalIgnoreCase);
+
     private static bool IsBuiltinDependency(string id) =>
         id.Equals("minecraft", StringComparison.OrdinalIgnoreCase) ||
         id.Equals("java", StringComparison.OrdinalIgnoreCase) ||

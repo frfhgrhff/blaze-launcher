@@ -14,9 +14,9 @@ namespace Quartzcraft.Services;
 /// <summary>
 /// 命令行自检 / 实测入口（不启动界面）：
 ///
-///   BlazeLauncher.exe --filter-selftest          兼容性判定自检
-///   BlazeLauncher.exe --dlbench                  普通资源 ×3 + 大文件分片实测
-///   BlazeLauncher.exe --install-bench 1.20.1 D:\qc-bench-install
+///   BreezeLauncher.exe --filter-selftest          兼容性判定自检
+///   BreezeLauncher.exe --dlbench                  普通资源 ×3 + 大文件分片实测
+///   BreezeLauncher.exe --install-bench 1.20.1 D:\qc-bench-install
 ///                                                真跑一次版本安装并计时
 ///
 /// 输出同时写到控制台与 %TEMP%\qc-bench.txt（可用 QC_BENCH_OUT 覆盖），

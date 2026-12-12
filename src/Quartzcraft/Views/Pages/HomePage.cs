@@ -30,6 +30,8 @@ public sealed class HomePage : PageBase
     private readonly StackPanel _bannerHost = new() { Spacing = 10 };
     private readonly StackPanel _statsHost = new();
     private readonly StackPanel _calendarHost = new();
+    /// <summary>联网状态条：只在有服务连不上时显示，正常时不占地方。</summary>
+    private readonly StackPanel _netHost = new() { Spacing = 8 };
     // （日历仍在下方单独显示）
     private readonly HomeCalendarPanel _calendarPanel;
     private McInstance? _selected;
@@ -57,6 +59,7 @@ public sealed class HomePage : PageBase
         _content.Children.Add(_headerHost);
         _content.Children.Add(_pinnedPanel);
         _content.Children.Add(_bannerHost);
+        _content.Children.Add(_netHost);
 
 
         _content.Children.Add(_calendarHost);
@@ -88,6 +91,79 @@ public sealed class HomePage : PageBase
         App.Launch.LaunchFinished -= OnLaunchFinished;
         App.Java.Updated -= OnJavaUpdated;
         base.OnNavigatedAway();
+    }
+
+    /// <summary>
+    /// 刷新联网状态条。
+    ///
+    /// 只在「有服务连不上」时才显示 —— 一切正常时不该在首页占一块位置。
+    /// 文案来自 Connectivity.Summary()，会区分「全不通（本地网络）」和
+    /// 「部分不通（特定服务被限制）」，比原来各页面各自的「无法连接」有用得多。
+    /// </summary>
+    private async Task RefreshNetworkAsync()
+    {
+        try
+        {
+            var report = await Connectivity.CheckAsync();
+            await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                _netHost.Children.Clear();
+                if (report.AllOk) return;
+                _netHost.Children.Add(BuildNetCard(report));
+            });
+        }
+        catch (Exception ex) { Log.Debug("Home", "联网检测失败：" + ex.Message); }
+    }
+
+    private Control BuildNetCard(Connectivity.Report report)
+    {
+        var stack = new StackPanel { Spacing = 7 };
+
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        head.Children.Add(Ui.Icon(Ico.Warn, 14, report.AnyOk ? "WarningBrush" : "DangerBrush"));
+        head.Children.Add(new TextBlock
+        {
+            Text = report.AnyOk ? "部分服务连不上" : "网络似乎不通",
+            FontSize = 12.5,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        stack.Children.Add(head);
+
+        stack.Children.Add(new TextBlock
+        {
+            Text = report.Summary(),
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextSecondaryBrush"),
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        // 逐条列出各服务的探测结果，用户能一眼看出是哪个挂了
+        var detail = new WrapPanel();
+        foreach (var p in report.Probes)
+        {
+            var color = p.Ok ? "SuccessBrush" : "DangerBrush";
+            var text = p.Ok ? $"{p.Name} 正常（{p.ElapsedMs} ms）" : $"{p.Name} 不通（{p.Error}）";
+            detail.Children.Add(new Border
+            {
+                Classes = { "pill" },
+                Margin = new Thickness(0, 0, 6, 4),
+                Child = new TextBlock
+                {
+                    Text = text,
+                    FontSize = 10.5,
+                    Foreground = Ui.Res(color),
+                },
+            });
+        }
+        stack.Children.Add(detail);
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        actions.Children.Add(Ui.Button("重新检测", b => _ = RefreshNetworkAsync(), icon: Ui.Icon(Ico.Refresh, 13)));
+        actions.Children.Add(Ui.Button("打开下载设置", b => Shell.Navigate(NavKey.Settings), icon: Ui.Icon(Ico.Settings, 13)));
+        stack.Children.Add(actions);
+
+        return Ui.Card(stack, "14");
     }
 
     private Control BuildHeader()
@@ -178,6 +254,9 @@ public sealed class HomePage : PageBase
 
             // 最近游玩常驻顶部：只刷新内容，位置永远在标题下方第一块。
             _pinnedPanel.Refresh();
+
+            // 联网状态：只在有服务连不上时才画出来，正常时这块是空的。
+            _ = RefreshNetworkAsync();
 
 
             // health / stats 区块已从首页移除（首页只留固定世界/服务器/实例 + 日历）

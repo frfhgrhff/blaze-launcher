@@ -37,3 +37,8 @@ Cargo.lock
 
 ## 编辑器
 .vscode/
+
+# MSVC 编译中间产物（native/cubiomes.dll 需要保留）
+*.obj
+*.lib
+*.exp

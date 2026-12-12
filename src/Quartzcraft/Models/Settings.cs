@@ -87,7 +87,7 @@ public sealed class Settings
     public string PlayerName { get; set; } = "";
     public string? LastRoomCode { get; set; }
 
-    // Blaze 助手
+    // Breeze 助手
     /// <summary>local = 只执行本地动作；其余值见 AssistantService.Providers。</summary>
     public string AssistantProvider { get; set; } = "pollinations";
     public string? AssistantApiKey { get; set; }

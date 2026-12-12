@@ -33,7 +33,7 @@ public static class OfflineSkinPack
         "alex", "ari", "efe", "kai", "makena", "noor", "steve", "sunny", "zuri",
     };
 
-    public const string SuggestedName = "Blaze 离线皮肤";
+    public const string SuggestedName = "Breeze 离线皮肤";
 
     /// <summary>
     /// 生成离线皮肤资源包，写入实例的 resourcepacks 目录，返回文件路径。
@@ -70,7 +70,7 @@ public static class OfflineSkinPack
             {
                 pack = new
                 {
-                    description = packName + "（Blaze 离线皮肤）",
+                    description = packName + "（Breeze 离线皮肤）",
                     pack_format = packFormat,
                 }
             }, new JsonSerializerOptions

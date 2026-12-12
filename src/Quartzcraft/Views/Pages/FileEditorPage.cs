@@ -2494,7 +2494,7 @@ public sealed class FileEditorPage : PageBase
             "    public sealed class Sample\r\n" +
             "    {\r\n" +
             "        public const int Answer = 42;\r\n" +
-            "        public string Name { get; } = \"Blaze\";\r\n" +
+            "        public string Name { get; } = \"Breeze\";\r\n" +
             "\r\n" +
             "        // 这是一行注释\r\n" +
             "        public string Describe() => $\"{Name}: {Answer}\";\r\n" +
@@ -2513,7 +2513,7 @@ public sealed class FileEditorPage : PageBase
             Log.Info("Editor", (ok ? "PASS " : "FAIL ") + name + (string.IsNullOrWhiteSpace(detail) ? "" : " :: " + detail));
         }
 
-        var temp = Path.Combine(Path.GetTempPath(), "blaze-editor-selftest-" + Guid.NewGuid().ToString("N"));
+        var temp = Path.Combine(Path.GetTempPath(), "breeze-editor-selftest-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         var file = Path.Combine(temp, "Sample.cs");
 
@@ -2582,7 +2582,7 @@ public sealed class FileEditorPage : PageBase
             var vueFile = Path.Combine(temp, "App.vue");
             File.WriteAllText(vueFile,
                 "<template>\r\n  <div class=\"app\">{{ title }}</div>\r\n</template>\r\n\r\n" +
-                "<script setup>\r\nconst title = 'Blaze';\r\n</script>\r\n\r\n" +
+                "<script setup>\r\nconst title = 'Breeze';\r\n</script>\r\n\r\n" +
                 "<style scoped>\r\n.app { color: #3ba55d; }\r\n</style>\r\n", new UTF8Encoding(false));
             await OpenFileAsync(vueFile);
             var vueTab = _tabs.FirstOrDefault(t => string.Equals(t.Path, vueFile, StringComparison.OrdinalIgnoreCase));

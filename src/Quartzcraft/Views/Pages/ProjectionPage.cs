@@ -427,7 +427,7 @@ public sealed class ProjectionPage : PageBase
             };
             _formatText = formatText;
             var appVersion = ProjectionFormatVersion.Detect(proj);
-            _meta.Text = $"{formatText} v{proj.FormatVersion} · Blaze 投影 v{appVersion} · {proj.SizeX}×{proj.SizeY}×{proj.SizeZ}\n" +
+            _meta.Text = $"{formatText} v{proj.FormatVersion} · Breeze 投影 v{appVersion} · {proj.SizeX}×{proj.SizeY}×{proj.SizeZ}\n" +
                         $"方块 {proj.NonAirCount:N0} 个 · {proj.Palette.Length} 种\n" +
                         (proj.Author is { Length: > 0 } a ? $"作者 {a}\n" : "");
 
@@ -580,7 +580,7 @@ public sealed class ProjectionPage : PageBase
         var from = ProjectionFormatVersion.Detect(proj);
         if (from >= ProjectionFormatVersion.Current)
         {
-            _status.Text = $"当前已是 Blaze 投影 v{from}，不需要升级。";
+            _status.Text = $"当前已是 Breeze 投影 v{from}，不需要升级。";
             return;
         }
 
@@ -600,8 +600,8 @@ public sealed class ProjectionPage : PageBase
 
         var confirmed = await ConfirmDialog.ShowAsync(Shell, "升级投影格式",
             $"源文件：{Path.GetFileName(src)}\n" +
-            $"当前：Blaze 投影 v{from}（{ProjectionFormatVersion.FormatName(proj.Format)} v{proj.FormatVersion}）\n" +
-            $"目标：Blaze 投影 v{ProjectionFormatVersion.Current}（Sponge v{ProjectionFormatVersion.WireVersion(ProjectionFormatVersion.Current)}）\n" +
+            $"当前：Breeze 投影 v{from}（{ProjectionFormatVersion.FormatName(proj.Format)} v{proj.FormatVersion}）\n" +
+            $"目标：Breeze 投影 v{ProjectionFormatVersion.Current}（Sponge v{ProjectionFormatVersion.WireVersion(ProjectionFormatVersion.Current)}）\n" +
             $"方块：{proj.NonAirCount:N0} 个 · 调色板 {proj.Palette.Length} 种\n\n" +
             $"升级后会另存为：\n{target}",
             "开始升级");
@@ -841,7 +841,7 @@ public sealed class ProjectionPage : PageBase
         if (_formatText is not null)
         {
             var appVersion = ProjectionFormatVersion.Detect(_current);
-            _meta.Text = $"{_formatText} v{_current.FormatVersion} · Blaze 投影 v{appVersion} · {_current.SizeX}×{_current.SizeY}×{_current.SizeZ}\n" +
+            _meta.Text = $"{_formatText} v{_current.FormatVersion} · Breeze 投影 v{appVersion} · {_current.SizeX}×{_current.SizeY}×{_current.SizeZ}\n" +
                          $"方块 {_current.NonAirCount:N0} 个 · {_current.Palette.Length} 种\n" +
                          (_current.Author is { Length: > 0 } a ? $"作者 {a}\n" : "");
         }
@@ -861,7 +861,7 @@ public sealed class ProjectionPage : PageBase
         try
         {
             SchemWriter.Write(_current, path, ProjectionFormatVersion.WireVersion(ProjectionFormatVersion.Current));
-            _status.Text = $"已保存 {Path.GetFileName(path)}（Blaze 投影 v{ProjectionFormatVersion.Current} / Sponge v3）";
+            _status.Text = $"已保存 {Path.GetFileName(path)}（Breeze 投影 v{ProjectionFormatVersion.Current} / Sponge v3）";
         }
         catch (Exception ex)
         {

@@ -36,7 +36,7 @@ public static class NewsThumb
     {
         var c = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         // Mojang 的 CDN 会拦掉没有 User-Agent 的请求
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("BlazeLauncher/1.0 (+https://github.com/frfhgrhff/blaze-launcher)");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("BreezeLauncher/1.0 (+https://github.com/frfhgrhff/blaze-launcher)");
         return c;
     }
 

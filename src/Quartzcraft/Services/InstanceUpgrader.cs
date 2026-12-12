@@ -66,7 +66,7 @@ public static class InstanceUpgrader
     public static UpgradeResult Migrate(McInstance source, McInstance dest, UpgradeOptions opt)
     {
         var result = new UpgradeResult();
-        result.Lines.Add("Blaze Launcher 升级迁移报告");
+        result.Lines.Add("Breeze Launcher 升级迁移报告");
         result.Lines.Add($"生成时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         result.Lines.Add($"来源实例：{source.DisplayName ?? source.Name}（{source.VersionId}）");
         result.Lines.Add($"目标实例：{dest.DisplayName ?? dest.Name}（{dest.VersionId}）");

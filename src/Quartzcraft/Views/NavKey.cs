@@ -21,7 +21,7 @@ namespace Quartzcraft.Views
         ChunkEditor = 12,
         /// <summary>文件编辑器（VS Code 式，带语法高亮与编译打包）。</summary>
         Editor = 13,
-        /// <summary>Blaze 助手整页面（不再是弹窗）。</summary>
+        /// <summary>Breeze 助手整页面（不再是弹窗）。</summary>
         Assistant = 14,
         /// <summary>基岩版模式首页（检测本机 Minecraft for Windows）。</summary>
         Bedrock = 15,

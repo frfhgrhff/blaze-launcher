@@ -453,7 +453,7 @@ public partial class MainWindow : Window
         (NavKey.Projection, "投影预览", Ico.Projector, "3D 预览 .schem / .litematic，可导出"),
         (NavKey.Bot, "假人 BOT", Ico.Bot, "拉起离线假人进服挂机、测插件"),
         (NavKey.Editor, "文件编辑器", Ico.Edit, "VS Code 式编辑 + 语法高亮 + 编译打包"),
-        (NavKey.Assistant, "Blaze 助手", Ico.Sparkle, "用中文对话执行装机、装模组、查崩溃等动作"),
+        (NavKey.Assistant, "Breeze 助手", Ico.Sparkle, "用中文对话执行装机、装模组、查崩溃等动作"),
     };
 
     /// <summary>当前模式（Java / 基岩）下这一项是否显示。两套模式相互独立，Java 专属模块在基岩模式下直接隐藏。</summary>
@@ -875,6 +875,26 @@ public partial class MainWindow : Window
                 await _app.Instances.ScanAsync();
             }
             catch (Exception ex) { Log.Warn("Startup", ex.Message); }
+
+        // 启动时检查更新：只在用户开了「启动时检查更新」时跑一次，失败静默。
+        // 刻意放到后台、且不阻塞首屏 —— 网络慢时不该让用户等着看首页。
+        if (_app.Settings.NotifyUpdate)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var update = await Quartzcraft.Services.UpdateChecker.CheckAsync();
+                    if (update is not { HasUpdate: true }) return;
+                    await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        Toast.Show(this, $"发现新版本 {update.LatestTag}，可在「设置 → 检查更新」查看",
+                            ToastKind.Info, 5000);
+                    });
+                }
+                catch (Exception ex) { Log.Debug("Update", ex.Message); }
+            });
+        }
         });
 
         // 提权重启后自动继续启动用户点过的实例（只做一次）

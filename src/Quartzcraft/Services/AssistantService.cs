@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -14,7 +14,7 @@ using Quartzcraft.Models;
 namespace Quartzcraft.Services;
 
 /// <summary>
-/// Blaze 助手的在线大模型接入。统一走 OpenAI 兼容的 /chat/completions，
+/// Breeze 助手的在线大模型接入。统一走 OpenAI 兼容的 /chat/completions，
 /// 内置几家免费 / 本地服务，也允许自定义 BaseUrl。
 /// </summary>
 public sealed class AssistantService
@@ -222,7 +222,7 @@ public sealed class AssistantService
         if (provider.Key is "openrouter")
         {
             request.Headers.TryAddWithoutValidation("HTTP-Referer", "https://github.com/blaze-launcher");
-            request.Headers.TryAddWithoutValidation("X-Title", "Blaze Launcher");
+            request.Headers.TryAddWithoutValidation("X-Title", "Breeze Launcher");
         }
         if (provider.Key == "gemini" && !string.IsNullOrWhiteSpace(settings.AssistantApiKey))
             request.Headers.TryAddWithoutValidation("x-goog-api-key", settings.AssistantApiKey.Trim());

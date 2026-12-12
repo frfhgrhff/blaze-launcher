@@ -98,7 +98,8 @@ public abstract class DialogBase : Window
                 new Avalonia.Animation.DoubleTransition
                 {
                     Property = OpacityProperty,
-                    Duration = TimeSpan.FromMilliseconds(150),
+                    Duration = TimeSpan.FromMilliseconds(120),
+                    Easing = new Avalonia.Animation.Easings.CubicEaseOut(),
                 },
             };
             // 内容再轻微上浮 + 放大一点点：只有整窗淡入的话，弹窗像「凭空出现」，
@@ -111,11 +112,11 @@ public abstract class DialogBase : Window
                     new Avalonia.Animation.TransformOperationsTransition
                     {
                         Property = RenderTransformProperty,
-                        Duration = TimeSpan.FromMilliseconds(200),
+                        Duration = TimeSpan.FromMilliseconds(240),
                         Easing = new Avalonia.Animation.Easings.CubicEaseOut(),
                     },
                 };
-                surface.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateY(10px) scale(0.985)");
+                surface.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateY(14px) scale(0.96)");
             }
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {

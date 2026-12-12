@@ -10,15 +10,15 @@ namespace Quartzcraft.Core;
 public static class Paths
 {
     /// <summary>品牌名（界面、日志、导出文件都用它，避免到处硬编码）。</summary>
-    public const string Brand = "Blaze Launcher";
-    public const string BrandShort = "Blaze";
+    public const string Brand = "Breeze Launcher";
+    public const string BrandShort = "Breeze";
     /// <summary>启动器版本。游戏侧 -Dminecraft.launcher.version 也取这个值。</summary>
     public const string Version = "2.0.11";
     /// <summary>数据目录名。从 QuartzcraftData 迁移过来的用户会继续用同一份配置。</summary>
-    public const string DataFolderName = "Blaze Data";
+    public const string DataFolderName = "Breeze Data";
     private const string LegacyDataFolderName = "QuartzcraftData";
 
-    /// <summary>启动器自身的数据目录（便携优先：默认就是 exe 同级的 Blaze Data）。</summary>
+    /// <summary>启动器自身的数据目录（便携优先：默认就是 exe 同级的 Breeze Data）。</summary>
     public static string DataDir { get; } = ResolveDataDir();
 
     /// <summary>启动时是否从旧版 Quartzcraft 数据目录迁移过（供日志与「关于」提示）。</summary>
@@ -96,7 +96,7 @@ public static class Paths
 
         // 旧版把配置放在 %APPDATA%\Quartzcraft，升级后沿用同一份数据
         var legacy = Path.Combine(baseDir, "Quartzcraft");
-        var current = Path.Combine(baseDir, "BlazeLauncher");
+        var current = Path.Combine(baseDir, "BreezeLauncher");
         MigrateDirectory(legacy, current, "用户配置目录");
         return EnsureDir(current);
     }

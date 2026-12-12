@@ -26,12 +26,12 @@ namespace Quartzcraft.Services;
 /// </summary>
 public static class LaunchRecipe
 {
-    public const string FileSuffix = ".blaze-recipe.json";
+    public const string FileSuffix = ".breeze-recipe.json";
 
     /// <summary>配方内容。字段刻意保持扁平、可读，方便用户直接看。</summary>
     public sealed class Recipe
     {
-        public string Format { get; set; } = "blaze-recipe/1";
+        public string Format { get; set; } = "breeze-recipe/1";
         public string Name { get; set; } = "";
         public string? Description { get; set; }
         public string McVersion { get; set; } = "";
@@ -55,7 +55,7 @@ public static class LaunchRecipe
 
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         /// <summary>生成这个配方的启动器版本，方便排查兼容性。</summary>
-        public string LauncherVersion { get; set; } = "2.6.0";
+        public string LauncherVersion { get; set; } = "2.8.0";
     }
 
     public sealed class ModEntry

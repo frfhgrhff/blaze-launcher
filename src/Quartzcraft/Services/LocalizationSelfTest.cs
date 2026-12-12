@@ -9,7 +9,7 @@ namespace Quartzcraft.Services;
 
 /// <summary>
 /// 多语言自检（headless，不开主窗口）：
-///   BlazeLauncher.exe --i18n-selftest [报告路径]
+///   BreezeLauncher.exe --i18n-selftest [报告路径]
 ///   或设置环境变量 QC_I18N_SELFTEST=1（值为路径时写到该文件）
 ///
 /// 用模块初始化器在 Main 之前跑，因此不需要改 Program.cs；
@@ -47,7 +47,7 @@ public static class LocalizationSelfTest
 
     private static bool TryParseRequest(out string output)
     {
-        output = Path.Combine(Path.GetTempPath(), "blaze-i18n-selftest.txt");
+        output = Path.Combine(Path.GetTempPath(), "breeze-i18n-selftest.txt");
         var args = Environment.GetCommandLineArgs();
         var index = Array.IndexOf(args, Switch);
         var env = Environment.GetEnvironmentVariable(EnvName);
@@ -78,7 +78,7 @@ public static class LocalizationSelfTest
         }
 
         var originalLanguage = L.Current;
-        report.AppendLine("Blaze Launcher 多语言自检");
+        report.AppendLine("Breeze Launcher 多语言自检");
         report.AppendLine("时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         report.AppendLine("启动时语言：" + originalLanguage);
         report.AppendLine();
@@ -240,7 +240,7 @@ public static class LocalizationSelfTest
 
         var text = report.ToString();
         var path = string.IsNullOrWhiteSpace(outputPath)
-            ? Path.Combine(Path.GetTempPath(), "blaze-i18n-selftest.txt")
+            ? Path.Combine(Path.GetTempPath(), "breeze-i18n-selftest.txt")
             : outputPath!;
         try
         {

@@ -99,7 +99,7 @@ public static class FirstRunSetup
             }
             Log.Warn("GameDir", $"「{gameDir}」不可写（UnauthorizedAccessException）：{ex.Message}");
             return $"「{gameDir}」不可写。多半是火绒 / 毒霸 / 360 拦住了启动器，" +
-                   "到安全软件里把 Blaze Launcher 加进信任，或在「设置 → 启动」里点「修复目录权限」。";
+                   "到安全软件里把 Breeze Launcher 加进信任，或在「设置 → 启动」里点「修复目录权限」。";
         }
         catch (Exception ex)
         {

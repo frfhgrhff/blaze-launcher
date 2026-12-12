@@ -53,6 +53,8 @@
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="CornerRadius" Value="13"/>
     <Setter Property="Padding" Value="15"/>
+    <!-- 极淡的投影：深色主题下阴影太黑会显脏，这里只用 18% 黑 + 16px 模糊做「浮起来」的感觉。 -->
+    <Setter Property="BoxShadow" Value="0 2 16 0 #2E000000"/>
   </Style>
   <Style Selector="Border.card2">
     <Setter Property="Background" Value="{DynamicResource Panel2Brush}"/>
@@ -130,6 +132,7 @@
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushBase}"/>
   </Style>
   <Style Selector="Button:pressed">
+    <!-- 按下时轻微收缩 + 透明度微降：给指尖一个「按到了」的反馈。 -->
     <Setter Property="Opacity" Value="0.9"/>
     <Setter Property="RenderTransform" Value="scale(0.965)"/>
   </Style>
@@ -190,6 +193,7 @@
   </Style>
   <Style Selector="Button.rail:pressed">
     <Setter Property="Opacity" Value="0.85"/>
+    <Setter Property="RenderTransform" Value="scale(0.92)"/>
   </Style>
 
   <Style Selector="Button.ghost">

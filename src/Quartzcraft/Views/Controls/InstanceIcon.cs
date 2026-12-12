@@ -9,29 +9,22 @@ using Avalonia.Media.Imaging;
 namespace Quartzcraft.Views.Controls;
 
 /// <summary>
-/// 实例图标：方块底图 + 加载器角标。
+/// 实例图标。
 ///
-/// 为什么单独做一个控件：
-///   「装了 Fabric 的实例看起来还是纯原版」这个问题的根源不是数据错，而是**渲染不统一**——
-///   实例库总览卡片自己叠了加载器徽标，侧边栏快捷入口却只画了方块图标，
-///   于是同一个实例在两处长得不一样。
+/// 渲染规则（用户指定）：
+///   · 装了加载器 → **整个图标就是该加载器的官方 logo**（Fabric 纺锤 / Forge 铁砧 /
+///     NeoForge 火狐 / Quilt 拼布），不再在草方块角上叠一个小图标；
+///   · 没有加载器 → 纯原版用草方块、愚人节用金块、快照用命令方块、远古用原石块。
 ///
-/// 现在把「方块 + 角标」的逻辑收敛到这里，任何需要展示实例的地方都用它，
-/// 就不可能再出现「这里显示了加载器、那里没显示」。
-///
-/// 约定（用户指定）：草方块＝纯原版、金块＝愚人节、命令方块＝快照、原石块＝远古版；
-/// 只要实例带加载器，就一定在右下角叠一个对应加载器的图标。
+/// 历史：最早是「草方块 + 右下角小徽标」，观感上像「原版打了补丁」，
+/// 而不是「这是一个 Fabric 实例」。用户明确要求用加载器 logo 当整个图标。
 /// </summary>
 public sealed class InstanceIcon : UserControl
 {
-    private readonly Grid _root;
-    private readonly BlockIcon _block;
-    private Control? _badge;
-
-    /// <summary>方块图标边长。</summary>
+    /// <summary>图标边长。</summary>
     public double IconSize { get; }
 
-    /// <param name="iconSize">方块图标边长（逻辑像素）。</param>
+    /// <param name="iconSize">图标边长（逻辑像素）。</param>
     /// <param name="versionId">Minecraft 版本号，用于判定版本性质。</param>
     /// <param name="type">版本类型（release / snapshot / old_beta …）。</param>
     /// <param name="loaders">已安装的加载器（Fabric 0.19.3 等）。</param>
@@ -43,66 +36,45 @@ public sealed class InstanceIcon : UserControl
     {
         IconSize = Math.Max(12, iconSize);
 
-        var kind = VersionIcons.ForInstance(versionId, type, loaders);
-
-        _block = new BlockIcon
+        // 有加载器 → 整个图标用加载器 logo
+        var loaderLogo = loaders is { Count: > 0 } ? LoaderLogo(loaders) : null;
+        if (loaderLogo is not null)
         {
-            Kind = kind,
-            IconSize = IconSize,
-            HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top,
-        };
-
-        _root = new Grid { Width = IconSize, Height = IconSize };
-        _root.Children.Add(_block);
-
-        // 有加载器就叠角标。角标大小随图标尺寸缩放，小图标下不至于糊成一团。
-        if (loaders is { Count: > 0 })
-        {
-            var badgeBmp = LoaderBadge(loaders);
-            if (badgeBmp is not null)
+            Content = new Image
             {
-                var badgeSize = Math.Max(10, Math.Round(IconSize * 0.46));
-                var ring = new Border
-                {
-                    Width = badgeSize,
-                    Height = badgeSize,
-                    CornerRadius = new CornerRadius(badgeSize / 2),
-                    Background = Ui.Res("PanelBrush"),
-                    BorderBrush = Ui.Res("BorderBrushSoft"),
-                    BorderThickness = new Thickness(1),
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    VerticalAlignment = VerticalAlignment.Bottom,
-                    Child = new Image
-                    {
-                        Source = badgeBmp,
-                        Stretch = Stretch.Uniform,
-                        Margin = new Thickness(badgeSize * 0.14),
-                    },
-                };
-                _badge = ring;
-                _root.Children.Add(ring);
-            }
+                Source = loaderLogo,
+                Width = IconSize,
+                Height = IconSize,
+                Stretch = Stretch.Uniform,
+            };
+        }
+        else
+        {
+            // 无加载器 → 按版本性质用方块图标
+            Content = new BlockIcon
+            {
+                Kind = VersionIcons.ForInstance(versionId, type, loaders),
+                IconSize = IconSize,
+            };
         }
 
         Width = IconSize;
         Height = IconSize;
-        Content = _root;
         IsHitTestVisible = false;
     }
 
-    /// <summary>加载器 → 角标图片。</summary>
-    internal static Bitmap? LoaderBadge(IReadOnlyList<string> loaders)
+    /// <summary>加载器 → 官方 logo 图片。</summary>
+    internal static Bitmap? LoaderLogo(IReadOnlyList<string> loaders)
     {
         foreach (var l in loaders)
         {
             var key = (l ?? "").ToLowerInvariant();
             var asset = key switch
             {
-                var s when s.Contains("fabric") => "icons/fabric.png",
-                var s when s.Contains("quilt") => "icons/quilt.png",
                 var s when s.Contains("neoforge") => "icons/neoforge.png",
+                var s when s.Contains("quilt") => "icons/quilt.png",
                 var s when s.Contains("forge") => "icons/forge.png",
+                var s when s.Contains("fabric") => "icons/fabric.png",
                 _ => null,
             };
             if (asset is null) continue;
@@ -111,4 +83,7 @@ public sealed class InstanceIcon : UserControl
         }
         return null;
     }
+
+    /// <summary>兼容旧调用点（角标版已不再使用，保留以少改代码）。</summary>
+    internal static Bitmap? LoaderBadge(IReadOnlyList<string> loaders) => LoaderLogo(loaders);
 }

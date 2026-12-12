@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -417,7 +417,7 @@ public sealed class BotPage : PageBase
         Toast.Show(Shell, $"已记住跟随目标：{_selfName}", ToastKind.Success);
     }
 
-    /// <summary>把一句话翻译成 /player 指令：先走本地规则，规则没命中再交给 Blaze 助手的大模型。</summary>
+    /// <summary>把一句话翻译成 /player 指令：先走本地规则，规则没命中再交给 Breeze 助手的大模型。</summary>
     private async Task RunNaturalAsync()
     {
         var text = _nlBox.Text?.Trim();
@@ -457,7 +457,7 @@ public sealed class BotPage : PageBase
         // 本地规则只覆盖常见短句；复杂编排（多个假人、条件动作）交给已配置的大模型。
         if (command is null && AssistantService.IsConfigured(App.Settings))
         {
-            Append("本地规则未命中，正在让 Blaze 助手解析…");
+            Append("本地规则未命中，正在让 Breeze 助手解析…");
             try
             {
                 var system = "你是 Minecraft Carpet 假人指令翻译器。把用户请求翻译成一条服务端命令，" +

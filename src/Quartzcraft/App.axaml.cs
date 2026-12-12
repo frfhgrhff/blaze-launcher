@@ -41,7 +41,7 @@ public partial class App : Application
         Log.SetupCrashHandler();
         Services = new AppServices();
         Services.Theme.Apply();
-        Log.Info("App", $"Blaze Launcher 启动，数据目录：{Paths.DataDir}");
+        Log.Info("App", $"Breeze Launcher 启动，数据目录：{Paths.DataDir}");
 
         // 任何输入框拿到焦点时都检查一次输入法状态，避免整个程序停留在英文上屏态。
         TextBox.GotFocusEvent.AddClassHandler<TextBox>((box, _) => Views.Chrome.ImeSupport.EnsureChineseOnFocus(box));

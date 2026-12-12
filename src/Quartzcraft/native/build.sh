@@ -16,7 +16,7 @@ export PATH="/c/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/T
 
 C=../cubiomes-master
 cl -nologo -LD -O2 -MT -W1 -utf-8 \
-   blaze_seedmap.c \
+   breeze_seedmap.c \
    $C/generator.c $C/layers.c $C/biomes.c $C/noise.c \
    $C/biomenoise.c $C/finders.c $C/util.c $C/quadbase.c \
    -I$C -Fe:cubiomes.dll

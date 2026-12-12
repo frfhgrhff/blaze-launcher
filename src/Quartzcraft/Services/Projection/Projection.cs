@@ -36,7 +36,7 @@ public static class ProjectionFormatVersion
     /// <summary>本程序版本 → 落盘时用的 Sponge 版本。</summary>
     public static int WireVersion(int appVersion) => appVersion >= Current ? 3 : 2;
 
-    /// <summary>给人看的版本描述，例如「Blaze 投影 v2（Sponge v3）」。</summary>
+    /// <summary>给人看的版本描述，例如「Breeze 投影 v2（Sponge v3）」。</summary>
     public static string Describe(Projection proj)
     {
         var app = Detect(proj);
@@ -48,7 +48,7 @@ public static class ProjectionFormatVersion
             ProjectionFormat.Mcedit => "MCEdit",
             _ => "未知格式",
         };
-        return $"Blaze 投影 v{app}（{wire}）";
+        return $"Breeze 投影 v{app}（{wire}）";
     }
 
     /// <summary>外部格式名 + 版本，例如「Sponge v3」。</summary>

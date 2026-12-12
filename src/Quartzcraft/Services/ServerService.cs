@@ -109,7 +109,7 @@ public sealed class ServerService
 
         var props = Path.Combine(dir, "server.properties");
         if (!File.Exists(props))
-            File.WriteAllText(props, "server-port=25565\nonline-mode=true\nmotd=Blaze Launcher 本地服务器\nmax-players=20\ndifficulty=normal\ngamemode=survival\nview-distance=10\nsimulation-distance=10\n");
+            File.WriteAllText(props, "server-port=25565\nonline-mode=true\nmotd=Breeze Launcher 本地服务器\nmax-players=20\ndifficulty=normal\ngamemode=survival\nview-distance=10\nsimulation-distance=10\n");
 
         WriteStartScript(entry);
 

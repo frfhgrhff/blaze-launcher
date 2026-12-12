@@ -43,7 +43,7 @@ public sealed class AssistantDialog : Window
     private int _dotPhase;
     private readonly List<AssistantService.ChatTurn> _history = new();
     private readonly TextBlock _providerLabel = new() { FontSize = 10.5, Foreground = Ui.Res("TextMutedBrush") };
-    private const string FallbackMarker = "__BLAZE_LLM_FALLBACK__";
+    private const string FallbackMarker = "__BREEZE_LLM_FALLBACK__";
 
     /// <summary>
     /// 输入法是否正在组字。
@@ -107,7 +107,7 @@ public sealed class AssistantDialog : Window
         _app = app;
         _shell = shell;
 
-        Title = "AI 助手 Blaze";
+        Title = "AI 助手 Breeze";
         Width = 540;
         Height = 660;
         CanResize = false;
@@ -129,14 +129,14 @@ public sealed class AssistantDialog : Window
             CornerRadius = new CornerRadius(12),
             Background = Ui.Res("AccentBrushSoft"),
             ClipToBounds = true,
-            Child = Ui.Img("blaze.png") is { } logoBmp
+            Child = Ui.Img("breeze.png") is { } logoBmp
                 ? new Image { Source = logoBmp, Stretch = Stretch.Uniform }
                 : Ui.Icon(Ico.Bot, 19, "AccentBrush"),
         };
         header.Children.Add(logo);
 
         var titles = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
-        titles.Children.Add(new TextBlock { Text = "Blaze", FontSize = 15, FontWeight = FontWeight.Bold });
+        titles.Children.Add(new TextBlock { Text = "Breeze", FontSize = 15, FontWeight = FontWeight.Bold });
         titles.Children.Add(_providerLabel);
         Grid.SetColumn(titles, 1);
         header.Children.Add(titles);
@@ -266,7 +266,7 @@ public sealed class AssistantDialog : Window
             var store = Json.Load<AssistantChatStore>(Paths.AssistantChatFile);
             if (store is null || store.Messages.Count == 0)
             {
-                Say("你好，我是 Blaze。装版本、装模组、启动游戏这些我能直接动手；" +
+                Say("你好，我是 Breeze。装版本、装模组、启动游戏这些我能直接动手；" +
                     "闲聊和复杂问题可以点右上角齿轮接一个免费大模型。\n" +
                     "· 本地动作：「补前置模组」「装个 sodium」「启动游戏」「检查 Java」\n" +
                     "· 在线对话：配好模型后直接问，例如「帮我看看这个报错」", record: false);
@@ -436,7 +436,7 @@ public sealed class AssistantDialog : Window
             {
                 if (AssistantService.IsConfigured(_app.Settings))
                 {
-                    UpdateTyping("Blaze 正在思考");
+                    UpdateTyping("Breeze 正在思考");
                     reply = await ChatWithLlmAsync(text);
                 }
                 else
@@ -671,7 +671,7 @@ public sealed class AssistantDialog : Window
     {
         var provider = AssistantService.GetProvider(_app.Settings.AssistantProvider);
         var system =
-            "你是 Blaze Launcher（一个开源的 Minecraft Java 版启动器）内置的助手，名字叫 Blaze。" +
+            "你是 Breeze Launcher（一个开源的 Minecraft Java 版启动器）内置的助手，名字叫 Breeze。" +
             "请用简洁、友好的中文回答。你可以解释启动器功能（实例库、资源下载、种子地图、皮肤、假人 BOT、下载任务、联机、设置），" +
             "也可以回答 Minecraft 相关问题。启动器的实际操作由「本地指令模式」执行；如果用户想执行安装、启动、检查 Java 等动作，" +
             "请提示他直接说对应指令。不要编造已经执行的操作。\n" +

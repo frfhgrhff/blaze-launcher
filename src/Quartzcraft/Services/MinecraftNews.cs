@@ -22,7 +22,8 @@ public static class MinecraftNews
 {
     private const string Endpoint = "https://launchercontent.mojang.com/v2/news.json";
     private const string ImageRoot = "https://launchercontent.mojang.com";
-    private static readonly TimeSpan RefreshAfter = TimeSpan.FromHours(6);
+    /// <summary>缓存有效期。缩短到 1 小时：官方头条通常几小时内就换，6 小时太钝。</summary>
+    private static readonly TimeSpan RefreshAfter = TimeSpan.FromHours(1);
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
 
@@ -129,7 +130,8 @@ public static class MinecraftNews
             Log.Warn("News", "新闻解析失败：" + ex.Message);
         }
 
-        // 新的在前；日期缺失的排最后，但同一天仍然按原顺序
+        // 最新在前。官方 news.json 本身按「头条 → 次要」排，日期能保证这个顺序；
+        // 日期缺失的排最后，同日保持原顺序（稳定排序）。
         return result
             .OrderByDescending(n => n.Date == DateTime.MinValue ? DateTime.MinValue : n.Date)
             .ToList();

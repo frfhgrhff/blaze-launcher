@@ -36,7 +36,7 @@ public sealed class SelfTest
     {
         _total.Start();
         Directory.CreateDirectory(_dir);
-        Head("Blaze Launcher · 功能自检");
+        Head("Breeze Launcher · 功能自检");
         Line($"时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Line($"系统：{Environment.OSVersion} / .NET {Environment.Version}");
         Line($"数据目录：{Paths.DataDir}");

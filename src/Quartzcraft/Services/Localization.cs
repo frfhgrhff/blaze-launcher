@@ -170,7 +170,7 @@ public static class L
     {
         try
         {
-            var assembly = typeof(L).Assembly.GetName().Name ?? "BlazeLauncher";
+            var assembly = typeof(L).Assembly.GetName().Name ?? "BreezeLauncher";
             var uri = new Uri($"avares://{assembly}/Assets/Lang/{language}.json");
             using var stream = AssetReader.Value.Open(uri, null);
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);

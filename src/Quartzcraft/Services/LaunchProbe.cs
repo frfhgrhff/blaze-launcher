@@ -12,7 +12,7 @@ namespace Quartzcraft.Services;
 /// <summary>
 /// 启动进度的干跑自检（开发用，正常启动不会走到这里）。
 ///
-///   BlazeLauncher.exe --launch-probe &lt;日志文件&gt; [实例名]
+///   BreezeLauncher.exe --launch-probe &lt;日志文件&gt; [实例名]
 ///
 /// 干跑会完整走一遍「目录/账号 → 版本解析 → Java → 库文件 → assets → natives → classpath」，
 /// 但不 spawn java、不下载、不装 Java、不写 natives。每一条真实进度都按时间戳写进日志，
@@ -60,7 +60,7 @@ internal static class LaunchProbe
             try { Console.WriteLine(text); } catch { }
         }
 
-        Line($"# Blaze Launcher 启动进度验收 · {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        Line($"# Breeze Launcher 启动进度验收 · {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
         Line($"# 数据目录：{Core.Paths.DataDir}");
         Line($"# 干跑：{(real ? "否（--real 真启动）" : "是，只做解析与文件校验，不 spawn java")}");
 

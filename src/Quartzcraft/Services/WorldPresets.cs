@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -214,7 +214,7 @@ public static class WorldPresets
         try
         {
             var preset = Active;
-            var markerPath = Path.Combine(instance.Dir, ".blaze-presets.json");
+            var markerPath = Path.Combine(instance.Dir, ".breeze-presets.json");
             var applied = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (File.Exists(markerPath))
             {

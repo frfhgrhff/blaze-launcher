@@ -40,7 +40,7 @@ public static class Ui
             Avalonia.Media.Imaging.Bitmap? bmp = null;
             try
             {
-                var uri = new Uri("avares://BlazeLauncher/Assets/" + relative);
+                var uri = new Uri("avares://BreezeLauncher/Assets/" + relative);
                 using var stream = Avalonia.Platform.AssetLoader.Open(uri);
                 bmp = new Avalonia.Media.Imaging.Bitmap(stream);
             }
@@ -50,8 +50,8 @@ public static class Ui
         }
     }
 
-    /// <summary>内置默认壁纸（编译进 exe 的 Assets/wallpaper/blaze-default.jpg，取不到返回 null）。</summary>
-    public static Avalonia.Media.Imaging.Bitmap? DefaultWallpaper => Img("wallpaper/blaze-default.jpg");
+    /// <summary>内置默认壁纸（编译进 exe 的 Assets/wallpaper/breeze-default.jpg，取不到返回 null）。</summary>
+    public static Avalonia.Media.Imaging.Bitmap? DefaultWallpaper => Img("wallpaper/breeze-default.jpg");
 
     /// <summary>一个固定尺寸的图标图片，取不到就返回空（不会撑破布局）。</summary>
     public static Control AssetIcon(string relative, double size)

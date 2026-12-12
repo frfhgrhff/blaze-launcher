@@ -138,6 +138,87 @@ public sealed class SettingsPage : PageBase
         return Ui.Card(stack, "18");
     }
 
+    /// <summary>「检查更新」一行：按钮 + 结果文字。</summary>
+    /// <summary>「清理缓存」一行：按钮 + 结果文字。</summary>
+    private Control BuildCleanCacheRow()
+    {
+        var (launcherBytes, gameBytes) = CacheCleaner.Estimate(App.Instances.Instances);
+        var total = launcherBytes + gameBytes;
+
+        var status = new TextBlock
+        {
+            Text = total > 0 ? $"可清理约 {Fmt.Size(total)}" : "暂无可清理内容",
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var button = Ui.Button("立即清理", async b =>
+        {
+            b.IsEnabled = false;
+            status.Text = "正在清理…";
+            try
+            {
+                var launcher = await CacheCleaner.CleanLauncherCacheAsync();
+                var game = await CacheCleaner.CleanGameCacheAsync(App.Instances.Instances);
+                var files = launcher.Files + game.Files;
+                var bytes = launcher.Bytes + game.Bytes;
+                status.Text = files == 0
+                    ? "没有可清理的内容"
+                    : $"已清理 {files} 个文件，腾出 {Fmt.Size(bytes)}";
+                if (files > 0)
+                    Toast.Show(Shell, $"缓存已清理：{Fmt.Size(bytes)}", ToastKind.Success, 2200);
+            }
+            catch (Exception ex) { status.Text = "清理失败：" + ex.Message; }
+            finally { b.IsEnabled = true; }
+        }, icon: Ui.Icon(Ico.Trash, 13));
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        row.Children.Add(button);
+        row.Children.Add(status);
+        return row;
+    }
+
+    private Control BuildUpdateRow()
+    {
+        var status = new TextBlock
+        {
+            Text = "当前版本 " + Views.Ui.AppVersion,
+            FontSize = 11.5,
+            Foreground = Ui.Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var button = Ui.Button("检查更新", async b =>
+        {
+            b.IsEnabled = false;
+            status.Text = "正在检查…";
+            try
+            {
+                var r = await UpdateChecker.CheckAsync();
+                if (r is null)
+                {
+                    status.Text = "检查失败（网络问题），稍后再试";
+                    return;
+                }
+                if (r.HasUpdate)
+                {
+                    status.Text = $"发现新版本 {r.LatestTag}";
+                    if (!string.IsNullOrWhiteSpace(r.DownloadUrl))
+                        global::Quartzcraft.App.OpenUrl(r.DownloadUrl!);
+                }
+                else
+                {
+                    status.Text = $"已是最新版（{r.CurrentVersion}）";
+                }
+            }
+            finally { b.IsEnabled = true; }
+        }, icon: Ui.Icon(Ico.Refresh, 13));
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        row.Children.Add(button);
+        row.Children.Add(status);
+        return row;
+    }
+
     private static Control Row(string label, string? hint, Control control)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
@@ -697,7 +778,7 @@ public sealed class SettingsPage : PageBase
                 if (FsGuard.TryGrant(dir)) ok++;
             if (FsGuard.TryGrant(Paths.DataDir)) ok++;
             Toast.Show(this, ok > 0
-                ? $"已给 {ok} 个目录补了写权限。如果还是失败，请把 Blaze Launcher 加进火绒 / 毒霸 / 360 的信任列表。"
+                ? $"已给 {ok} 个目录补了写权限。如果还是失败，请把 Breeze Launcher 加进火绒 / 毒霸 / 360 的信任列表。"
                 : "补权限没生效。请手动把启动器加入安全软件白名单，或把游戏目录换到 D 盘。",
                 ok > 0 ? ToastKind.Info : ToastKind.Warning, 8000);
         }, icon: Ui.Icon(Ico.Shield, 14));
@@ -963,7 +1044,8 @@ public sealed class SettingsPage : PageBase
         _content.Children.Add(SectionCard("其他", null,
             Row("设置导出 / 导入", "JSON 格式，不含账号信息。", actions),
             ToggleRow("启动时检查更新", "只提示，不替换程序文件。", App.Settings.NotifyUpdate, v => { App.Settings.NotifyUpdate = v; Save(); }),
-            ToggleRow("自动更新", null, App.Settings.AutoUpdate, v => { App.Settings.AutoUpdate = v; Save(); }),
+            Row("检查更新", "查 GitHub 上有没有新版本（只提示，不替换文件）。", BuildUpdateRow()),
+            Row("清理缓存", "删除启动器缓存与 7 天前的旧日志/崩溃报告（不碰存档、模组、资源包）。", BuildCleanCacheRow()),
             Row("数据目录", Paths.DataDir, new TextBlock { Text = "", FontSize = 11, Foreground = Ui.Res("TextMutedBrush") })));
 
         // Java / 基岩版模式切换：切换后主窗口重建导航并跳到对应首页。
@@ -972,7 +1054,7 @@ public sealed class SettingsPage : PageBase
 
     private async Task ExportSettingsAsync()
     {
-        var path = await FilePicker.SaveFileAsync(Shell, "导出设置", "blaze-settings.json", "JSON 配置", ".json");
+        var path = await FilePicker.SaveFileAsync(Shell, "导出设置", "breeze-settings.json", "JSON 配置", ".json");
         if (path is null) return;
         try
         {
@@ -1001,7 +1083,7 @@ public sealed class SettingsPage : PageBase
             var text = File.ReadAllText(path);
             using var doc = System.Text.Json.JsonDocument.Parse(text);
             if (!doc.RootElement.TryGetProperty("settings", out var node))
-                throw new InvalidDataException("文件里没有 settings 字段，可能不是 Blaze Launcher 的设置文件");
+                throw new InvalidDataException("文件里没有 settings 字段，可能不是 Breeze Launcher 的设置文件");
             var imported = System.Text.Json.JsonSerializer.Deserialize<Settings>(node.GetRawText(), Json.Options)
                            ?? throw new InvalidDataException("设置内容无法解析");
             CopySettings(imported, App.Settings);
@@ -1061,7 +1143,7 @@ public sealed class SettingsPage : PageBase
             Child = Ui.Icon(Ico.Cube, 28, "AccentBrush"),
         });
         var title = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        title.Children.Add(new TextBlock { Text = "Blaze Launcher", FontSize = 20, FontWeight = FontWeight.Bold });
+        title.Children.Add(new TextBlock { Text = "Breeze Launcher", FontSize = 20, FontWeight = FontWeight.Bold });
         title.Children.Add(new TextBlock { Text = $"v{Ui.AppVersion} · Avalonia 11 · .NET 10", FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") });
         head.Children.Add(title);
         stack.Children.Add(head);

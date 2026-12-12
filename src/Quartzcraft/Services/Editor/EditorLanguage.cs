@@ -190,7 +190,7 @@ public static class EditorLanguage
             if (CustomCache.TryGetValue(asset, out var cached)) return cached;
             try
             {
-                using var stream = AssetLoader.Open(new Uri("avares://BlazeLauncher/Assets/Editor/" + asset));
+                using var stream = AssetLoader.Open(new Uri("avares://BreezeLauncher/Assets/Editor/" + asset));
                 using var reader = XmlReader.Create(stream);
                 var xshd = HighlightingLoader.LoadXshd(reader);
                 var def = HighlightingLoader.Load(xshd, HighlightingManager.Instance);
@@ -294,7 +294,7 @@ public static class EditorLanguage
         var assets = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            foreach (var uri in AssetLoader.GetAssets(new Uri("avares://BlazeLauncher/Assets/Editor/"), null))
+            foreach (var uri in AssetLoader.GetAssets(new Uri("avares://BreezeLauncher/Assets/Editor/"), null))
             {
                 var file = Path.GetFileName(uri.AbsolutePath);
                 if (file.EndsWith(".xshd", StringComparison.OrdinalIgnoreCase)) assets.Add(file);

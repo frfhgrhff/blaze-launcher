@@ -11,7 +11,7 @@ namespace Quartzcraft;
 /// </summary>
 public static class IcoExtra
 {
-    /// <summary>Blaze 助手：圆角对话气泡 + 四角星（24×24 线性图标）。</summary>
+    /// <summary>Breeze 助手：圆角对话气泡 + 四角星（24×24 线性图标）。</summary>
     public const string Assistant =
         "M6.4 4.4h11.2a3.1 3.1 0 0 1 3.1 3.1v6.2a3.1 3.1 0 0 1-3.1 3.1h-7l-3.7 3.1v-3.1H6.4" +
         "a3.1 3.1 0 0 1-3.1-3.1V7.5a3.1 3.1 0 0 1 3.1-3.1Z" +

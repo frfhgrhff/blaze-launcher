@@ -2,7 +2,7 @@
   "name": "blaze-pack-editor",
   "version": "1.0.0",
   "private": true,
-  "description": "Blaze Launcher 整合包清单编辑器（在浏览器里编辑 modlist / manifest，导出可直接被启动器识别的格式）",
+  "description": "Breeze Launcher 整合包清单编辑器（在浏览器里编辑 modlist / manifest，导出可直接被启动器识别的格式）",
   "type": "module",
   "scripts": {
     "dev": "vite",

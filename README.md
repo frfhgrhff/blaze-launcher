@@ -1,4 +1,4 @@
-# Blaze Launcher
+# Breeze Launcher
 
 一个从零自研的 **Minecraft Java 版启动器**，使用 **Avalonia 11.3 + C# / .NET 10** 编写，
 同一份代码可在 **Windows / Linux / macOS** 上运行。
@@ -6,7 +6,7 @@
 本项目是独立实现：不包含、不移植任何 PCL、HMCL、Axolotl 或其他启动器的源码。
 功能规划参考了社区启动器的通用做法，代码全部自写。
 
-> 内部命名空间仍为 `Quartzcraft`（历史原因），界面品牌、数据目录和发行文件均已切换为 **Blaze Launcher / Blaze Data**。
+> 内部命名空间仍为 `Quartzcraft`（历史原因），界面品牌、数据目录和发行文件均已切换为 **Breeze Launcher / Breeze Data**。
 
 ---
 
@@ -24,20 +24,20 @@ dotnet run -c Release
 dotnet build Quartzcraft.sln -c Release
 ```
 
-产物：`src/Quartzcraft/bin/Release/net10.0/BlazeLauncher.exe`（Windows）
-/ `BlazeLauncher`（Linux / macOS）。
+产物：`src/Quartzcraft/bin/Release/net10.0/BreezeLauncher.exe`（Windows）
+/ `BreezeLauncher`（Linux / macOS）。
 
 ### 数据存放位置
 
-默认优先使用便携模式：数据写在程序同级的 `Blaze Data/`。
+默认优先使用便携模式：数据写在程序同级的 `Breeze Data/`。
 如果程序目录不可写，则回退到用户配置目录，并自动迁移旧版 `QuartzcraftData` / `%APPDATA%\Quartzcraft`。
 
 | 内容 | 路径 |
 | --- | --- |
-| 启动器数据 | `Blaze Data/`（便携）或系统配置目录 |
-| 游戏目录 | 用户选择，默认 `Blaze Data` 同级的 `.minecraft` |
-| 日志 | `Blaze Data/logs/` |
-| 缓存 | `Blaze Data/cache/` |
+| 启动器数据 | `Breeze Data/`（便携）或系统配置目录 |
+| 游戏目录 | 用户选择，默认 `Breeze Data` 同级的 `.minecraft` |
+| 日志 | `Breeze Data/logs/` |
+| 缓存 | `Breeze Data/cache/` |
 
 环境变量 `QC_HOME` 可强制指定数据目录。
 程序目录下放一个名为 `portable` 的空文件可强制便携模式。
@@ -48,7 +48,7 @@ dotnet build Quartzcraft.sln -c Release
 
 ### 界面
 
-- 品牌化 **Blaze Launcher**，旋风人风格图标与启动画面
+- 品牌化 **Breeze Launcher**，旋风人风格图标与启动画面
 - 62px 图标侧栏：悬停显示模块名，选中态为圆形指示器，切换时播放「圆 → 竖胶囊 → 圆」动画
 - 页面交叉淡入 + 轻微滑动；对话框统一圆角无边框与淡入动画
 - 深色 / 浅色主题、强调色色板与自定义十六进制取色
@@ -63,7 +63,7 @@ dotnet build Quartzcraft.sln -c Release
 
 - **实例库**：Axolotl 风格左侧实例列表 + 右侧详情页，每个实例独立世界、模组与设置
 - **实例分组**：右键「设置分组…」给实例归类（整合包 / 测试 / 长期存档等），列表按组名分节显示；组名写进实例元数据，换机器也带得走（借鉴 Prism 的 Group、HMCL 的实例分组）
-- **游玩统计**：实例卡显示「累计 3 小时 12 分 · 2 天前玩过」，概览显示累计时长 / 启动次数 / 最近启动；列表默认按最近玩过排序（借鉴 Prism、XMCL 的 Total playtime）。统计单独存 `Blaze Data/instance-stats.json`，共享实例原目录只读也不丢
+- **游玩统计**：实例卡显示「累计 3 小时 12 分 · 2 天前玩过」，概览显示累计时长 / 启动次数 / 最近启动；列表默认按最近玩过排序（借鉴 Prism、XMCL 的 Total playtime）。统计单独存 `Breeze Data/instance-stats.json`，共享实例原目录只读也不丢
 - **新建 / 安装版本**：原版 / Fabric / Quilt / Forge / NeoForge / OptiFine，安装入口在侧栏
 - **共享模式**：直接引用原版本位置，不复制文件、不额外占用空间；实例卡带「共享」徽标，概览标明原位置，菜单里「移除引用」只摘引用不动文件
 - **隔离模式默认开启**：模组 / 存档 / 配置互相独立；可随时关闭，与游戏根目录共用资源
@@ -116,7 +116,7 @@ dotnet build Quartzcraft.sln -c Release
 
 - 通过 **RCON** 连接本地服务端，自动从 `server.properties` 读取地址、端口与密码
 - 检测 Carpet / Fabric Carpet，使用 `/player` 生成、踢出、跟随、停下、攻击、跳跃、使用、丢物品、看向玩家
-- **自然语言指挥**：本地规则优先；配置 Blaze 助手大模型后，复杂指令会交给 LLM 翻译成安全的 `player` 命令
+- **自然语言指挥**：本地规则优先；配置 Breeze 助手大模型后，复杂指令会交给 LLM 翻译成安全的 `player` 命令
 - 指令日志实时回显
 
 ### 皮肤
@@ -139,7 +139,7 @@ dotnet build Quartzcraft.sln -c Release
 - 第三方登录（authlib-injector 风格接口）
 - 账号头像、皮肤切换
 
-### Blaze 助手
+### Breeze 助手
 
 - 本地意图引擎：装前置、装模组、装版本、启动游戏、检查 Java、清缓存等真实动作
 - 可选接入 OpenAI 兼容大模型：Pollinations（免 Key）、OpenRouter、Gemini、Groq、Ollama、LM Studio、自定义接口
@@ -250,20 +250,20 @@ cd web/pack-editor && npm install && npm run dev
 dotnet publish src/Quartzcraft/Quartzcraft.csproj -c Release -r win-x64 --self-contained true \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false \
   -p:EnableCompressionInSingleFile=false -p:DebugType=None \
-  -o "dist/Blaze Launcher"
+  -o "dist/Breeze Launcher"
 ```
 
-产物目录 `dist/Blaze Launcher/`：
+产物目录 `dist/Breeze Launcher/`：
 
 | 文件 | 说明 |
 | --- | --- |
-| `BlazeLauncher.exe` | 启动器本体（自包含 .NET 运行时） |
+| `BreezeLauncher.exe` | 启动器本体（自包含 .NET 运行时） |
 | `libSkiaSharp.dll` / `av_libglesv2.dll` / `libHarfBuzzSharp.dll` | 渲染原生库，必须与 exe 放在一起 |
 | `cubiomes.dll` | 种子地图用的世界生成库，必须与 exe 放在一起 |
 | `Assets/demo/house.schem` | 投影页的示例结构（自检也会读它） |
 | `使用说明.txt` / `LICENSE` | 用户说明与许可证 |
 
-首次运行会在 exe 同级创建 `Blaze Data/` 与 `.minecraft/`。
+首次运行会在 exe 同级创建 `Breeze Data/` 与 `.minecraft/`。
 
 > 也可以把 `IncludeNativeLibrariesForSelfExtract` 设为 `true` 打成真正单文件（约 47 MB），
 > 但程序启动时要把原生库解压到 `%TEMP%\.net`。在部分受控文件夹访问 / 安全软件环境下
@@ -272,15 +272,15 @@ dotnet publish src/Quartzcraft/Quartzcraft.csproj -c Release -r win-x64 --self-c
 ### 安装包（Inno Setup 6）
 
 ```bash
-# 先按上面的命令 publish 到 dist/Blaze Launcher，再编译安装包
-"$LOCALAPPDATA/Programs/Inno Setup 6/ISCC.exe" packaging/BlazeLauncher.iss
+# 先按上面的命令 publish 到 dist/Breeze Launcher，再编译安装包
+"$LOCALAPPDATA/Programs/Inno Setup 6/ISCC.exe" packaging/BreezeLauncher.iss
 ```
 
 产物：`dist/Blaze-Launcher-<版本>-setup.exe`（lzma2 极限压缩，约 32 MB）。
 
-- 装到 **`%LOCALAPPDATA%\Blaze Launcher`**，`PrivilegesRequired=lowest`，全程不弹 UAC。
+- 装到 **`%LOCALAPPDATA%\Breeze Launcher`**，`PrivilegesRequired=lowest`，全程不弹 UAC。
 - 桌面快捷方式可选（安装向导里的勾选项），开始菜单固定生成「启动器 / 使用说明 / 卸载」三项。
-- 卸载由 `unins000.exe` 负责，**不删** `Blaze Data/` 与 `.minecraft/`。
+- 卸载由 `unins000.exe` 负责，**不删** `Breeze Data/` 与 `.minecraft/`。
 - 安装脚本里的 `AppId` 与版本号都要跟 `Directory.Build.props` 同步，否则会出现两套卸载项。
 - 语言文件 `packaging/ChineseSimplified.isl` 由官方 `Default.isl` 复制后逐条替换，保留原始 key，
   避免出现「未知消息名」编译错误。
@@ -289,10 +289,10 @@ dotnet publish src/Quartzcraft/Quartzcraft.csproj -c Release -r win-x64 --self-c
 
 | 文件 | 用途 |
 | --- | --- |
-| `dist/Blaze Launcher/` | 便携目录（直接双击 `BlazeLauncher.exe`） |
+| `dist/Breeze Launcher/` | 便携目录（直接双击 `BreezeLauncher.exe`） |
 | `dist/Blaze-Launcher-<版本>-win-x64.zip` | 便携版压缩包，给别人传这个 |
 | `dist/Blaze-Launcher-<版本>-setup.exe` | 安装包，装一次之后双击快捷方式不再提示发布者 |
-| `dist/校验值-<版本>.txt` | 上面几个文件的 SHA256（**包含 `BlazeLauncher.exe` 本体**，方便校验直接双击的那个文件） |
+| `dist/校验值-<版本>.txt` | 上面几个文件的 SHA256（**包含 `BreezeLauncher.exe` 本体**，方便校验直接双击的那个文件） |
 | `dist/archive/` | 旧版本安装包与 zip 归档，只留最新一版在 `dist/` 根下，避免拿错 |
 
 > 两个包都没有代码签名：**首次下载双击时 Windows 仍可能拦一次**（白底「无法验证发布者」或
@@ -308,13 +308,13 @@ dotnet publish src/Quartzcraft/Quartzcraft.csproj -c Release -r win-x64 --self-c
 
 ```bash
 # 逐页渲染 PNG
-QC_DEV=1 BlazeLauncher.exe --shots <输出目录>
+QC_DEV=1 BreezeLauncher.exe --shots <输出目录>
 
 # 对话框截图
-QC_DEV=1 BlazeLauncher.exe --dialogs <输出目录>
+QC_DEV=1 BreezeLauncher.exe --dialogs <输出目录>
 
 # 功能自检（网络、下载、NBT、投影、导入、皮肤裁切等）
-QC_DEV=1 BlazeLauncher.exe --selftest <输出目录>
+QC_DEV=1 BreezeLauncher.exe --selftest <输出目录>
 ```
 
 最近一次自检：**44 项通过 / 0 项失败 / 2 项按需跳过**，总耗时 133 秒（本机实测；含真实下载与 .mrpack 安装）。发行包内的 exe 也跑过同一套。网络类用例在断网或超时时会记为跳过，不算失败；等不到汇总不等于失败，通常要 2–3 分钟。

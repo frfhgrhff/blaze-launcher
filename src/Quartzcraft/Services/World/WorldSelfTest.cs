@@ -24,11 +24,11 @@ public static class WorldSelfTest
         _fail = 0;
 
         var dir = string.IsNullOrWhiteSpace(workDir)
-            ? Path.Combine(Path.GetTempPath(), "blaze-world-selftest-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"))
+            ? Path.Combine(Path.GetTempPath(), "breeze-world-selftest-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"))
             : workDir!;
 
         Console.WriteLine("============================================================");
-        Console.WriteLine("Blaze Launcher · 世界设置自检");
+        Console.WriteLine("Breeze Launcher · 世界设置自检");
         Console.WriteLine("时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
         Console.WriteLine("工作目录：" + dir);
         Console.WriteLine("============================================================");

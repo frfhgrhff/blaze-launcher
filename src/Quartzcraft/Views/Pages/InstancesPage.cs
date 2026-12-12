@@ -40,11 +40,16 @@ public sealed class InstancesPage : PageBase
     private int _overviewGroupFilter;
     private bool _overviewCompact;
 
+    /// <summary>
+    /// 实例详情页的标签页。
+    /// 已去掉「概览」—— 头部已经显示版本 / 加载器 / 内存等关键信息，
+    /// 再给一页重复罗列只是占地方。
+    /// </summary>
     private static readonly (string Title, string Icon)[] Tabs =
     {
-        ("概览", Ico.Cube), ("世界", Ico.Globe), ("资源包", Ico.Layers), ("光影", Ico.Sparkle),
-        ("模组", Ico.Mod), ("日志", Ico.Console), ("截图", Ico.Camera), ("服务器", Ico.Server), ("联机", Ico.Users),
-        ("版本", Ico.Install),
+        ("世界", Ico.Globe), ("资源包", Ico.Layers), ("光影", Ico.Sparkle),
+        ("模组", Ico.Mod), ("日志", Ico.Console), ("截图", Ico.Camera), ("服务器", Ico.Server),
+        ("联机", Ico.Users), ("版本", Ico.Install),
     };
 
     /// <summary>标签标题（截图文件名要用）。</summary>
@@ -196,7 +201,7 @@ public sealed class InstancesPage : PageBase
     }
     public void RefreshConsole()
     {
-        if (_tabIndex == 5) _ = RenderDetailAsync();
+        if (_tabIndex == 4) _ = RenderDetailAsync();
     }
 
     // ---------------------------------------------------------------- 列表
@@ -690,16 +695,16 @@ public sealed class InstancesPage : PageBase
         {
             var body = _tabIndex switch
             {
-                1 => WorldTab(instance),
-                2 => TextureTab(instance, "resourcepacks", "资源包"),
-                3 => TextureTab(instance, "shaderpacks", "光影"),
-                4 => ModTab(instance),
-                5 => LogTab(instance),
-                6 => ScreenshotTab(instance),
-                7 => InstanceServerTab(instance),
-                8 => InstanceLinkTab(instance),
-                9 => VersionTab(instance),
-                _ => OverviewTab(instance),
+                0 => WorldTab(instance),
+            1 => TextureTab(instance, "resourcepacks", "资源包"),
+            2 => TextureTab(instance, "shaderpacks", "光影"),
+            3 => ModTab(instance),
+            4 => LogTab(instance),
+            5 => ScreenshotTab(instance),
+            6 => InstanceServerTab(instance),
+            7 => InstanceLinkTab(instance),
+            8 => VersionTab(instance),
+            _ => WorldTab(instance),
             };
             _detailContent.Children.Add(body);
             // 切标签时只让正文淡入，标题和标签栏保持不动，眼睛不用重新找位置
@@ -961,131 +966,7 @@ public sealed class InstancesPage : PageBase
 
     // ---------------------------------------------------------------- 概览
 
-    private Control OverviewTab(McInstance instance)
-    {
-        var stack = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 22) };
-        var stats = App.Stats.Get(instance);
-        var java = App.Java.Cached;
 
-        // 先给三条最想看的数字，再给一份「只有确实有值」的清单。
-        // 原来的两栏 11 行清单里小半都是「— / 未声明 / 还没启动过」，
-        // 等于把「查无此项」也当信息摆出来，页面自然显得啰嗦。
-        if (stats.Seconds > 0 || stats.Launches > 0)
-        {
-            var tiles = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*") };
-            var tileDefs = new[]
-            {
-                ("累计游玩", stats.Seconds > 0 ? InstanceStats.DescribeSeconds(stats.Seconds) : "还没有记录", Ico.Trend),
-                ("启动次数", stats.Launches > 0 ? $"{stats.Launches} 次" : "还没启动过", Ico.Play),
-                ("最近启动", stats.LastLaunch is { } last ? Fmt.TimeAgo(last) : "—", Ico.Clock),
-            };
-            for (var i = 0; i < tileDefs.Length; i++)
-            {
-                var tile = StatTile(tileDefs[i].Item1, tileDefs[i].Item2, tileDefs[i].Item3);
-                Grid.SetColumn(tile, i);
-                if (i > 0) tile.Margin = new Thickness(10, 0, 0, 0);
-                tiles.Children.Add(tile);
-            }
-            stack.Children.Add(tiles);
-        }
-
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*") };
-        var left = new StackPanel { Spacing = 9 };
-        left.Children.Add(InfoRow("游戏版本", instance.VersionId));
-        left.Children.Add(InfoRow("内存上限", Gb(instance.MemoryMb ?? App.Settings.MaxMemoryMb)));
-        if (!string.IsNullOrWhiteSpace(instance.JavaVersion)) left.Children.Add(InfoRow("需要 Java", instance.JavaVersion!));
-        left.Children.Add(InfoRow("可用 Java", java.Count == 0 ? "未检测到" : string.Join(" / ", java.Select(j => j.Major).Distinct().OrderBy(v => v).Select(v => "Java " + v))));
-        left.Children.Add(InfoRow("占用空间", Fmt.Size(instance.SizeBytes)));
-        grid.Children.Add(left);
-
-        var right = new StackPanel { Spacing = 9 };
-        right.Children.Add(instance.IsExternal
-            ? InfoRow("共享模式", "引用原位置 · 不复制文件")
-            : InfoRow("版本隔离", instance.Isolated ? "已开启" : "与游戏根目录共用"));
-        if (!string.IsNullOrWhiteSpace(instance.Group)) right.Children.Add(InfoRow("分组", instance.Group!));
-        if (!string.IsNullOrEmpty(instance.ServerAddress)) right.Children.Add(InfoRow("默认服务器", instance.ServerAddress!));
-        right.Children.Add(InfoRow("实例目录", instance.Dir, trim: true));
-        Grid.SetColumn(right, 1);
-        right.Margin = new Thickness(18, 0, 0, 0);
-        grid.Children.Add(right);
-        stack.Children.Add(Ui.Card(grid, "16"));
-
-        if (!string.IsNullOrWhiteSpace(instance.Description))
-        {
-            stack.Children.Add(new TextBlock
-            {
-                Text = instance.Description!,
-                FontSize = 12,
-                Foreground = Ui.Res("TextSecondaryBrush"),
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
-
-        var quick = new WrapPanel();
-        quick.Children.Add(QuickTile(Ico.Mod, "模组管理", "启用 / 禁用 / 安装", () => { _tabIndex = 4; _ = RenderDetailAsync(); }));
-        quick.Children.Add(QuickTile(Ico.Globe, "世界", "世界设置 · 进游戏", () => { _tabIndex = 1; _ = RenderDetailAsync(); }));
-        quick.Children.Add(QuickTile(Ico.Camera, "截图", "浏览与复制", () => { _tabIndex = 6; _ = RenderDetailAsync(); }));
-        quick.Children.Add(QuickTile(Ico.Server, "本地服务器", "创建 / 控制台", () => { _tabIndex = 7; _ = RenderDetailAsync(); }));
-        quick.Children.Add(QuickTile(Ico.Users, "联机", "陶瓦联机开房", () => { _tabIndex = 8; _ = RenderDetailAsync(); }));
-        quick.Children.Add(QuickTile(Ico.Trend, "升级版本", "自动迁移世界与模组", () => _ = UpgradeAsync(instance)));
-        quick.Children.Add(QuickTile(Ico.Install, "补全游戏文件", "校验库与客户端 jar", () => _ = CompleteFilesAsync(instance)));
-        stack.Children.Add(quick);
-
-        // 常用目录：只留真正会被打开的几个，参数摘要挪回实例设置里看
-        var shortcuts = new StackPanel { Spacing = 8 };
-        shortcuts.Children.Add(new TextBlock { Text = "常用目录", FontSize = 12.5, Foreground = Ui.Res("TextMutedBrush") });
-        var dirRow = new WrapPanel();
-        foreach (var (sub, label) in new[] { ("mods", "模组"), ("saves", "存档"), ("resourcepacks", "资源包"), ("shaderpacks", "光影"), ("config", "配置"), ("logs", "日志") })
-        {
-            var folder = Path.Combine(instance.Dir, sub);
-            dirRow.Children.Add(Ui.Button(label, _ => global::Quartzcraft.App.OpenUrl(folder), icon: Ui.Icon(Ico.Folder, 13)));
-        }
-        shortcuts.Children.Add(dirRow);
-        stack.Children.Add(Ui.Card(shortcuts, "16"));
-
-        return stack;
-    }
-
-    /// <summary>概览顶部的数字块：小标签 + 一行大值 + 一个淡图标。</summary>
-    private Control StatTile(string label, string value, string icon)
-    {
-        var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock { Text = label, FontSize = 11, Foreground = Ui.Res("TextMutedBrush") });
-        text.Children.Add(new TextBlock
-        {
-            Text = value,
-            FontSize = 14,
-            FontWeight = FontWeight.SemiBold,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        row.Children.Add(text);
-        var mark = Ui.Icon(icon, 15, "TextMutedBrush");
-        mark.Opacity = 0.55;
-        mark.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(mark, 1);
-        row.Children.Add(mark);
-        return new Border { Classes = { "card2" }, Child = row, Padding = new Thickness(13, 11) };
-    }
-
-    private Control QuickTile(string icon, string title, string subtitle, Action onClick)
-    {
-        var content = new StackPanel { Spacing = 6, Width = 168 };
-        content.Children.Add(new Border
-        {
-            Width = 34,
-            Height = 34,
-            CornerRadius = new CornerRadius(10),
-            Background = Ui.Res("AccentBrushSofter"),
-            Child = Ui.Icon(icon, 17, "AccentBrush"),
-        });
-        content.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold });
-        content.Children.Add(new TextBlock { Text = subtitle, FontSize = 11, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap });
-        var card = new Border { Classes = { "card", "hovercard" }, Child = content, Margin = new Thickness(0, 0, 10, 10), Padding = new Thickness(14) };
-        card.Cursor = new Cursor(StandardCursorType.Hand);
-        card.PointerPressed += (_, _) => onClick();
-        return card;
-    }
 
     /// <summary>
     /// 概览里的一行「标签 : 值」。
@@ -2569,7 +2450,6 @@ public sealed class InstancesPage : PageBase
         }
     }
 
-    private static string Gb(int mb) => $"{mb / 1024.0:0.0} GB";
 
     private async Task ImportInstanceAsync()
     {

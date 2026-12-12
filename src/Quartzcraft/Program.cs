@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Avalonia;
 using System.Linq;
 
@@ -106,7 +106,7 @@ public static class Program
             var idx = Array.IndexOf(args, "--crash-selftest");
             var path = idx >= 0 && idx + 1 < args.Length
                 ? args[idx + 1]
-                : System.IO.Path.Combine(System.IO.Path.GetTempPath(), "blaze-crash-selftest.txt");
+                : System.IO.Path.Combine(System.IO.Path.GetTempPath(), "breeze-crash-selftest.txt");
             var (pass, fail, report) = Services.CrashAnalyzer.RunSelfTestReport(path);
             Console.WriteLine($"崩溃分析自检：{pass} 通过 / {fail} 失败 → {report}");
             Environment.Exit(fail == 0 ? 0 : 1);

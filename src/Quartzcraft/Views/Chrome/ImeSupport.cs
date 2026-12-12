@@ -625,13 +625,13 @@ internal static class ImeSupport
                 Text = "",
             };
             var panel = new StackPanel { Spacing = 8, Margin = new Thickness(16) };
-            panel.Children.Add(new TextBlock { Text = "Blaze 输入法自检", FontSize = 14 });
+            panel.Children.Add(new TextBlock { Text = "Breeze 输入法自检", FontSize = 14 });
             panel.Children.Add(input);
             var initialText = input.Text ?? "";
 
             probe = new Window
             {
-                Title = "Blaze IME 自检",
+                Title = "Breeze IME 自检",
                 Width = 460,
                 Height = 170,
                 CanResize = false,

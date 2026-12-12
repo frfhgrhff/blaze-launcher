@@ -2,17 +2,17 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:qc="using:Quartzcraft"
         x:Class="Quartzcraft.Views.MainWindow"
-        Title="Blaze Launcher"
+        Title="Breeze Launcher"
         Width="1240" Height="780"
         MinWidth="980" MinHeight="640"
         Background="{DynamicResource AppBrush}"
         WindowStartupLocation="CenterScreen"
         SystemDecorations="None"
         TransparencyLevelHint="None"
-        Icon="/Assets/blaze.ico">
+        Icon="/Assets/breeze.ico">
 
   <Window.Styles>
-    <StyleInclude Source="avares://BlazeLauncher/Styles/Base.axaml"/>
+    <StyleInclude Source="avares://BreezeLauncher/Styles/Base.axaml"/>
   </Window.Styles>
 
   <Grid Name="RootGrid" ClipToBounds="True">
@@ -30,11 +30,11 @@
           <Grid ColumnDefinitions="*,Auto">
             <StackPanel Orientation="Horizontal" Margin="16,0" VerticalAlignment="Center" Spacing="7">
               <!-- 标题旁的图标：官方旋风人（Breeze）图，与应用图标一致 -->
-              <Image Source="avares://BlazeLauncher/Assets/breeze-title.png"
+              <Image Source="avares://BreezeLauncher/Assets/breeze-title.png"
                      Width="16" Height="16" Stretch="Uniform"
                      RenderOptions.BitmapInterpolationMode="HighQuality"
                      VerticalAlignment="Center"/>
-              <TextBlock Text="Blaze Launcher" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+              <TextBlock Text="Breeze Launcher" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
             </StackPanel>
 
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0" Spacing="2">
@@ -65,7 +65,7 @@
                       Background="Transparent" BorderBrush="Transparent"
                       BorderThickness="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                       Click="OnBrandClick" ToolTip.Tip="回到首页">
-                <Image Source="avares://BlazeLauncher/Assets/breeze-brand.png" Width="36" Height="36" Stretch="Uniform"
+                <Image Source="avares://BreezeLauncher/Assets/breeze-brand.png" Width="36" Height="36" Stretch="Uniform"
                        RenderOptions.BitmapInterpolationMode="HighQuality"/>
               </Button>
             </StackPanel>

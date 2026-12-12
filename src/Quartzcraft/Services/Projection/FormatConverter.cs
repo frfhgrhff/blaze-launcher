@@ -54,8 +54,8 @@ public sealed class ConversionReport
         }
 
         sb.AppendLine($"源文件：{Path.GetFileName(SourcePath)}");
-        sb.AppendLine($"格式：{FormatName(SourceFormat)} v{SourceVersion} · Blaze 投影 v{SourceAppVersion} → " +
-                      $"Blaze 投影 v{TargetVersion}（Sponge v{TargetWireVersion}）");
+        sb.AppendLine($"格式：{FormatName(SourceFormat)} v{SourceVersion} · Breeze 投影 v{SourceAppVersion} → " +
+                      $"Breeze 投影 v{TargetVersion}（Sponge v{TargetWireVersion}）");
         sb.AppendLine($"体积：{SizeX}×{SizeY}×{SizeZ} = {Volume:N0} 格");
         sb.AppendLine($"方块：{BlockCount:N0} 个（{PaletteKinds} 种），写回后读回 {OutputBlockCount:N0} 个（{OutputPaletteKinds} 种）" +
                       (OutputBlockCount == BlockCount ? " ✔ 一致" : " ✘ 不一致"));
@@ -115,7 +115,7 @@ public static class FormatConverter
             report.PaletteKinds = source.Palette.Length;
 
             if (report.SourceAppVersion >= report.TargetVersion)
-                report.Notes.Add($"源文件已经是 Blaze 投影 v{report.SourceAppVersion}，本次按 v{report.TargetVersion} 重新规范写一遍");
+                report.Notes.Add($"源文件已经是 Breeze 投影 v{report.SourceAppVersion}，本次按 v{report.TargetVersion} 重新规范写一遍");
 
             foreach (var kv in source.Unsupported) report.Unsupported.Add(kv);
 

@@ -21,7 +21,7 @@ using Quartzcraft.Views.Dialogs;
 namespace Quartzcraft.Views.Pages;
 
 /// <summary>
-/// Blaze 助手整页（替代原来的弹窗）。
+/// Breeze 助手整页（替代原来的弹窗）。
 ///
 /// 三栏结构：
 ///   左：会话列表（新建 / 重命名 / 删除，按时间分组）
@@ -281,7 +281,7 @@ public sealed class AssistantPage : PageBase
         header.Children.Add(logo);
 
         var titles = new StackPanel { Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
-        titles.Children.Add(new TextBlock { Text = "Blaze 助手", FontSize = 18, FontWeight = FontWeight.SemiBold });
+        titles.Children.Add(new TextBlock { Text = "Breeze 助手", FontSize = 18, FontWeight = FontWeight.SemiBold });
         titles.Children.Add(_providerLabel);
         Grid.SetColumn(titles, 1);
         header.Children.Add(titles);
@@ -615,7 +615,7 @@ public sealed class AssistantPage : PageBase
             HorizontalAlignment = HorizontalAlignment.Left,
             Margin = new Thickness(4, 8, 4, 8),
         };
-        panel.Children.Add(new TextBlock { Text = "你好，我是 Blaze。", FontSize = 15, FontWeight = FontWeight.SemiBold });
+        panel.Children.Add(new TextBlock { Text = "你好，我是 Breeze。", FontSize = 15, FontWeight = FontWeight.SemiBold });
         panel.Children.Add(Ui.Wrap(
             "装版本、补前置、装模组、启动游戏、查 Java、推荐内存这些我能直接动手；" +
             "闲聊和复杂问题可以接一个在线模型（右上角「提供商 / 模型」）。", 12.5, "TextSecondaryBrush"));
@@ -984,7 +984,7 @@ public sealed class AssistantPage : PageBase
     {
         var provider = AssistantService.GetProvider(App.Settings.AssistantProvider);
         var system =
-            "你是 Blaze Launcher（开源的 Minecraft Java 版启动器）内置的助手，名字叫 Blaze。" +
+            "你是 Breeze Launcher（开源的 Minecraft Java 版启动器）内置的助手，名字叫 Breeze。" +
             "请用简洁、友好的中文回答，可以用 Markdown（粗体、列表、代码块）。" +
             "你了解启动器的功能：实例库、资源下载、种子地图、区块编辑、投影预览、皮肤、假人 BOT、下载任务、联机、设置。" +
             "启动器的实际操作（安装、启动、检查 Java 等）由本地指令模式执行；用户想执行这些动作时，提示他直接说对应指令即可。" +
@@ -1253,7 +1253,7 @@ public sealed class AssistantPage : PageBase
 
             window = new Window
             {
-                Title = "Blaze 助手",
+                Title = "Breeze 助手",
                 Width = 1240,
                 Height = 780,
                 CanResize = false,

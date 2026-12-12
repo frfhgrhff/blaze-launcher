@@ -389,7 +389,7 @@ public sealed class ImportVersionDialog : DialogBase
                 ? $"已选定版本「{Path.GetFileName(singleVersionDir)}」，点「导入」继续。"
                 : single
                     ? "找到 1 个版本，点「导入」继续。"
-                    : $"找到 {found.Count} 个版本，勾选要导入的（默认全选），点「导入」继续。")
+                    : $"找到 {found.Count} 个版本，勾选要导入的（默认全不选），点「导入」继续。")
                 + (isModrinth ? "\n已识别 Modrinth 格式实例——复制导入时会把模组/配置/存档等内容一起搬进隔离实例。" : "");
             _importButton!.IsEnabled = true;
             await RefreshModeSummaryAsync();
@@ -413,7 +413,8 @@ public sealed class ImportVersionDialog : DialogBase
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         if (selectable)
         {
-            var check = new CheckBox { IsChecked = true, VerticalAlignment = VerticalAlignment.Center };
+            // 默认全不选：批量导入时用户通常只想要其中几个，全选会导致误导入一堆。
+            var check = new CheckBox { IsChecked = false, VerticalAlignment = VerticalAlignment.Center };
             _checks[inst.Dir] = check;
             panel.Children.Add(check);
         }
@@ -455,6 +456,11 @@ public sealed class ImportVersionDialog : DialogBase
     private async Task RefreshModeSummaryAsync()
     {
         var selected = SelectedCandidates();
+        if (selected.Count == 0)
+        {
+            _modeSummary.Text = "请先勾选要导入的版本。";
+            return;
+        }
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             _modeSummary.Text = selected.Count == 1
@@ -464,12 +470,21 @@ public sealed class ImportVersionDialog : DialogBase
         await Task.CompletedTask;
     }
 
+    /// <summary>
+    /// 收集用户勾选的版本目录。
+    ///
+    /// 只有 1 个候选时也走勾选判断：用户可能就是想关掉它（比如点错了目录）。
+    /// 一个都没勾时返回空列表，由调用方提示「请至少选一个」，而不是悄悄全导。
+    /// </summary>
     private List<string> SelectedCandidates()
     {
-        if (_candidates.Count == 1 || _checks.Count == 0)
+        if (_checks.Count == 0)
             return _candidates.Select(c => c.Dir).ToList();
-        return _candidates.Where(c => _checks.TryGetValue(c.Dir, out var box) && box.IsChecked == true)
-            .Select(c => c.Dir).ToList();
+
+        return _candidates
+            .Where(c => _checks.TryGetValue(c.Dir, out var box) && box.IsChecked == true)
+            .Select(c => c.Dir)
+            .ToList();
     }
 
     private async Task GoToModeStep()
@@ -528,7 +543,11 @@ public sealed class ImportVersionDialog : DialogBase
             return;
         }
         var selected = SelectedCandidates();
-        if (selected.Count == 0) return;
+        if (selected.Count == 0)
+        {
+            SetStatus("请至少勾选一个版本。");
+            return;
+        }
 
         string? targetDir = null;
         if (copy)

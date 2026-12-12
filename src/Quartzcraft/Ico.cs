@@ -81,9 +81,11 @@ public static class Ico
     public const string Box = "M3 6.5 12 2l9 4.5v11L12 22l-9-4.5v-11Zm2.2.1v9.6l6 3v-9.6l-6-3ZM13.8 20.2l6-3V7.6l-6 3v9.6Z";
     public const string External = "M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14V3ZM5 5h6v2H7v10h10v-4h2v6H5V5Z";
 
-    // ---- Blaze 新增模块
+    // ---- Breeze 新增模块
     /// <summary>安装版本：圆圈里一个加号。</summary>
-    public const string Install = "M12 2.6a9.4 9.4 0 1 0 0 18.8 9.4 9.4 0 0 0 0-18.8ZM11 7.5h2v3.6h3.6v2H13v3.6h-2v-3.6H7.4v-2H11V7.5Z";
+    /// <summary>「安装版本」用的加号：两条线段，不带外圈。</summary>
+    /// 早先是「圆环 + 加号」，小尺寸下看着像按钮套了个圈；现在是干净的 + 字形。
+    public const string Install = "M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7V4Z";
     /// <summary>种子地图：指南针 + 地形折线。</summary>
     public const string SeedMap = "M12 2.4a9.6 9.6 0 1 0 0 19.2 9.6 9.6 0 0 0 0-19.2Zm2.8 6.8-1.7 4.1-4.1 1.7 1.7-4.1 4.1-1.7ZM3.2 12h2.1m13.4 0h2.1M12 3.2v2.1m0 13.4v2.1";
     /// <summary>假人 BOT：机器人头 + 天线。</summary>

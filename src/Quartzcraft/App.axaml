@@ -12,7 +12,7 @@
   </Application.Resources>
 
   <Application.Styles>
-    <StyleInclude Source="avares://BlazeLauncher/Styles/Base.axaml"/>
+    <StyleInclude Source="avares://BreezeLauncher/Styles/Base.axaml"/>
     <!-- AvaloniaEdit 的 TextEditor 模板不在 Fluent 主题里，必须单独合并；否则编辑器只有白底空框。 -->
     <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml"/>
   </Application.Styles>

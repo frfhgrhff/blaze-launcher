@@ -38,7 +38,7 @@ include / lib 目录。MSVC 版本号写死在脚本里，换机器要改。
 
 ## 注意
 
-- `cubiomes.dll` 必须和 `BlazeLauncher.exe` 在同一目录。发布包里已经带上，
+- `cubiomes.dll` 必须和 `BreezeLauncher.exe` 在同一目录。发布包里已经带上，
   如果用户单独移动 exe 会看到「原生库缺失」。
 - 版本表只到 1.21 Winter Drop。上游加了新版本时，改 `blaze_seedmap.c` 里的
   `VERSIONS[]` 再重编即可。
