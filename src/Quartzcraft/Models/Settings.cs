@@ -24,6 +24,12 @@ public sealed class Settings
     public List<string> GameDirs { get; set; } = new();
     public string? SelectedInstance { get; set; }
 
+    /// <summary>
+    /// 上次停留的页面（NavKey 的名字）。
+    /// 自动更新后重启时恢复到这个页面，而不是把用户丢回首页。
+    /// </summary>
+    public string? LastPage { get; set; }
+
     // ---- 实例库的视图偏好（排序 / 分组筛选 / 卡片或紧凑）
     // 之前这些只存在页面内存里，切走再回来就重置，用户每次都要重新设一遍。
     public int InstanceSort { get; set; }

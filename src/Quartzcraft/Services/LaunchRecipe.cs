@@ -55,7 +55,7 @@ public static class LaunchRecipe
 
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         /// <summary>生成这个配方的启动器版本，方便排查兼容性。</summary>
-        public string LauncherVersion { get; set; } = "3.0.0";
+        public string LauncherVersion { get; set; } = "3.1.0";
     }
 
     public sealed class ModEntry

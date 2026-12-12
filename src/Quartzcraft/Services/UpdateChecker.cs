@@ -1,7 +1,5 @@
 using System;
-using System.Diagnostics;
-using System.IO;
-using System.Linq;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
@@ -11,22 +9,50 @@ using Quartzcraft.Core;
 namespace Quartzcraft.Services;
 
 /// <summary>
-/// 自动更新：查 GitHub Releases 的 latest，和当前版本比，提示用户去下载。
+/// 自动更新：查 GitHub Releases 的 latest，和当前版本比，提示用户。
 ///
-/// 设计取舍（很重要）：
-///   · **不自作主张下载替换 exe**。启动器正在运行，替换自己的可执行文件在
-///     Windows 上会失败（文件被占用），而且静默替换是危险动作 —— 万一新版本有问题，
-///     用户连回退的余地都没有。
-///   · 只做「发现新版本 → 弹一句提示 → 点按钮进 Release 页」。简单、可控、不会翻车。
-///   · 检查失败一律静默（网络问题不该打扰用户），只在日志里留一条。
+/// 关于「全球同步」：
+/// GitHub 直连在部分地区不稳定（api.github.com 经常连不上）。所以这里不是
+/// 单点依赖 GitHub，而是**多源依次尝试**：
+///
+///   1. 直连 GitHub（海外用户最快）
+///   2. gh-proxy.com 镜像（实测能代理 api.github.com 与 release 下载）
+///   3. ghproxy.net 镜像（备用）
+///
+/// 谁先成功用谁。这样无论用户在哪个国家，都能拿到更新信息。
+///
+/// 设计取舍：
+///   · 检查失败一律静默（网络问题不该打扰用户），只在日志里留一条
+///   · 只接受 zip 附件，其他格式不自动处理
 /// </summary>
 public static class UpdateChecker
 {
-    private const string ApiUrl = "https://api.github.com/repos/frfhgrhff/blaze-launcher/releases/latest";
-    private const string ReleasePage = "https://github.com/frfhgrhff/blaze-launcher/releases/latest";
+    /// <summary>GitHub Release 的 latest 页面（给用户手动打开用）。</summary>
+    public const string ReleasePage = "https://github.com/frfhgrhff/blaze-launcher/releases/latest";
+
+    private const string Repo = "frfhgrhff/blaze-launcher";
+
+    /// <summary>
+    /// 候选源。空字符串表示直连。
+    ///
+    /// 顺序有讲究：直连放第一（海外最快），镜像在后（国内靠它们）。
+    /// 实测 gh-proxy.com 能代理 api.github.com；ghproxy.net 对 API 可能 403，放最后。
+    /// </summary>
+    private static readonly string[] Proxies =
+    {
+        "",                          // 直连 GitHub
+        "https://gh-proxy.com/",     // 实测可用（API + 下载都通）
+        "https://ghproxy.net/",      // 备用
+    };
 
     /// <summary>手动检查时给用户看的检查结果。</summary>
-    public sealed record Result(bool HasUpdate, string LatestTag, string CurrentVersion, string? DownloadUrl, string? Notes);
+    public sealed record Result(
+        bool HasUpdate,
+        string LatestTag,
+        string CurrentVersion,
+        string? DownloadUrl,
+        string? Notes,
+        string? Source = null);
 
     private static readonly HttpClient Http = CreateClient();
 
@@ -34,7 +60,7 @@ public static class UpdateChecker
         Justification = "handler 所有权交给 HttpClient（disposeHandler: true），由它释放。")]
     private static HttpClient CreateClient()
     {
-        // 复用 FastHttp 的 handler：IPv4 优先。GitHub API 在国内常被 IPv6 无路由拖到超时。
+        // 复用 FastHttp 的 handler：IPv4 优先。GitHub 在国内常被 IPv6 无路由拖到超时。
         var c = new HttpClient(FastHttp.CreateHandler(), disposeHandler: true)
         {
             Timeout = TimeSpan.FromSeconds(20),
@@ -45,50 +71,94 @@ public static class UpdateChecker
     }
 
     /// <summary>
-    /// 查最新版本。失败返回 null（不抛异常，调用方决定要不要提示）。
+    /// 查最新版本。多源依次尝试，任一成功即返回。全部失败返回 null（不抛异常）。
     /// </summary>
     public static async Task<Result?> CheckAsync(CancellationToken ct = default)
     {
-        try
+        var apiPath = $"https://api.github.com/repos/{Repo}/releases/latest";
+
+        foreach (var prefix in Proxies)
         {
-            using var resp = await Http.GetAsync(ApiUrl, ct).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
-            {
-                Log.Debug("Update", $"检查更新失败：HTTP {(int)resp.StatusCode}");
-                return null;
-            }
+            ct.ThrowIfCancellationRequested();
+            var url = prefix.Length == 0 ? apiPath : prefix + apiPath;
 
-            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
-            var root = doc.RootElement;
-            var tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
-            var notes = root.TryGetProperty("body", out var b) ? b.GetString() : null;
-
-            string? download = null;
-            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            try
             {
-                // 优先 zip（含原生库，解压即用）；没有就退回 Release 页面
-                foreach (var a in assets.EnumerateArray())
+                using var resp = await Http.GetAsync(url, ct).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
                 {
-                    var name = a.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
-                    if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
-                    download = a.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
-                    if (download is not null) break;
+                    Log.Debug("Update", $"源 {(prefix.Length == 0 ? "直连" : prefix)} 返回 HTTP {(int)resp.StatusCode}");
+                    continue;
                 }
-            }
 
-            var current = Views.Ui.AppVersion;
-            return new Result(IsNewer(tag, current), tag, current, download ?? ReleasePage, notes);
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
+                var root = doc.RootElement;
+                var tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "" : "";
+                if (string.IsNullOrWhiteSpace(tag)) continue;
+
+                var notes = root.TryGetProperty("body", out var b) ? b.GetString() : null;
+
+                // 优先 zip（含原生库，解压即用）；没有就退回 Release 页面
+                string? assetUrl = null;
+                if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var a in assets.EnumerateArray())
+                    {
+                        var name = a.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "";
+                        if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) continue;
+                        assetUrl = a.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
+                        if (assetUrl is not null) break;
+                    }
+                }
+
+                var current = Views.Ui.AppVersion;
+                var sourceName = prefix.Length == 0 ? "GitHub 直连" : prefix.TrimEnd('/');
+                Log.Info("Update", $"从 {sourceName} 获取版本信息：{tag}");
+
+                return new Result(
+                    IsNewer(tag, current),
+                    tag,
+                    current,
+                    assetUrl ?? ReleasePage,
+                    notes,
+                    sourceName);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                Log.Debug("Update", $"源 {(prefix.Length == 0 ? "直连" : prefix)} 失败：{ex.Message}");
+            }
         }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
+
+        Log.Info("Update", "所有更新源都不可达（检查网络或代理设置）");
+        return null;
+    }
+
+    /// <summary>
+    /// 把下载地址展开成多个候选（直连 + 各镜像）。
+    /// 下载器会逐个尝试，第一个成功的即用。
+    /// </summary>
+    public static IEnumerable<string> ExpandDownloadUrls(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) yield break;
+
+        // Release 页面不是文件，不展开
+        if (!url.Contains("/releases/download/", StringComparison.OrdinalIgnoreCase))
         {
-            Log.Debug("Update", "检查更新出错：" + ex.Message);
-            return null;
+            yield return url;
+            yield break;
+        }
+
+        yield return url;
+        foreach (var prefix in Proxies)
+        {
+            if (prefix.Length == 0) continue;
+            yield return prefix + url;
         }
     }
 
     /// <summary>
-    /// 比较版本号。tag 形如 v2.6.0，当前是 2.6.0，去掉前缀后按数字逐段比。
+    /// 比较版本号。tag 形如 v3.0.0，当前是 3.0.0，去掉前缀后按数字逐段比。
     /// 解析不出来时保守返回 false（宁可不提示，也不要误报有新版本）。
     /// </summary>
     private static bool IsNewer(string tag, string current)
@@ -110,7 +180,7 @@ public static class UpdateChecker
     private static int[]? ParseParts(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
-        // 去掉 v 前缀和预发布后缀（v2.6.0-beta.1 → 2.6.0）
+        // 去掉 v 前缀和预发布后缀（v3.0.0-beta.1 → 3.0.0）
         var s = text.Trim().TrimStart('v', 'V');
         var cut = s.IndexOfAny(new[] { '-', '+', ' ' });
         if (cut > 0) s = s[..cut];

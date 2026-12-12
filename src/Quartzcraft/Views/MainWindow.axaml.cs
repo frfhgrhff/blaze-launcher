@@ -725,6 +725,12 @@ public partial class MainWindow : Window
         // 计时器和 RCON 心跳，不调用 OnNavigatedAway 就会一直跑下去，页面也回收不掉。
         (previous as PageBase)?.OnNavigatedAway();
         _current = key;
+        // 记住停留的页面：自动更新重启后能回到这里，而不是丢回首页
+        if (_app.Settings.LastPage != key.ToString())
+        {
+            _app.Settings.LastPage = key.ToString();
+            _app.Settings.Save();
+        }
         UpdateNavSelection();
 
         PageBase page = key switch
@@ -866,7 +872,15 @@ public partial class MainWindow : Window
             if (maxHeight > 600 && Height > maxHeight) Height = maxHeight;
         }
 
-        Navigate(NavKey.Home);
+        // 恢复上次停留的页面（自动更新重启后回到原处）
+        var startPage = NavKey.Home;
+        if (!string.IsNullOrWhiteSpace(_app.Settings.LastPage)
+            && Enum.TryParse<NavKey>(_app.Settings.LastPage, out var restored)
+            && restored != NavKey.InstallVersion)   // 动作按钮不是页面
+        {
+            startPage = restored;
+        }
+        Navigate(startPage);
 
         // 启动时的后台任务分成两条独立的线，互不阻塞：
         //   · 环境探测（Java / 实例扫描）—— 首页要用，但慢一点没关系

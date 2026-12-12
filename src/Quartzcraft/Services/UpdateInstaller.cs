@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -66,29 +67,62 @@ public static class UpdateInstaller
             };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("BreezeLauncher/" + Views.Ui.AppVersion);
 
-            using var resp = await client.GetAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, ct)
-                .ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
-                throw new InvalidOperationException($"下载失败：HTTP {(int)resp.StatusCode}");
+            // 多源下载：直连 + 各镜像依次尝试，第一个成功的即用。
+            // GitHub 直连在国内经常断流，只试一个地址等于「国内用户更新不了」。
+            var candidates = UpdateChecker.ExpandDownloadUrls(downloadUrl).ToList();
+            Exception? lastError = null;
+            var succeeded = false;
 
-            var total = resp.Content.Headers.ContentLength ?? 0;
-            var received = 0L;
-
-            await using (var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
-            await using (var dst = File.Create(zipPath))
+            foreach (var url in candidates)
             {
-                var buffer = new byte[81920];
-                int read;
-                while ((read = await src.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                ct.ThrowIfCancellationRequested();
+                try
                 {
-                    await dst.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                    received += read;
-                    if (total > 0)
-                        progress?.Report(new Progress(Stage.Downloading,
-                            $"正在下载 {received / 1024 / 1024} / {total / 1024 / 1024} MB",
-                            received * 100.0 / total));
+                    progress?.Report(new Progress(Stage.Downloading, "正在连接下载源…", 0));
+                    using var resp = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct)
+                        .ConfigureAwait(false);
+                    if (!resp.IsSuccessStatusCode)
+                        throw new InvalidOperationException($"HTTP {(int)resp.StatusCode}");
+
+                    var total = resp.Content.Headers.ContentLength ?? 0;
+                    var received = 0L;
+
+                    await using (var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+                    await using (var dst = File.Create(zipPath))
+                    {
+                        var buffer = new byte[81920];
+                        int read;
+                        while ((read = await src.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                        {
+                            await dst.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                            received += read;
+                            if (total > 0)
+                                progress?.Report(new Progress(Stage.Downloading,
+                                    $"正在下载 {received / 1024 / 1024} / {total / 1024 / 1024} MB",
+                                    received * 100.0 / total));
+                        }
+                    }
+
+                    // 大小校验：zip 至少要有几 MB，明显不对就换下一个源
+                    var got = new FileInfo(zipPath).Length;
+                    if (got < 5 * 1024 * 1024)
+                        throw new InvalidOperationException($"只下到 {got / 1024} KB");
+
+                    succeeded = true;
+                    Log.Info("Update", $"从 {url} 下载成功（{got / 1024 / 1024} MB）");
+                    break;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    Log.Debug("Update", $"下载源 {url} 失败：{ex.Message}");
+                    TryDelete(zipPath);
                 }
             }
+
+            if (!succeeded)
+                throw new InvalidOperationException("所有下载源都失败：" + (lastError?.Message ?? "未知原因"));
 
             // 大小校验：zip 至少要有几 MB，明显不对就中止
             var size = new FileInfo(zipPath).Length;
@@ -115,13 +149,35 @@ public static class UpdateInstaller
 
             // 脚本逻辑：
             //   等主程序退出 → 备份当前目录 → 覆盖 → 启动新版本 → 清理
+            // 脚本逻辑：
+            //   等主程序真正退出（轮询进程，而不是死等固定秒数）
+            //   → 备份当前版本 → 覆盖 → 校验新 exe 存在 → 启动新版本
+            //   → 覆盖失败则自动回滚备份 → 清理临时文件
+            //
+            // 为什么要轮询而不是 timeout /t 2：
+            // 固定等待在慢机器上可能不够（文件仍被占用导致 xcopy 失败），
+            // 在快机器上又白等。tasklist 轮询能精确知道进程什么时候真的没了。
             var script = $"""
 @echo off
 chcp 65001 >nul
 title Breeze Launcher 更新中
 echo.
 echo   正在等待 Breeze Launcher 退出...
-timeout /t 2 /nobreak >nul
+
+set /a tries=0
+:waitloop
+tasklist /fi "imagename eq {exeName}" 2>nul | find /i "{exeName}" >nul
+if not errorlevel 1 (
+    set /a tries+=1
+    if %tries% gtr 60 (
+        echo   等待超时，程序可能未完全退出。
+        echo   请手动关闭 Breeze Launcher 后重新运行更新。
+        pause
+        exit /b 1
+    )
+    timeout /t 1 /nobreak >nul
+    goto waitloop
+)
 
 echo   备份当前版本到 backup-{Views.Ui.AppVersion} ...
 if exist "{backupDir}" rmdir /s /q "{backupDir}"
@@ -131,6 +187,16 @@ xcopy "{appDir}\*.dll" "{backupDir}\" /y >nul 2>&1
 
 echo   正在安装 {newVersion} ...
 xcopy "{extractDir}\*" "{appDir}\" /e /y /i >nul 2>&1
+
+echo   校验安装结果...
+if not exist "{Path.Combine(appDir, exeName)}" (
+    echo.
+    echo   [失败] 新版本主程序不存在，正在回滚...
+    xcopy "{backupDir}\*" "{appDir}\" /e /y /i >nul 2>&1
+    echo   已回滚到 {Views.Ui.AppVersion}。
+    pause
+    exit /b 1
+)
 
 echo   启动新版本...
 start "" "{Path.Combine(appDir, exeName)}"
@@ -188,6 +254,11 @@ exit
             Log.Warn("Update", "启动更新脚本失败：" + ex.Message);
             return false;
         }
+    }
+
+    private static void TryDelete(string file)
+    {
+        try { if (File.Exists(file)) File.Delete(file); } catch { }
     }
 
     private static void TryCleanup(string dir)
