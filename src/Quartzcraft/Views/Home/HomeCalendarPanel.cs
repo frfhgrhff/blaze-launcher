@@ -64,10 +64,11 @@ public sealed class HomeCalendarPanel : StackPanel
 
         if (log.TotalDays == 0)
         {
-            Children.Add(Ui.Card(Ui.EmptyState(
+            // 外层已经有卡片了，这里直接用 EmptyState，不再套第二层
+            Children.Add(Ui.EmptyState(
                 HomeIcons.Calendar,
                 "还没有游玩记录",
-                "启动一次游戏后，日历会自动点亮当天，并按游玩时长上色。")));
+                "启动一次游戏后，日历会自动点亮当天，并按游玩时长上色。"));
             return;
         }
 

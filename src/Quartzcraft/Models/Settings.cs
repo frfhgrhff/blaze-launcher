@@ -30,6 +30,13 @@ public sealed class Settings
     /// </summary>
     public string? LastPage { get; set; }
 
+    /// <summary>
+    /// 自定义更新源前缀（例如自建反代 https://gh.example.com/）。
+    /// 留空则只用内置的 GitHub 直连 + 公共镜像。
+    /// 填了会**优先尝试**它，失败再回退到内置源。
+    /// </summary>
+    public string CustomUpdateSource { get; set; } = "";
+
     // ---- 实例库的视图偏好（排序 / 分组筛选 / 卡片或紧凑）
     // 之前这些只存在页面内存里，切走再回来就重置，用户每次都要重新设一遍。
     public int InstanceSort { get; set; }

@@ -187,6 +187,28 @@ public sealed class SettingsPage : PageBase
     /// 现在检查到新版本后直接给「立即更新」按钮：下载 → 解压 → 生成替换脚本 → 重启。
     /// 脚本会先把旧版本备份到 backup-<版本>，出问题可以手动回滚。
     /// </summary>
+    /// <summary>自定义更新源输入框。留空则只用内置源。</summary>
+    private Control BuildCustomSourceBox()
+    {
+        var box = new TextBox
+        {
+            Text = App.Settings.CustomUpdateSource,
+            Watermark = "https://gh.example.com/",
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.5,
+            Width = 300,
+            MinHeight = 34,
+        };
+        box.LostFocus += (_, _) =>
+        {
+            var v = box.Text?.Trim() ?? "";
+            if (v == App.Settings.CustomUpdateSource) return;
+            App.Settings.CustomUpdateSource = v;
+            Save();
+        };
+        return box;
+    }
+
     private Control BuildUpdateRow()
     {
         var status = new TextBlock
@@ -1152,6 +1174,7 @@ public sealed class SettingsPage : PageBase
             Row("设置导出 / 导入", "JSON 格式，不含账号信息。", actions),
             ToggleRow("启动时检查更新", "只提示，不替换程序文件。", App.Settings.NotifyUpdate, v => { App.Settings.NotifyUpdate = v; Save(); }),
             Row("检查更新", "查 GitHub 上有没有新版本（只提示，不替换文件）。", BuildUpdateRow()),
+            Row("自定义更新源", "可选。自建反代地址（如 https://gh.example.com/），留空用内置源。", BuildCustomSourceBox()),
             Row("清理缓存", "删除启动器缓存与 7 天前的旧日志/崩溃报告（不碰存档、模组、资源包）。", BuildCleanCacheRow()),
             Row("数据目录", Paths.DataDir, new TextBlock { Text = "", FontSize = 11, Foreground = Ui.Res("TextMutedBrush") })));
 

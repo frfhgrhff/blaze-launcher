@@ -54,7 +54,9 @@ public sealed class HomePage : PageBase
         // 顺序固定：标题 → 最近游玩（钉在首页顶部）→ 启动失败卡片 → 实例大卡 → 其余区块。
         // 最近游玩用常驻宿主，刷新只重建宿主内部，所以不会被其它区块挤走。
 
-        _calendarHost.Children.Add(_calendarPanel);
+        // 日历整体包一张卡片：之前只有内部的空状态/日历本体有底色，
+        // 「游戏日历」标题直接浮在壁纸上，浅色主题下几乎看不清。
+        _calendarHost.Children.Add(Ui.Card(_calendarPanel, "16"));
 
         _content.Children.Add(_headerHost);
         _content.Children.Add(_pinnedPanel);

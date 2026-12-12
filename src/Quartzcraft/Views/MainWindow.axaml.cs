@@ -949,6 +949,19 @@ public partial class MainWindow : Window
             _ = Views.Dialogs.HelpDialog.ShowAsync(this);
         if (Environment.GetEnvironmentVariable("QC_DEV") == "1")
         {
+
+            // 开发用：--theme light 可以在截图/自检时强制切到浅色主题，
+            // 方便验证浅色模式下的对比度与控件配色（否则只能手动去设置里点）。
+            var themeIndex = Array.IndexOf(args, "--theme");
+            if (themeIndex >= 0 && themeIndex + 1 < args.Length)
+            {
+                var want = args[themeIndex + 1].ToLowerInvariant();
+                if (want is "light" or "dark")
+                {
+                    _app.Settings.Theme = want;
+                    _app.Theme.Apply();
+                }
+            }
             var shotIndex = Array.IndexOf(args, "--shots");
             if (shotIndex >= 0 && shotIndex + 1 < args.Length)
                 _ = CapturePagesAsync(args[shotIndex + 1]);

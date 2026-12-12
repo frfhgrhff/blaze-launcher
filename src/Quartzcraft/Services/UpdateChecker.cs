@@ -38,12 +38,32 @@ public static class UpdateChecker
     /// 顺序有讲究：直连放第一（海外最快），镜像在后（国内靠它们）。
     /// 实测 gh-proxy.com 能代理 api.github.com；ghproxy.net 对 API 可能 403，放最后。
     /// </summary>
-    private static readonly string[] Proxies =
+    /// <summary>
+    /// 候选源（按尝试顺序）。空字符串表示直连。
+    ///
+    /// 顺序：用户自定义源（如果有）→ 直连 GitHub → 公共镜像。
+    /// 自定义源放最前是因为用户配它通常就是为了避开不稳定的公共镜像。
+    /// </summary>
+    /// <summary>由 App 启动时注入，读取设置里的自定义源。</summary>
+    public static Func<string?>? CustomSource { get; set; }
+
+    private static string[] BuildProxies()
     {
-        "",                          // 直连 GitHub
-        "https://gh-proxy.com/",     // 实测可用（API + 下载都通）
-        "https://ghproxy.net/",      // 备用
-    };
+        var list = new List<string>();
+
+        var custom = CustomSource?.Invoke()?.Trim();
+        if (!string.IsNullOrWhiteSpace(custom))
+        {
+            // 容错：用户可能忘了结尾的斜杠
+            if (!custom.EndsWith("/", StringComparison.Ordinal)) custom += "/";
+            list.Add(custom);
+        }
+
+        list.Add("");                          // 直连 GitHub
+        list.Add("https://gh-proxy.com/");     // 实测可用（API + 下载都通）
+        list.Add("https://ghproxy.net/");      // 备用
+        return list.ToArray();
+    }
 
     /// <summary>手动检查时给用户看的检查结果。</summary>
     public sealed record Result(
@@ -77,7 +97,7 @@ public static class UpdateChecker
     {
         var apiPath = $"https://api.github.com/repos/{Repo}/releases/latest";
 
-        foreach (var prefix in Proxies)
+        foreach (var prefix in BuildProxies())
         {
             ct.ThrowIfCancellationRequested();
             var url = prefix.Length == 0 ? apiPath : prefix + apiPath;
@@ -150,7 +170,7 @@ public static class UpdateChecker
         }
 
         yield return url;
-        foreach (var prefix in Proxies)
+        foreach (var prefix in BuildProxies())
         {
             if (prefix.Length == 0) continue;
             yield return prefix + url;

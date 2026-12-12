@@ -40,6 +40,9 @@ public partial class App : Application
 
         Log.SetupCrashHandler();
         Services = new AppServices();
+
+        // 让静态的 UpdateChecker 能读到设置里的自定义更新源
+        Quartzcraft.Services.UpdateChecker.CustomSource = () => Services.Settings.CustomUpdateSource;
         Services.Theme.Apply();
         Log.Info("App", $"Breeze Launcher 启动，数据目录：{Paths.DataDir}");
 

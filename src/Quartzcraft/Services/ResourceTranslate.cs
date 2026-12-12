@@ -208,34 +208,70 @@ public sealed class ResourceTranslate
             await GlobalGate.WaitAsync(ct).ConfigureAwait(false);
             acquired = true;
 
-            // 单条超时：AI 接口偶尔会挂住不返回，无限等会让控件永远停在「翻译中」。
-            // 60 秒足够翻一段简介；超时就回退原文，用户可以手动重试。
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            // 重试策略：最多 3 次，退避 1s / 3s。
+            //
+            // 之前失败一次就直接回退原文，AI 接口偶发抖动（限流、超时、5xx）时
+            // 用户看到的是「翻译失败，先显示原文」，得自己点重试。
+            // 但这类失败大多是瞬时的，等一两秒再试往往就成功了。
+            //
+            // 注意：只在「可重试的错误」上重试 —— 超时、网络异常、5xx。
+            // 空译文 / 没真正翻译 / 用户主动取消 不重试（重试也不会变好）。
+            var delays = new[] { 1000, 3000 };
+            Exception? lastError = null;
 
-            var translated = await _engine.TranslateAsync(title, Clamp(text), timeout.Token).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(translated))
-                return new Result(text, false, "AI 返回空译文，先显示原文");
-            if (LooksLikeNoTranslation(text, translated))
-                return new Result(text, false, "AI 没有真正翻译，先显示原文");
+            for (var attempt = 0; attempt <= delays.Length; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    // 单条超时：AI 接口偶尔会挂住不返回，无限等会让控件永远停在「翻译中」。
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(60));
 
-            WriteCache(path, id, title, text, translated);
-            return new Result(translated, true, "已翻译");
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            // 是超时取消，不是用户主动取消
-            // 超时已通过 linked token 传给引擎，这里不需要额外动作
-            return new Result(text, false, "翻译超时（60 秒），先显示原文");
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("ResourceTranslate", "翻译失败：" + ex.GetType().Name + " " + ex.Message);
-            return new Result(text, false, "翻译失败，先显示原文：" + ex.Message);
+                    var translated = await _engine.TranslateAsync(title, Clamp(text), timeout.Token).ConfigureAwait(false);
+
+                    // 空译文 / 没真正翻译：不重试，直接回退（重试也不会变好）
+                    if (string.IsNullOrWhiteSpace(translated))
+                        return new Result(text, false, "AI 返回空译文，先显示原文");
+                    if (LooksLikeNoTranslation(text, translated))
+                        return new Result(text, false, "AI 没有真正翻译，先显示原文");
+
+                    WriteCache(path, id, title, text, translated);
+                    if (attempt > 0)
+                        Log.Info("ResourceTranslate", $"第 {attempt + 1} 次尝试成功：{id}");
+                    return new Result(translated, true, "已翻译");
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;   // 用户主动取消，不重试
+                }
+                catch (OperationCanceledException ex)
+                {
+                    // 超时：可重试
+                    lastError = ex;
+                    if (attempt < delays.Length)
+                    {
+                        Log.Debug("ResourceTranslate", $"翻译超时，{delays[attempt]}ms 后重试（第 {attempt + 1} 次）：{id}");
+                        await Task.Delay(delays[attempt], ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    return new Result(text, false, "翻译超时（60 秒 × 3 次），先显示原文");
+                }
+                catch (Exception ex)
+                {
+                    lastError = ex;
+                    if (attempt < delays.Length)
+                    {
+                        Log.Debug("ResourceTranslate", $"翻译失败，{delays[attempt]}ms 后重试（第 {attempt + 1} 次）：{id} — {ex.Message}");
+                        await Task.Delay(delays[attempt], ct).ConfigureAwait(false);
+                        continue;
+                    }
+                    break;
+                }
+            }
+
+            Log.Warn("ResourceTranslate", $"翻译重试 {delays.Length + 1} 次仍失败：{id} — {lastError?.Message}");
+            return new Result(text, false, "翻译失败（已重试 3 次），先显示原文：" + (lastError?.Message ?? "未知错误"));
         }
         finally
         {

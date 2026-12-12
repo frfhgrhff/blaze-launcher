@@ -26,6 +26,9 @@ public sealed class InstancesPage : PageBase
     private int _tabIndex;
     /// <summary>搜索防抖：每按一个键就全量重渲染列表，实例多时会明显卡顿。</summary>
     private Avalonia.Threading.DispatcherTimer? _searchDebounce;
+
+    /// <summary>渲染代际：每次重画总览就 +1，旧的分批补帧任务发现代际变了就自己退出。</summary>
+    private int _renderGen;
     private readonly StackPanel _detailContent = new() { Spacing = 14 };
     private readonly ScrollViewer _detailScroll;
     private Control? _emptyView;
@@ -226,6 +229,9 @@ public sealed class InstancesPage : PageBase
     /// </summary>
     private void RenderOverview()
     {
+        // 每次重画都推进代际：上一次还没补完的分批任务会自动作废
+        var gen = ++_renderGen;
+
         _overviewPanel.Children.Clear();
 
         var keyword = _search.Text?.Trim() ?? "";
@@ -409,19 +415,61 @@ public sealed class InstancesPage : PageBase
         {
             // 紧凑列表：一行一个实例，适合实例很多时快速扫
             var list = new StackPanel { Spacing = 6 };
-            foreach (var instance in filtered) list.Children.Add(OverviewRow(instance));
+            AddBatched(list, filtered, i => OverviewRow(i), gen);
             _overviewPanel.Children.Add(list);
         }
         else
         {
             // 卡片流：与截图一致，每个实例一张横向小卡片，自动换行
             var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
-            foreach (var instance in filtered) wrap.Children.Add(OverviewCard(instance));
+            AddBatched(wrap, filtered, i => OverviewCard(i), gen);
             _overviewPanel.Children.Add(wrap);
         }
     }
 
     /// <summary>按当前排序/分组状态取实例列表（供子视图复用）。</summary>
+    /// <summary>
+    /// 分批添加子控件，避免一次性创建上百个卡片把 UI 线程卡住。
+    ///
+    /// 每个卡片要建图标、若干文本块、按钮和事件订阅。实例多的时候
+    /// （50+）一次性全部创建会让切到实例库明显停顿。
+    /// 这里先同步添加第一批（让用户立刻看到内容），剩下的用 Dispatcher
+    /// 按帧分批补齐 —— 视觉上是「列表快速填充」，而不是「界面卡住一秒」。
+    /// </summary>
+    private void AddBatched<T>(
+        Panel host,
+        IReadOnlyList<T> items,
+        Func<T, Control> factory,
+        int gen,
+        int firstBatch = 12,
+        int batchSize = 10)
+    {
+        if (items.Count == 0) return;
+
+        // 第一批同步加，保证首屏立刻有内容
+        var first = Math.Min(firstBatch, items.Count);
+        for (var i = 0; i < first; i++) host.Children.Add(factory(items[i]));
+        if (items.Count <= firstBatch) return;
+
+        // 剩余的分帧补
+        var cursor = first;
+        void Pump()
+        {
+            // 页面切走、或用户又触发了新一轮渲染 → 这次补帧作废
+            if (gen != _renderGen) return;
+            var end = Math.Min(cursor + batchSize, items.Count);
+            for (; cursor < end; cursor++)
+            {
+                try { host.Children.Add(factory(items[cursor])); }
+                catch { /* 单个卡片失败不影响其它 */ }
+            }
+            if (cursor < items.Count)
+                Avalonia.Threading.Dispatcher.UIThread.Post(Pump, Avalonia.Threading.DispatcherPriority.Background);
+        }
+
+        Avalonia.Threading.Dispatcher.UIThread.Post(Pump, Avalonia.Threading.DispatcherPriority.Background);
+    }
+
     private List<McInstance> OverviewInstances()
     {
         var keyword = _search.Text?.Trim() ?? "";

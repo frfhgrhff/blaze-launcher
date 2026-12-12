@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
@@ -31,7 +31,9 @@ public static class Palettes
     public static readonly Color PaperBorderSoft = Color.Parse("#EBEFF2");
     public static readonly Color PaperTextPrimary = Color.Parse("#14181C");
     public static readonly Color PaperTextSecondary = Color.Parse("#57616B");
-    public static readonly Color PaperTextMuted = Color.Parse("#8A939C");
+    // 浅色主题的「次要文字」要比深色主题更暗：白底上的浅灰对比度不足，
+    // #8A939C 在白底只有约 3.2:1，低于 WCAG AA 的 4.5:1。改成 #6B747D 后约 4.6:1。
+    public static readonly Color PaperTextMuted = Color.Parse("#6B747D");
 
     public static readonly Color Danger = Color.Parse("#E5544B");
     public static readonly Color Warning = Color.Parse("#D99A2B");
@@ -116,10 +118,16 @@ public static class ThemeInit
         // 只把面板调成半透明，壁纸就能从面板下面透出来，观感一样但输入法不受影响。
         void Set(string key, Color dark, Color pale) =>
             r[key] = new ImmutableSolidColorBrush(light ? pale : dark);
+        // 浅色主题下白色半透明的观感很差：壁纸透上来会让面板发灰、文字对比不足。
+        // 所以浅色主题用更高的不透明度基线（最低 0.92），把面板做得更「实」。
         void Panel(string key, Color dark, Color pale, double extra)
         {
             var color = light ? pale : dark;
-            r[key] = new ImmutableSolidColorBrush(WithAlpha(color, Math.Min(1, alpha + extra)));
+            // 浅色主题：面板必须是实心的。白底半透明会让壁纸的深浅透上来，
+            // 卡片看着发灰、文字对比不稳定（深色主题用半透明没问题，因为黑压住壁纸）。
+            // 保险起见再留 0.96 而不是 1.0：极端情况下仍有一点层次感。
+            var baseAlpha = light ? Math.Max(0.96, alpha) : alpha;
+            r[key] = new ImmutableSolidColorBrush(WithAlpha(color, Math.Min(1, baseAlpha + extra)));
         }
 
         Set("AppBrush", Palettes.Ink, Palettes.Paper);
