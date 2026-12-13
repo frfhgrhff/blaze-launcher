@@ -1305,8 +1305,14 @@ public sealed class InstancesPage : PageBase
         Grid.SetColumn(open, 1);
         header.Children.Add(open);
 
-        var update = Ui.Button("检查更新", b => { _ = CheckPackUpdatesAsync(instance, subDir, label); },
-            icon: Ui.Icon(Ico.Refresh, 14));
+        var update = Ui.Button("检查更新", async b =>
+        {
+            // 检查要发几十个网络请求（每个模组一次），按钮必须禁用：
+            // 否则用户重复点击会触发多个并发检查，既浪费流量又可能状态错乱。
+            b.IsEnabled = false;
+            try { await CheckPackUpdatesAsync(instance, subDir, label); }
+            finally { b.IsEnabled = true; }
+        }, icon: Ui.Icon(Ico.Refresh, 14));
         ToolTip.SetTip(update, "按安装记录与包内元信息比对 Modrinth 上的最新版本");
         Grid.SetColumn(update, 2);
         update.Margin = new Thickness(8, 0, 0, 0);
@@ -2151,7 +2157,14 @@ public sealed class InstancesPage : PageBase
         Grid.SetColumn(open, 1);
         header.Children.Add(open);
 
-        var update = Ui.Button("检查更新", b => { _ = CheckModUpdatesAsync(instance); }, icon: Ui.Icon(Ico.Refresh, 14));
+        var update = Ui.Button("检查更新", async b =>
+        {
+            // 检查要发几十个网络请求（每个模组一次），按钮必须禁用：
+            // 否则用户重复点击会触发多个并发检查，既浪费流量又可能状态错乱。
+            b.IsEnabled = false;
+            try { await CheckModUpdatesAsync(instance); }
+            finally { b.IsEnabled = true; }
+        }, icon: Ui.Icon(Ico.Refresh, 14));
         ToolTip.SetTip(update, "按安装记录与模组自身声明的 ID 比对 Modrinth 最新版本");
         Grid.SetColumn(update, 2);
         update.Margin = new Thickness(8, 0, 0, 0);
