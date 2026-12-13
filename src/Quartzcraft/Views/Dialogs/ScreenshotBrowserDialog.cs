@@ -28,7 +28,7 @@ public sealed class ScreenshotBrowserDialog : Window
     private readonly ComboBox _instanceBox = new() { MinWidth = 210, MinHeight = 34, FontSize = 12.5 };
     private readonly ComboBox _worldBox = new() { MinWidth = 190, MinHeight = 34, FontSize = 12.5 };
     private readonly TextBlock _countText = new() { FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), VerticalAlignment = VerticalAlignment.Center };
-    private readonly StackPanel _groupsHost = new() { Spacing = 14 };
+    private readonly StackPanel _groupsHost = new() { Spacing = 12 };
 
     private List<ScreenshotService.Shot> _shots = new();
     private List<McInstance> _instances = new();
@@ -49,7 +49,7 @@ public sealed class ScreenshotBrowserDialog : Window
         WindowFx.MakeCard(this, 15, resizable: true, shadow: 16);
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var titleStack = new StackPanel { Spacing = 3 };
+        var titleStack = new StackPanel { Spacing = 2 };
         titleStack.Children.Add(new TextBlock
         {
             Text = filterInstance is null ? "截图中心" : "实例截图",

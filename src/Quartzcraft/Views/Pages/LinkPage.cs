@@ -48,7 +48,7 @@ public sealed class LinkPage : PageBase
 
     public LinkPage(AppServices app, MainWindow shell) : base(app, shell)
     {
-        var root = new StackPanel { Spacing = 14 };
+        var root = new StackPanel { Spacing = 12 };
         root.Children.Add(BuildHeader());
         root.Children.Add(BuildComponentCard());
         root.Children.Add(BuildRoomCard());
@@ -90,7 +90,7 @@ public sealed class LinkPage : PageBase
     private Control BuildHeader()
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var left = new StackPanel { Spacing = 3 };
+        var left = new StackPanel { Spacing = 2 };
         left.Children.Add(new TextBlock { Text = "联机", FontSize = 21, FontWeight = FontWeight.SemiBold });
         grid.Children.Add(left);
 
@@ -106,7 +106,7 @@ public sealed class LinkPage : PageBase
     {
         var stack = new StackPanel { Spacing = 12 };
         var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var title = new StackPanel { Spacing = 3 };
+        var title = new StackPanel { Spacing = 2 };
         title.Children.Add(new TextBlock { Text = "联机组件", FontSize = 16, FontWeight = FontWeight.SemiBold });
         title.Children.Add(_installInfo);
         head.Children.Add(title);
@@ -120,8 +120,8 @@ public sealed class LinkPage : PageBase
 
     private Control BuildRoomCard()
     {
-        var stack = new StackPanel { Spacing = 14 };
-        var head = new StackPanel { Spacing = 3 };
+        var stack = new StackPanel { Spacing = 12 };
+        var head = new StackPanel { Spacing = 2 };
         head.Children.Add(new TextBlock { Text = "房间", FontSize = 15, FontWeight = FontWeight.SemiBold });
         stack.Children.Add(head);
 

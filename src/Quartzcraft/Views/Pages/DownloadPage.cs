@@ -176,7 +176,7 @@ public sealed class DownloadPage : PageBase
 
         BuildKindRow();
 
-        var toolbar = new StackPanel { Spacing = 9, Margin = new Thickness(0, 10, 0, 10) };
+        var toolbar = new StackPanel { Spacing = 8, Margin = new Thickness(0, 10, 0, 10) };
         toolbar.Children.Add(searchRow);
         toolbar.Children.Add(_kindRow);
 
@@ -236,7 +236,7 @@ public sealed class DownloadPage : PageBase
 
     private static Control HeaderIconText(string icon, string text)
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         panel.Children.Add(Ui.Icon(icon, 15, "TextSecondaryBrush"));
         panel.Children.Add(new TextBlock { Text = text, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
         return panel;
@@ -684,7 +684,7 @@ public sealed class DownloadPage : PageBase
 
     private Control CartContent()
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         panel.Children.Add(Ui.Icon(Ico.Cart, 15, "TextSecondaryBrush"));
         panel.Children.Add(new TextBlock
         {
@@ -940,7 +940,7 @@ public sealed class DownloadPage : PageBase
         };
         grid.Children.Add(box);
 
-        var lines = new StackPanel { Spacing = 7, Margin = new Thickness(11, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var lines = new StackPanel { Spacing = 8, Margin = new Thickness(11, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         lines.Children.Add(new Border
         {
             Height = 11,
@@ -1158,8 +1158,8 @@ public sealed class DownloadPage : PageBase
         grid.Children.Add(icon);
         _ = LoadIconAsync(e.IconUrl, icon);
 
-        var texts = new StackPanel { Spacing = 3, Margin = new Thickness(11, 0, 8, 0) };
-        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var texts = new StackPanel { Spacing = 2, Margin = new Thickness(11, 0, 8, 0) };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         titleRow.Children.Add(new TextBlock
         {
             Text = e.Title,

@@ -29,7 +29,7 @@ public sealed class HomePinnedPanel : UserControl
 {
     private readonly AppServices _app;
     private readonly MainWindow _shell;
-    private readonly StackPanel _host = new() { Spacing = 14 };
+    private readonly StackPanel _host = new() { Spacing = 12 };
 
     public HomePinnedPanel(AppServices app, MainWindow shell)
     {
@@ -139,9 +139,9 @@ public sealed class HomePinnedPanel : UserControl
 
     private Control BuildSection(string title, string icon, List<Tile> items, string emptyHint)
     {
-        var stack = new StackPanel { Spacing = 9 };
+        var stack = new StackPanel { Spacing = 8 };
 
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         head.Children.Add(Ui.Icon(icon, 14, "AccentBrush"));
         head.Children.Add(new TextBlock
         {
@@ -175,7 +175,7 @@ public sealed class HomePinnedPanel : UserControl
 
     private Control TileView(Tile t)
     {
-        var stack = new StackPanel { Spacing = 3 };
+        var stack = new StackPanel { Spacing = 2 };
         stack.Children.Add(new TextBlock
         {
             Text = t.Name,

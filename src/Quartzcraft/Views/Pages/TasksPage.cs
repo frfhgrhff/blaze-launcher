@@ -139,7 +139,7 @@ public sealed class TasksPage : PageBase
         };
         grid.Children.Add(badge);
 
-        var title = new StackPanel { Spacing = 3 };
+        var title = new StackPanel { Spacing = 2 };
         title.Children.Add(new TextBlock
         {
             Text = t.Name,

@@ -23,7 +23,7 @@ namespace Quartzcraft.Views.Pages;
 public sealed class ServerPage : PageBase
 {
     private readonly StackPanel _list = new() { Spacing = 8 };
-    private readonly StackPanel _detail = new() { Spacing = 14 };
+    private readonly StackPanel _detail = new() { Spacing = 12 };
     private readonly Border _detailHost = new() { Classes = { "card" }, Padding = new Thickness(20) };
     // 控制台与指令框每次重建时都换成新实例：旧实例仍挂在上一轮的可视父级上，
     // 复用同一个对象再 Add 一次会抛「控件已有可视父级」。
@@ -176,7 +176,7 @@ public sealed class ServerPage : PageBase
             Child = Ui.Icon(Ico.Server, 18, running ? "AccentBrush" : "TextMutedBrush"),
         });
 
-        var info = new StackPanel { Spacing = 3, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var info = new StackPanel { Spacing = 2, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(new TextBlock { Text = $"{Label(entry.Type)} {entry.McVersion}", FontSize = 13, FontWeight = FontWeight.SemiBold });
         info.Children.Add(new TextBlock
         {

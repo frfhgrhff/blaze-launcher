@@ -148,7 +148,7 @@ public sealed class CreateInstanceDialog : DialogBase
         foreach (VersionKind kind in Enum.GetValues<VersionKind>())
         {
             var k = kind;
-            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             content.Children.Add(new Views.Controls.BlockIcon
             {
                 Kind = Views.Controls.VersionIcons.ForDownloadKind(k),

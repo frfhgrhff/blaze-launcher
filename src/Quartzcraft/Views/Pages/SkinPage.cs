@@ -89,7 +89,7 @@ public sealed class SkinPage : PageBase
         var fetchHeader = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 7,
+            Spacing = 8,
             Children =
             {
                 Ui.Icon(Ico.Globe, 15, "AccentBrush"),

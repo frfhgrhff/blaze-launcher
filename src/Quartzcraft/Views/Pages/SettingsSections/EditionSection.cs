@@ -31,7 +31,7 @@ public static class EditionSection
 
         Control Card(string title, string note, string key, bool selected)
         {
-            var content = new StackPanel { Spacing = 3 };
+            var content = new StackPanel { Spacing = 2 };
             content.Children.Add(new TextBlock
             {
                 Text = title,

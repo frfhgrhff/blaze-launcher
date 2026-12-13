@@ -49,7 +49,7 @@ public sealed class AddGameDialog : DialogBase
             BorderThickness = new Thickness(1),
             BorderBrush = Ui.Res(primary ? "AccentBrush" : "BorderBrushSoft"),
         };
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 13 };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         var iconBorder = new Border
         {
             Width = 44,
@@ -60,7 +60,7 @@ public sealed class AddGameDialog : DialogBase
         };
         iconBorder.Child = Ui.Icon(icon, 21, primary ? "AccentBrush" : "TextSecondaryBrush");
         panel.Children.Add(iconBorder);
-        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         text.Children.Add(new TextBlock { Text = title, FontSize = 14.5, FontWeight = FontWeight.Bold });
         text.Children.Add(new TextBlock
         {

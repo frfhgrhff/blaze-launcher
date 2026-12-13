@@ -77,7 +77,7 @@ public sealed class BotPage : PageBase
         // 左栏：连接 + 生成
         var left = new StackPanel { Spacing = 12 };
 
-        var connCard = new StackPanel { Spacing = 9 };
+        var connCard = new StackPanel { Spacing = 8 };
         connCard.Children.Add(new TextBlock { Text = "服务端连接", FontSize = 13.5, FontWeight = FontWeight.SemiBold });
         _serverBox.ItemsSource = new List<string>();
         _serverBox.SelectionChanged += (_, _) => FillFromServer();
@@ -98,7 +98,7 @@ public sealed class BotPage : PageBase
         connCard.Children.Add(Ui.Wrap("需在 server.properties 里设 enable-rcon=true 与 rcon.password，改完重启服务端。", 11, "TextMutedBrush"));
         left.Children.Add(Ui.Card(connCard, "14"));
 
-        var spawnCard = new StackPanel { Spacing = 9 };
+        var spawnCard = new StackPanel { Spacing = 8 };
         spawnCard.Children.Add(new TextBlock { Text = "生成假人", FontSize = 13.5, FontWeight = FontWeight.SemiBold });
         var nameRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         nameRow.Children.Add(_nameBox);
@@ -175,7 +175,7 @@ public sealed class BotPage : PageBase
 
     private static Control Row(string label, Control control)
     {
-        var panel = new StackPanel { Spacing = 3 };
+        var panel = new StackPanel { Spacing = 2 };
         panel.Children.Add(new TextBlock { Text = label, FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") });
         panel.Children.Add(control);
         return panel;

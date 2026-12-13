@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -35,7 +35,7 @@ public sealed class NetEasePage : PageBase
     {
         _service = new NetEaseService();
 
-        var root = new StackPanel { Spacing = 14, Margin = new Thickness(24, 12, 24, 20) };
+        var root = new StackPanel { Spacing = 12, Margin = new Thickness(24, 12, 24, 20) };
         root.Children.Add(new TextBlock { Text = "网易服务器", FontSize = 21, FontWeight = FontWeight.SemiBold });
         root.Children.Add(Ui.Wrap(
             "网易版 Java / 基岩服的登录态走网易账号体系，启动器不能替你登录。这里保存服务器地址，" +
@@ -113,7 +113,7 @@ public sealed class NetEasePage : PageBase
     private Control Row(NetEaseServer server)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var info = new StackPanel { Spacing = 3 };
+        var info = new StackPanel { Spacing = 2 };
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         titleRow.Children.Add(new TextBlock { Text = server.Name, FontSize = 13.5, FontWeight = FontWeight.SemiBold });
         titleRow.Children.Add(new Border

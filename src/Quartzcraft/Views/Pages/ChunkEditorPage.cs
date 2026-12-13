@@ -273,7 +273,7 @@ public sealed class ChunkEditorPage : PageBase
     {
         var panel = new StackPanel { Spacing = 10 };
 
-        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         title.Children.Add(Ui.Icon(Ico.Layers, 20, "AccentBrush"));
         title.Children.Add(new TextBlock
         {
@@ -609,7 +609,7 @@ public sealed class ChunkEditorPage : PageBase
 
     private static Control LegendRow(string color, string text)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row.Children.Add(new Border
         {
             Width = 10,

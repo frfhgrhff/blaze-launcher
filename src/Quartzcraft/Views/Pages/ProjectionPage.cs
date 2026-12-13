@@ -21,7 +21,7 @@ namespace Quartzcraft.Views.Pages;
 public sealed class ProjectionPage : PageBase
 {
     private readonly ProjectionView3D _view = new();
-    private readonly StackPanel _materials = new() { Spacing = 5 };
+    private readonly StackPanel _materials = new() { Spacing = 4 };
     private readonly TextBlock _name = new() { FontSize = 14, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _meta = new() { FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush"), TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = new() { FontSize = 11.5, Foreground = Ui.Res("TextMutedBrush") };
@@ -108,7 +108,7 @@ public sealed class ProjectionPage : PageBase
         Grid.SetColumn(actions, 1);
         header.Children.Add(actions);
 
-        var hudText = new StackPanel { Spacing = 1 };
+        var hudText = new StackPanel { Spacing = 2 };
         hudText.Children.Add(_hud);
         hudText.Children.Add(_hudSub);
         var hudBox = new Border
@@ -210,7 +210,7 @@ public sealed class ProjectionPage : PageBase
 
         _upgradeBtn = Ui.Button("升级到 v2", async _ => await UpgradeAsync(), icon: Ui.Icon(Ico.Upload, 13));
         _upgradeBtn.IsEnabled = false;
-        var upgradeRow = new StackPanel { Spacing = 5, Margin = new Thickness(0, 4, 0, 0) };
+        var upgradeRow = new StackPanel { Spacing = 4, Margin = new Thickness(0, 4, 0, 0) };
         upgradeRow.Children.Add(_upgradeBtn);
         upgradeRow.Children.Add(_upgradeInfo);
         infoPanel.Children.Add(upgradeRow);
@@ -226,7 +226,7 @@ public sealed class ProjectionPage : PageBase
         side.Children.Add(_infoCard);
 
         // ---- Y 分层卡片
-        var layerPanel = new StackPanel { Spacing = 7 };
+        var layerPanel = new StackPanel { Spacing = 8 };
         var layerHead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         layerHead.Children.Add(Ui.Icon(Ico.Layers, 13));
         layerHead.Children.Add(new TextBlock { Text = "Y 分层", FontSize = 11.5, FontWeight = FontWeight.SemiBold });
@@ -244,12 +244,12 @@ public sealed class ProjectionPage : PageBase
             LineHeight = 16.3,   // 中文长句需要更宽松的行高
         });
 
-        var layerBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var layerBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         layerBtns.Children.Add(Ui.Button("上一层", _ => { _view.StepLayer(1); SyncLayerInputs(); }));
         layerBtns.Children.Add(Ui.Button("下一层", _ => { _view.StepLayer(-1); SyncLayerInputs(); }));
         layerPanel.Children.Add(layerBtns);
 
-        var layerBtns2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var layerBtns2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         layerBtns2.Children.Add(Ui.Button("单层", _ =>
         {
             _singleLayer.IsChecked = true;

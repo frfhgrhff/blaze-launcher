@@ -204,7 +204,7 @@ _analysis = analysis;
     private Control BuildFindingCard(CrashFinding finding, bool primary)
     {
         var (severity, brush) = Severity(finding);
-        var panel = new StackPanel { Spacing = 9 };
+        var panel = new StackPanel { Spacing = 8 };
 
         var title = new TextBlock
         {

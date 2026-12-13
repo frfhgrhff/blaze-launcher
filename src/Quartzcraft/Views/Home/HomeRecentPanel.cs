@@ -138,7 +138,7 @@ public sealed class HomeRecentPanel : StackPanel
         var display = instance?.DisplayName ?? entry.Title;
         if (string.IsNullOrWhiteSpace(display)) display = entry.Instance;
 
-        var body = new StackPanel { Spacing = 7 };
+        var body = new StackPanel { Spacing = 8 };
 
         var top = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
         var icon = entry.Kind switch { "world" => Ico.Globe, "server" => Ico.Globe, _ => Ico.Cube };
@@ -207,7 +207,7 @@ public sealed class HomeRecentPanel : StackPanel
             TextWrapping = TextWrapping.NoWrap,
         });
 
-        var played = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var played = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         played.Children.Add(Ui.Icon(HomeIcons.Clock, 13, "TextMutedBrush"));
         played.Children.Add(new TextBlock
         {

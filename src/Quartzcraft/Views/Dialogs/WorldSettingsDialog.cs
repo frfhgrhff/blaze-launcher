@@ -230,7 +230,7 @@ public sealed class WorldSettingsDialog : DialogBase
     private void BuildLayout()
     {
         var tabBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        _pageHost = new StackPanel { Spacing = 14 };
+        _pageHost = new StackPanel { Spacing = 12 };
 
         Body.Children.Add(tabBar);
         Body.Children.Add(_pageHost);
@@ -279,7 +279,7 @@ public sealed class WorldSettingsDialog : DialogBase
 
     private Control BuildWorldPage()
     {
-        var page = new StackPanel { Spacing = 13 };
+        var page = new StackPanel { Spacing = 12 };
 
         page.Children.Add(Field("世界名称", _nameBox, "游戏内显示的名字，也是存档列表标题（写入 Data.LevelName）。"));
         page.Children.Add(Field("游戏模式", _gameModeBox,
@@ -378,7 +378,7 @@ public sealed class WorldSettingsDialog : DialogBase
             ? raw
             : WorldSettingsSnapshot.DefaultText(def);
 
-        var labels = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+        var labels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         labels.Children.Add(new TextBlock { Text = def.Label, FontSize = 12.5 });
         labels.Children.Add(new TextBlock
         {
@@ -425,7 +425,7 @@ public sealed class WorldSettingsDialog : DialogBase
 
     private Control BuildVideoPage()
     {
-        var page = new StackPanel { Spacing = 13 };
+        var page = new StackPanel { Spacing = 12 };
 
         page.Children.Add(new TextBlock
         {
@@ -505,7 +505,7 @@ public sealed class WorldSettingsDialog : DialogBase
         foreach (var row in KeyBindingService.ReadAll(_options))
         {
             var value = _bindings.TryGetValue(row.OptionKey, out var current) ? current : row.Value;
-            var label = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            var label = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
             label.Children.Add(new TextBlock { Text = row.Label, FontSize = 12.5 });
             label.Children.Add(new TextBlock
             {

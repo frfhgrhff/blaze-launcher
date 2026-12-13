@@ -25,7 +25,7 @@ namespace Quartzcraft.Views.Pages;
 public sealed class SettingsPage : PageBase
 {
     private readonly StackPanel _nav = new() { Spacing = 4 };
-    private readonly StackPanel _content = new() { Spacing = 14 };
+    private readonly StackPanel _content = new() { Spacing = 12 };
     private readonly ScrollViewer _contentScroll;
     private int _section;
 
@@ -66,7 +66,7 @@ public sealed class SettingsPage : PageBase
                 CornerRadius = new CornerRadius(10),
                 Tag = index,
             };
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             line.Children.Add(Ui.Icon(Sections[i].Icon, 15, index == 0 ? "AccentBrush" : "TextSecondaryBrush"));
             line.Children.Add(new TextBlock { Text = Sections[i].Title, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
             button.Content = line;
@@ -227,7 +227,7 @@ public sealed class SettingsPage : PageBase
             VerticalAlignment = VerticalAlignment.Center,
         };
 
-        var list = new StackPanel { Spacing = 3, IsVisible = false };
+        var list = new StackPanel { Spacing = 2, IsVisible = false };
 
         var button = Ui.Button("开始测速", async b =>
         {

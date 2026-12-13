@@ -50,7 +50,7 @@ public sealed class InstallVersionPage : PageBase
     {
         var root = new StackPanel
         {
-            Spacing = 20,
+            Spacing = 16,
             Margin = new Thickness(36, 28, 36, 36),
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
@@ -78,7 +78,7 @@ public sealed class InstallVersionPage : PageBase
         var entries = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 14,
+            Spacing = 12,
         };
         entries.Children.Add(EntryCard(
             Ico.Download, "安装新版本",
@@ -227,7 +227,7 @@ public sealed class InstallVersionPage : PageBase
 
     private Control QuickChip(string label, string versionId, bool highlight)
     {
-        var stack = new StackPanel { Spacing = 3 };
+        var stack = new StackPanel { Spacing = 2 };
         stack.Children.Add(new TextBlock
         {
             Text = label,
@@ -262,7 +262,7 @@ public sealed class InstallVersionPage : PageBase
 
     private Control LoaderChip(string loader, string label, string iconAsset, string baseVersion)
     {
-        var stack = new StackPanel { Spacing = 5 };
+        var stack = new StackPanel { Spacing = 4 };
         var badge = Ui.Img(iconAsset);
         if (badge is not null)
             stack.Children.Add(new Image

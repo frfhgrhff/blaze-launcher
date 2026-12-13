@@ -90,7 +90,7 @@ public sealed class ImportVersionDialog : DialogBase
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 7,
+                Spacing = 8,
                 Children = { Ui.Icon(Ico.Folder, 14, "TextPrimaryBrush"), new TextBlock { Text = "选择文件夹…", FontSize = 12.5 } },
             },
             Classes = { "primary" },
@@ -104,7 +104,7 @@ public sealed class ImportVersionDialog : DialogBase
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 7,
+                Spacing = 8,
                 Children = { Ui.Icon(Ico.Package, 14, "TextPrimaryBrush"), new TextBlock { Text = "选择 .mrpack 整合包…", FontSize = 12.5 } },
             },
             Padding = new Thickness(13, 8),
@@ -201,7 +201,7 @@ public sealed class ImportVersionDialog : DialogBase
         };
         iconBorder.Child = Ui.Icon(icon, 20, isPrimary ? "AccentBrush" : "TextSecondaryBrush");
         panel.Children.Add(iconBorder);
-        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 3 };
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         text.Children.Add(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.SemiBold });
         text.Children.Add(new TextBlock
         {

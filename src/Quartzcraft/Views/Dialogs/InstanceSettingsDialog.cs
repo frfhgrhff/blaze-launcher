@@ -124,7 +124,7 @@ public sealed class InstanceSettingsDialog : DialogBase
             presetHint.IsVisible = true;
         }, icon: Ui.Icon(Ico.Info, 13)));
 
-        Body.Children.Add(Field("JVM 参数预设", new StackPanel { Spacing = 7, Children = { presetRow, presetHint } },
+        Body.Children.Add(Field("JVM 参数预设", new StackPanel { Spacing = 8, Children = { presetRow, presetHint } },
             "预设只填空，不会覆盖你自己写的 -D 参数；同族的冲突参数会被自动替换。"));
 
         Body.Children.Add(Field("JVM 参数", _jvm));

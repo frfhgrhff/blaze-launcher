@@ -203,7 +203,7 @@ public sealed class AddAccountDialog : DialogBase
 
     private static StackPanel Panel(params Control[] children)
     {
-        var sp = new StackPanel { Spacing = 9 };
+        var sp = new StackPanel { Spacing = 8 };
         foreach (var c in children) sp.Children.Add(c);
         return sp;
     }

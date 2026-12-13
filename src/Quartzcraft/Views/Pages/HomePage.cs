@@ -119,9 +119,9 @@ public sealed class HomePage : PageBase
 
     private Control BuildNetCard(Connectivity.Report report)
     {
-        var stack = new StackPanel { Spacing = 7 };
+        var stack = new StackPanel { Spacing = 8 };
 
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         head.Children.Add(Ui.Icon(Ico.Warn, 14, report.AnyOk ? "WarningBrush" : "DangerBrush"));
         head.Children.Add(new TextBlock
         {
@@ -319,9 +319,9 @@ public sealed class HomePage : PageBase
 
     private Control BuildLaunchBanner(LaunchOutcome outcome)
     {
-        var body = new StackPanel { Spacing = 7 };
+        var body = new StackPanel { Spacing = 8 };
 
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         head.Children.Add(Ui.Icon(Ico.Warn, 15, "DangerBrush"));
         head.Children.Add(new TextBlock
         {
@@ -376,7 +376,7 @@ public sealed class HomePage : PageBase
     private Control BuildHealthCard()
     {
         var body = new StackPanel { Spacing = 10 };
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         head.Children.Add(Ui.Icon(Ico.Warn, 15, "DangerBrush"));
         head.Children.Add(new TextBlock
         {
@@ -446,7 +446,7 @@ public sealed class HomePage : PageBase
                 Content = new StackPanel
                 {
                     Orientation = Orientation.Horizontal,
-                    Spacing = 7,
+                    Spacing = 8,
                     Children =
                     {
                         Ui.Icon(Ico.Plus, 14, "TextPrimaryBrush"),
@@ -605,7 +605,7 @@ public sealed class HomePage : PageBase
 
     private Control QuickAction(string icon, string title, Action onClick)
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 11 };
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         panel.Children.Add(new Border
         {
             Width = 34,

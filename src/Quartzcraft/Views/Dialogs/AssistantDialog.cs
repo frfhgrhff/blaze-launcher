@@ -135,7 +135,7 @@ public sealed class AssistantDialog : Window
         };
         header.Children.Add(logo);
 
-        var titles = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        var titles = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         titles.Children.Add(new TextBlock { Text = "Breeze", FontSize = 15, FontWeight = FontWeight.Bold });
         titles.Children.Add(_providerLabel);
         Grid.SetColumn(titles, 1);

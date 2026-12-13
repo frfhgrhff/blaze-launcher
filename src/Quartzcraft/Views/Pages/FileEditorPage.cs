@@ -375,7 +375,7 @@ public sealed class FileEditorPage : PageBase
             Child = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 14,
+                Spacing = 12,
                 Children =
                 {
                     _statusPos,

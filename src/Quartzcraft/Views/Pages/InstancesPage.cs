@@ -29,7 +29,7 @@ public sealed class InstancesPage : PageBase
 
     /// <summary>渲染代际：每次重画总览就 +1，旧的分批补帧任务发现代际变了就自己退出。</summary>
     private int _renderGen;
-    private readonly StackPanel _detailContent = new() { Spacing = 14 };
+    private readonly StackPanel _detailContent = new() { Spacing = 12 };
     private readonly ScrollViewer _detailScroll;
     private Control? _emptyView;
 
@@ -37,7 +37,7 @@ public sealed class InstancesPage : PageBase
     private bool _inManageView;
     private Control? _detailHost;
     private Control? _overviewGrid;
-    private readonly StackPanel _overviewPanel = new() { Spacing = 14 };
+    private readonly StackPanel _overviewPanel = new() { Spacing = 12 };
 
     // 实例库总览的视图状态：分组标签、排序方式、分组过滤、紧凑/卡片
     private string? _activeGroup;
@@ -591,7 +591,7 @@ public sealed class InstancesPage : PageBase
         iconBox.VerticalAlignment = VerticalAlignment.Top;
         top.Children.Add(iconBox);
 
-        var names = new StackPanel { Spacing = 3, Margin = new Thickness(10, 0, 0, 0) };
+        var names = new StackPanel { Spacing = 2, Margin = new Thickness(10, 0, 0, 0) };
         names.Children.Add(new TextBlock
         {
             Text = instance.DisplayName ?? instance.Name,
@@ -623,7 +623,7 @@ public sealed class InstancesPage : PageBase
             Padding = new Thickness(10, 5),
             Content = new StackPanel
             {
-                Orientation = Orientation.Horizontal, Spacing = 5,
+                Orientation = Orientation.Horizontal, Spacing = 4,
                 Children =
                 {
                     Ui.Icon(Ico.Play, 13, "TextPrimaryBrush"),
@@ -881,7 +881,7 @@ public sealed class InstancesPage : PageBase
             Content = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 7,
+                Spacing = 8,
                 Children =
                 {
                     Ui.Icon(running ? Ico.Stop : Ico.Play, 14, "TextPrimaryBrush"),
@@ -994,7 +994,7 @@ public sealed class InstancesPage : PageBase
     /// </summary>
     private Control VersionTab(McInstance instance)
     {
-        var root = new StackPanel { Spacing = 14, Margin = new Thickness(22, 0, 22, 26) };
+        var root = new StackPanel { Spacing = 12, Margin = new Thickness(22, 0, 22, 26) };
 
         var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         titleRow.Children.Add(new TextBlock
@@ -1029,7 +1029,7 @@ public sealed class InstancesPage : PageBase
             : "独立版本：文件在启动器自己的 versions 目录下，删除实例不会影响其它启动器。",
             12, "TextSecondaryBrush"));
 
-        var info = new StackPanel { Spacing = 9 };
+        var info = new StackPanel { Spacing = 8 };
         info.Children.Add(InfoRow("版本 ID", instance.Name, trim: true));
         info.Children.Add(InfoRow("加载器", instance.LoaderText));
         info.Children.Add(InfoRow("版本类型", instance.Type));
@@ -1148,7 +1148,7 @@ public sealed class InstancesPage : PageBase
             Child = icon,
         });
 
-        var info = new StackPanel { Spacing = 5, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var info = new StackPanel { Spacing = 4, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(new TextBlock { Text = world.Name, FontSize = 13.5, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 300 });
         var meta = new WrapPanel();
         if (world.Version is { } ver) meta.Children.Add(MiniTag(ver, "TextSecondaryBrush", "PanelBrush"));
@@ -1360,7 +1360,7 @@ public sealed class InstancesPage : PageBase
         }
         grid.Children.Add(iconBox);
 
-        var info = new StackPanel { Spacing = 3, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var info = new StackPanel { Spacing = 2, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(new TextBlock { Text = Ui.Ellipsis(pack.Name, 48), FontSize = 13, FontWeight = FontWeight.SemiBold });
 
         var metaParts = new List<string> { pack.FileName, Fmt.Size(pack.SizeBytes) };
@@ -1532,7 +1532,7 @@ public sealed class InstancesPage : PageBase
         titles.Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 7,
+            Spacing = 8,
             Children =
             {
                 Ui.Icon(Ico.Link, 15, "AccentBrush"),
@@ -1595,7 +1595,7 @@ public sealed class InstancesPage : PageBase
             });
 
             var info = new StackPanel { Spacing = 2, Margin = new Thickness(11, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-            var nameRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            var nameRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             nameRow.Children.Add(new TextBlock { Text = def.DisplayName, FontSize = 12.5, FontWeight = FontWeight.Medium });
             nameRow.Children.Add(new TextBlock
             {
@@ -1710,9 +1710,9 @@ public sealed class InstancesPage : PageBase
     /// </summary>
     private Control BuildSnapshotSection(McInstance instance)
     {
-        var stack = new StackPanel { Spacing = 9 };
+        var stack = new StackPanel { Spacing = 8 };
 
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         head.Children.Add(Ui.Icon(Ico.Clock, 14, "AccentBrush"));
         head.Children.Add(new TextBlock
         {
@@ -1852,7 +1852,7 @@ public sealed class InstancesPage : PageBase
     {
         var stack = new StackPanel { Spacing = 12 };
 
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         head.Children.Add(Ui.Icon(Ico.Link, 14, "AccentBrush"));
         head.Children.Add(new TextBlock
         {
@@ -1896,13 +1896,13 @@ public sealed class InstancesPage : PageBase
         {
             stack.Children.Add(SectionLabel("每个模组需要什么", Ico.Package));
 
-            var rows = new StackPanel { Spacing = 5 };
+            var rows = new StackPanel { Spacing = 4 };
             foreach (var node in withDeps.Take(30))
             {
                 var row = new Grid { ColumnDefinitions = new ColumnDefinitions("220,*") };
 
                 // 左边：模组名（带内嵌标记）
-                var left = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                var left = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
                 left.Children.Add(new TextBlock
                 {
                     Text = node.Name,
@@ -2036,7 +2036,7 @@ public sealed class InstancesPage : PageBase
     /// <summary>卡片内的小节标题。</summary>
     private static Control SectionLabel(string text, string icon)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         row.Children.Add(Ui.Icon(icon, 12, "TextMutedBrush"));
         row.Children.Add(new TextBlock
         {
@@ -2054,7 +2054,7 @@ public sealed class InstancesPage : PageBase
 
         if (!report.HasProblems)
         {
-            var ok = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            var ok = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             ok.Children.Add(Ui.Icon(Ico.Check, 14, "SuccessBrush"));
             ok.Children.Add(new TextBlock
             {
@@ -2066,7 +2066,7 @@ public sealed class InstancesPage : PageBase
             return ok;
         }
 
-        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         head.Children.Add(Ui.Icon(report.ErrorCount > 0 ? Ico.Warn : Ico.Info, 15,
             report.ErrorCount > 0 ? "DangerBrush" : "WarningBrush"));
         head.Children.Add(new TextBlock
@@ -2382,7 +2382,7 @@ public sealed class InstancesPage : PageBase
             FontSize = 11.5,
         };
 
-        var pickerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        var pickerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         var picker = new ComboBox
         {
             Width = 300,

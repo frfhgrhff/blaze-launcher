@@ -1563,7 +1563,7 @@ public partial class MainWindow : Window
 
     private Control NewsRow(NewsItem item)
     {
-        var stack = new StackPanel { Spacing = 3 };
+        var stack = new StackPanel { Spacing = 2 };
         stack.Children.Add(new TextBlock
         {
             Text = item.Title,

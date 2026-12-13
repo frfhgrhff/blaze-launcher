@@ -149,7 +149,7 @@ public sealed class SeedMapPage : PageBase
         var body = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("288,*"),
-            ColumnSpacing = 14,
+            ColumnSpacing = 12,
             Margin = new Thickness(22, 0, 22, 22),
         };
         Grid.SetRow(body, 1);
@@ -921,7 +921,7 @@ public sealed class SeedMapPage : PageBase
                 FontSize = 10.5,
                 Foreground = Ui.Res("TextMutedBrush"),
             };
-            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 7 };
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8 };
             row.Children.Add(swatch);
             Grid.SetColumn(name, 1);
             row.Children.Add(name);

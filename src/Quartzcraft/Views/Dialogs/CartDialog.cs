@@ -72,7 +72,7 @@ public static class CartDialog
                 _ = LoadIconAsync(item.IconUrl, icon);
                 row.Children.Add(icon);
 
-                var texts = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 0, 0) };
+                var texts = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0, 0, 0) };
                 texts.Children.Add(new TextBlock
                 {
                     Text = item.Title,

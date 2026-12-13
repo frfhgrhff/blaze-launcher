@@ -282,7 +282,7 @@ public sealed class AssistantPage : PageBase
         };
         header.Children.Add(logo);
 
-        var titles = new StackPanel { Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 1 };
+        var titles = new StackPanel { Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
         titles.Children.Add(new TextBlock { Text = "Breeze 助手", FontSize = 18, FontWeight = FontWeight.SemiBold });
         titles.Children.Add(_providerLabel);
         Grid.SetColumn(titles, 1);

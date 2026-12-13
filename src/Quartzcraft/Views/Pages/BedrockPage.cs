@@ -36,7 +36,7 @@ public sealed class BedrockPage : PageBase
         var root = new StackPanel { Spacing = 16, Margin = new Thickness(24, 12, 24, 20) };
 
         var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        var title = new StackPanel { Spacing = 3 };
+        var title = new StackPanel { Spacing = 2 };
         title.Children.Add(new TextBlock { Text = "基岩版", FontSize = 21, FontWeight = FontWeight.SemiBold });
         title.Children.Add(new TextBlock
         {
@@ -72,7 +72,7 @@ public sealed class BedrockPage : PageBase
         // ---------- 存档互转 ----------
         // Java 与基岩版存档格式完全不同，只能迁移种子与生成设置；
         // 界面上把限制写在按钮上方，避免用户误当成无损转换。
-        var conv = new StackPanel { Spacing = 9 };
+        var conv = new StackPanel { Spacing = 8 };
         conv.Children.Add(new TextBlock { Text = "存档互转", FontSize = 15, FontWeight = FontWeight.SemiBold });
         conv.Children.Add(new TextBlock
         {

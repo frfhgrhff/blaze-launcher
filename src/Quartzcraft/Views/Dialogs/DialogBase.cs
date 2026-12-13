@@ -14,7 +14,7 @@ namespace Quartzcraft.Views.Dialogs;
 /// </summary>
 public abstract class DialogBase : Window
 {
-    protected StackPanel Body { get; } = new() { Spacing = 14 };
+    protected StackPanel Body { get; } = new() { Spacing = 12 };
 
     private readonly StackPanel _footer;
     private readonly TextBlock _status;

@@ -75,7 +75,7 @@ public sealed class HomeCalendarPanel : StackPanel
         var body = new StackPanel { Spacing = 12 };
         if (monthDays == 0)
         {
-            var empty = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            var empty = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             empty.Children.Add(Ui.Icon(HomeIcons.Clock, 13, "TextMutedBrush"));
             empty.Children.Add(new TextBlock
             {
@@ -270,7 +270,7 @@ public sealed class HomeCalendarPanel : StackPanel
         var legend = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Spacing = 5,
+            Spacing = 4,
             HorizontalAlignment = HorizontalAlignment.Right,
         };
         legend.Children.Add(new TextBlock
@@ -311,7 +311,7 @@ public sealed class HomeCalendarPanel : StackPanel
             Padding = new Thickness(14),
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        var body = new StackPanel { Spacing = 9 };
+        var body = new StackPanel { Spacing = 8 };
 
         var head = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var left = new StackPanel { Spacing = 2 };

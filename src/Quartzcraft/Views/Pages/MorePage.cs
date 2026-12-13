@@ -29,7 +29,7 @@ public sealed class MorePage : PageBase
         };
 
         // ---------- 标题 ----------
-        var head = new StackPanel { Spacing = 3 };
+        var head = new StackPanel { Spacing = 2 };
         head.Children.Add(new TextBlock
         {
             Text = "更多功能",
