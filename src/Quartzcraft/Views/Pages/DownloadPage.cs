@@ -393,7 +393,7 @@ public sealed class DownloadPage : PageBase
         var stack = new StackPanel { Spacing = 8 };
 
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        head.Children.Add(Ui.Icon(Ico.Link, 16, "AccentBrush"));
+        head.Children.Add(Ui.Icon(Ico.Link, 15, "AccentBrush"));
         head.Children.Add(new TextBlock
         {
             Text = "链接下载",
@@ -581,7 +581,7 @@ public sealed class DownloadPage : PageBase
     private void StartLinkTimer()
     {
         StopLinkTimer();
-        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(240) };
         timer.Tick += (_, _) => RefreshLinkStatus();
         _linkTimer = timer;
         timer.Start();

@@ -273,7 +273,7 @@ public sealed class ServerPage : PageBase
         {
             buttons.Children.Add(Ui.Button("启动", b => _ = StartAsync(entry), accent: true, icon: Ui.Icon(Ico.Play, 14, "TextPrimaryBrush")));
         }
-        var folder = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Folder, 17) };
+        var folder = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Folder, 15) };
         ToolTip.SetTip(folder, "打开服务端目录");
         folder.Click += (_, _) => global::Quartzcraft.App.OpenUrl(entry.Dir);
         buttons.Children.Add(folder);

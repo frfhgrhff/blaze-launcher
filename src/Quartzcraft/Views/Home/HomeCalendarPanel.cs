@@ -101,7 +101,7 @@ public sealed class HomeCalendarPanel : StackPanel
 
         var title = new StackPanel { Spacing = 2 };
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        line.Children.Add(Ui.Icon(HomeIcons.Calendar, 16, "AccentBrush"));
+        line.Children.Add(Ui.Icon(HomeIcons.Calendar, 15, "AccentBrush"));
         line.Children.Add(new TextBlock { Text = "游戏日历", FontSize = 15, FontWeight = FontWeight.SemiBold });
         title.Children.Add(line);
         title.Children.Add(new TextBlock

@@ -87,7 +87,7 @@ public static class CartDialog
                 Grid.SetColumn(texts, 1);
                 row.Children.Add(texts);
 
-                var del = new Button { Classes = { "icon" }, Width = 24, Height = 24, Content = Ui.Icon(Ico.Trash, 11, "TextMutedBrush") };
+                var del = new Button { Classes = { "icon" }, Width = 24, Height = 24, Content = Ui.Icon(Ico.Trash, 12, "TextMutedBrush") };
                 ToolTip.SetTip(del, "从购物车移除");
                 del.Click += (_, _) => { app.Cart.Remove(item); Render(); };
                 Grid.SetColumn(del, 2);

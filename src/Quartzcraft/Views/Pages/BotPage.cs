@@ -117,7 +117,7 @@ public sealed class BotPage : PageBase
         // 右栏：控制台
         var right = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto"), Margin = new Thickness(16, 0, 0, 0) };
         var botRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 0, 8) };
-        botRow.Children.Add(Ui.Icon(Ico.Bot, 16, "AccentBrush"));
+        botRow.Children.Add(Ui.Icon(Ico.Bot, 15, "AccentBrush"));
         botRow.Children.Add(new TextBlock { Text = "当前假人", FontSize = 13, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         botRow.Children.Add(_botBox);
         botRow.Children.Add(Ui.Button("踢出", _b => { _ = DespawnAsync(); }, icon: Ui.Icon(Ico.Trash, 14)));

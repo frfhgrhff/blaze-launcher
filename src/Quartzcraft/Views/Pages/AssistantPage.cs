@@ -391,7 +391,7 @@ public sealed class AssistantPage : PageBase
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
             });
-            var remove = new Button { Classes = { "icon" }, Width = 18, Height = 18, Content = Ui.Icon(Ico.Close, 9) };
+            var remove = new Button { Classes = { "icon" }, Width = 18, Height = 18, Content = Ui.Icon(Ico.Close, 11) };
             remove.Click += (_, _) => { _attachments.Remove(attachment); RenderAttachments(); };
             chip.Children.Add(remove);
             _attachRow.Children.Add(new Border
@@ -557,7 +557,7 @@ public sealed class AssistantPage : PageBase
         var rename = new Button
         {
             Classes = { "icon" },
-            Content = Ui.Icon(Ico.Edit, 12, "TextMutedBrush"),
+            Content = Ui.Icon(Ico.Edit, 13, "TextMutedBrush"),
             Width = 24,
             Height = 24,
             VerticalAlignment = VerticalAlignment.Center,
@@ -570,7 +570,7 @@ public sealed class AssistantPage : PageBase
         var remove = new Button
         {
             Classes = { "icon" },
-            Content = Ui.Icon(Ico.Trash, 12, "TextMutedBrush"),
+            Content = Ui.Icon(Ico.Trash, 13, "TextMutedBrush"),
             Width = 24,
             Height = 24,
             VerticalAlignment = VerticalAlignment.Center,
@@ -719,7 +719,7 @@ public sealed class AssistantPage : PageBase
         var accent = executed ? "AccentBrush" : "WarningBrush";
 
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        head.Children.Add(Ui.Icon(executed ? Ico.Check : Ico.Warn, 12, accent));
+        head.Children.Add(Ui.Icon(executed ? Ico.Check : Ico.Warn, 13, accent));
         head.Children.Add(new TextBlock
         {
             Text = message.Badge ?? (executed ? "已执行" : "未执行"),

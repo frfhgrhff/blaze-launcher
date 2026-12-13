@@ -39,7 +39,7 @@ public static class Toast
         };
 
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        panel.Children.Add(Ui.Icon(icon, 17, brushKey));
+        panel.Children.Add(Ui.Icon(icon, 15, brushKey));
         panel.Children.Add(new TextBlock
         {
             Text = message,
@@ -82,8 +82,8 @@ public static class Toast
         {
             var trans = new Transitions
             {
-                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(180) },
-                new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(220) },
+                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(160) },
+                new TransformOperationsTransition { Property = Visual.RenderTransformProperty, Duration = TimeSpan.FromMilliseconds(240) },
             };
             toast.Transitions = trans;
             await Task.Delay(20);

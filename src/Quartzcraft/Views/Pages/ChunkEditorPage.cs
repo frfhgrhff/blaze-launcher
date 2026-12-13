@@ -560,7 +560,7 @@ public sealed class ChunkEditorPage : PageBase
             CornerRadius = new CornerRadius(12),
             Background = Ui.Res("Panel2Brush"),
             HorizontalAlignment = HorizontalAlignment.Center,
-            Child = Ui.Icon(Ico.Folder, 23, "AccentBrush"),
+            Child = Ui.Icon(Ico.Folder, 24, "AccentBrush"),
         });
 
         _emptyTitle = new TextBlock

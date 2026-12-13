@@ -170,7 +170,7 @@ public sealed class HomePage : PageBase
 
     private Control BuildHeader()
     {
-        var refreshBtn = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Refresh, 17) };
+        var refreshBtn = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Refresh, 15) };
         ToolTip.SetTip(refreshBtn, "刷新实例");
         refreshBtn.Click += async (_, _) => await ReloadAsync();
 
@@ -321,7 +321,7 @@ public sealed class HomePage : PageBase
         var body = new StackPanel { Spacing = 7 };
 
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
-        head.Children.Add(Ui.Icon(Ico.Warn, 16, "DangerBrush"));
+        head.Children.Add(Ui.Icon(Ico.Warn, 15, "DangerBrush"));
         head.Children.Add(new TextBlock
         {
             Text = "上次启动失败",
@@ -373,7 +373,7 @@ public sealed class HomePage : PageBase
     {
         var body = new StackPanel { Spacing = 10 };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
-        head.Children.Add(Ui.Icon(Ico.Warn, 17, "DangerBrush"));
+        head.Children.Add(Ui.Icon(Ico.Warn, 15, "DangerBrush"));
         head.Children.Add(new TextBlock
         {
             Text = "目录体检没通过",
@@ -607,7 +607,7 @@ public sealed class HomePage : PageBase
             Height = 34,
             CornerRadius = new CornerRadius(8),
             Background = Ui.Res("Panel2Brush"),
-            Child = Ui.Icon(icon, 17, "TextSecondaryBrush"),
+            Child = Ui.Icon(icon, 15, "TextSecondaryBrush"),
         });
         var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         text.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.Medium });
@@ -661,7 +661,7 @@ public sealed class HomePage : PageBase
         var stack = new StackPanel { Spacing = 4 };
         Control content = ImageUtil.LoadThumbnail(shot.Path, 300) is { } bmp
             ? new Image { Source = bmp, Stretch = Stretch.UniformToFill, Width = 168, Height = 94 }
-            : new Panel { Children = { Ui.Icon(Ico.Image, 26, "TextMutedBrush") } };
+            : new Panel { Children = { Ui.Icon(Ico.Image, 24, "TextMutedBrush") } };
         stack.Children.Add(new Border
         {
             Width = 168,

@@ -362,7 +362,7 @@ public sealed class InstancesPage : PageBase
         var viewToggle = new Button
         {
             Classes = { "icon" },
-            Content = Ui.Icon(_overviewCompact ? Ico.Layers : Ico.Library, 16),
+            Content = Ui.Icon(_overviewCompact ? Ico.Layers : Ico.Library, 15),
             VerticalAlignment = VerticalAlignment.Center,
         };
         ToolTip.SetTip(viewToggle, _overviewCompact ? "切换到卡片视图" : "切换到紧凑列表");
@@ -521,7 +521,7 @@ public sealed class InstancesPage : PageBase
         grid.Children.Add(when);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        var play = new Button { Classes = { "sm" }, Padding = new Thickness(9, 4), Content = Ui.Icon(Ico.Play, 12, "TextPrimaryBrush") };
+        var play = new Button { Classes = { "sm" }, Padding = new Thickness(9, 4), Content = Ui.Icon(Ico.Play, 13, "TextPrimaryBrush") };
         ToolTip.SetTip(play, "直接启动");
         play.Click += async (_, _) => await Shell.LaunchAsync(instance, new LaunchOptions());
         actions.Children.Add(play);
@@ -626,7 +626,7 @@ public sealed class InstancesPage : PageBase
                 Orientation = Orientation.Horizontal, Spacing = 5,
                 Children =
                 {
-                    Ui.Icon(Ico.Play, 12, "TextPrimaryBrush"),
+                    Ui.Icon(Ico.Play, 13, "TextPrimaryBrush"),
                     new TextBlock { Text = "直接启动", FontSize = 11.5 },
                 },
             },
@@ -674,7 +674,7 @@ public sealed class InstancesPage : PageBase
         _searchDebounce?.Stop();
         _searchDebounce = new Avalonia.Threading.DispatcherTimer
         {
-            Interval = TimeSpan.FromMilliseconds(200),
+            Interval = TimeSpan.FromMilliseconds(240),
         };
         _searchDebounce.Tick += (_, _) =>
         {
@@ -849,12 +849,12 @@ public sealed class InstancesPage : PageBase
             Margin = new Thickness(0, 8, 0, 0),
         };
 
-        var folder = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Folder, 17) };
+        var folder = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Folder, 15) };
         ToolTip.SetTip(folder, "打开实例目录");
         folder.Click += (_, _) => global::Quartzcraft.App.OpenUrl(instance.Dir);
         actions.Children.Add(folder);
 
-        var pin = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Heart, 17, App.Recent.IsPinned($"instance|{instance.GameDir}|{instance.Name}|") ? "AccentBrush" : "TextSecondaryBrush") };
+        var pin = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Heart, 15, App.Recent.IsPinned($"instance|{instance.GameDir}|{instance.Name}|") ? "AccentBrush" : "TextSecondaryBrush") };
         ToolTip.SetTip(pin, "固定到首页");
         pin.Click += (_, _) =>
         {
@@ -863,7 +863,7 @@ public sealed class InstancesPage : PageBase
         };
         actions.Children.Add(pin);
 
-        var edit = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Edit, 16) };
+        var edit = new Button { Classes = { "icon" }, Content = Ui.Icon(Ico.Edit, 15) };
         ToolTip.SetTip(edit, "编辑实例信息");
         edit.Click += async (_, _) => await EditInstanceAsync(instance);
         actions.Children.Add(edit);
@@ -913,7 +913,7 @@ public sealed class InstancesPage : PageBase
             var index = i;
             var selected = index == _tabIndex;
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-            content.Children.Add(Ui.Icon(Tabs[i].Icon, 12, selected ? "AccentBrush" : "TextMutedBrush"));
+            content.Children.Add(Ui.Icon(Tabs[i].Icon, 13, selected ? "AccentBrush" : "TextMutedBrush"));
             content.Children.Add(new TextBlock
             {
                 Text = Tabs[i].Title,
@@ -2027,7 +2027,7 @@ public sealed class InstancesPage : PageBase
     private static Control SectionLabel(string text, string icon)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        row.Children.Add(Ui.Icon(icon, 11, "TextMutedBrush"));
+        row.Children.Add(Ui.Icon(icon, 12, "TextMutedBrush"));
         row.Children.Add(new TextBlock
         {
             Text = text,
@@ -2217,7 +2217,7 @@ public sealed class InstancesPage : PageBase
                 Height = 36,
                 CornerRadius = new CornerRadius(9),
                 Background = Ui.Res("AccentBrushSofter"),
-                Child = Ui.Icon(Ico.Puzzle, 16, "AccentBrush"),
+                Child = Ui.Icon(Ico.Puzzle, 15, "AccentBrush"),
             });
             var info = new StackPanel { Spacing = 2, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
             info.Children.Add(new TextBlock { Text = Ui.Ellipsis(baseName, 56), FontSize = 12.5, FontWeight = FontWeight.Medium });
@@ -2485,7 +2485,7 @@ public sealed class InstancesPage : PageBase
             CornerRadius = new CornerRadius(10),
             Background = Ui.Res("Panel2Brush"),
             ClipToBounds = true,
-            Child = bmp is null ? Ui.Icon(Ico.Image, 26, "TextMutedBrush") : new Image { Source = bmp, Stretch = Stretch.UniformToFill },
+            Child = bmp is null ? Ui.Icon(Ico.Image, 24, "TextMutedBrush") : new Image { Source = bmp, Stretch = Stretch.UniformToFill },
         };
         var stack = new StackPanel { Spacing = 6 };
         stack.Children.Add(imageBox);

@@ -515,7 +515,7 @@ internal static class ImeSupport
     private static void RetryOpenChinese(TopLevel topLevel)
     {
         var left = 3;
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         timer.Tick += (_, _) =>
         {
             try

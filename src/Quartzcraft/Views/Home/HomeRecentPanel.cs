@@ -208,7 +208,7 @@ public sealed class HomeRecentPanel : StackPanel
         });
 
         var played = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        played.Children.Add(Ui.Icon(HomeIcons.Clock, 12, "TextMutedBrush"));
+        played.Children.Add(Ui.Icon(HomeIcons.Clock, 13, "TextMutedBrush"));
         played.Children.Add(new TextBlock
         {
             Text = "最后游玩 " + PlayedText(entry.LastPlayed),
@@ -230,7 +230,7 @@ public sealed class HomeRecentPanel : StackPanel
                 Spacing = 6,
                 Children =
                 {
-                    Ui.Icon(HomeIcons.Play, 12, "AccentTextBrush"),
+                    Ui.Icon(HomeIcons.Play, 13, "AccentTextBrush"),
                     new TextBlock
                     {
                         Text = entry.Kind == "instance" ? "直接启动" : "进入",

@@ -67,7 +67,7 @@ public sealed class SettingsPage : PageBase
                 Tag = index,
             };
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9 };
-            line.Children.Add(Ui.Icon(Sections[i].Icon, 16, index == 0 ? "AccentBrush" : "TextSecondaryBrush"));
+            line.Children.Add(Ui.Icon(Sections[i].Icon, 15, index == 0 ? "AccentBrush" : "TextSecondaryBrush"));
             line.Children.Add(new TextBlock { Text = Sections[i].Title, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center });
             button.Content = line;
             button.Click += (_, _) => { _section = index; Render(); };

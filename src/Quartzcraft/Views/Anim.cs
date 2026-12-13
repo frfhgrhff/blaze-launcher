@@ -89,7 +89,7 @@ public static class Anim
         {
             control.Transitions = new Transitions
             {
-                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(140) },
+                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(160) },
             };
             control.Opacity = 0.35;
             Dispatcher.UIThread.Post(() => control.Opacity = 1, DispatcherPriority.Render);

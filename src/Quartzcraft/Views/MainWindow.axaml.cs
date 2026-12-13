@@ -807,7 +807,7 @@ public partial class MainWindow : Window
         incoming.RenderTransform = Avalonia.Media.Transformation.TransformOperations.Parse("translateX(22px)");
         incoming.Transitions = new Transitions
         {
-            new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(180) },
+            new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(160) },
             new TransformOperationsTransition
             {
                 Property = Visual.RenderTransformProperty,
@@ -826,11 +826,11 @@ public partial class MainWindow : Window
         {
             lower.Transitions = new Transitions
             {
-                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(190) },
+                new DoubleTransition { Property = Visual.OpacityProperty, Duration = TimeSpan.FromMilliseconds(160) },
                 new TransformOperationsTransition
                 {
                     Property = Visual.RenderTransformProperty,
-                    Duration = TimeSpan.FromMilliseconds(220),
+                    Duration = TimeSpan.FromMilliseconds(240),
                     Easing = new Avalonia.Animation.Easings.CubicEaseOut(),
                 },
             };
@@ -1795,7 +1795,7 @@ public partial class MainWindow : Window
             Classes = { "icon" },
             Width = 24,
             Height = 24,
-            Content = Ui.Icon(Ico.Trash, 11, "TextMutedBrush"),
+            Content = Ui.Icon(Ico.Trash, 12, "TextMutedBrush"),
         };
         ToolTip.SetTip(del, "删除这个账号");
         del.Click += async (_, _) => await RemoveAccountAsync(acc);
@@ -1947,7 +1947,7 @@ public partial class MainWindow : Window
         img.RenderTransform = group;
 
         _wallPhase = 0;
-        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         timer.Tick += (_, _) =>
         {
             _wallPhase += 0.0055;

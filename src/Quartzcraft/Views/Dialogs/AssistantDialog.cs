@@ -131,7 +131,7 @@ public sealed class AssistantDialog : Window
             ClipToBounds = true,
             Child = Ui.Img("breeze.png") is { } logoBmp
                 ? new Image { Source = logoBmp, Stretch = Stretch.Uniform }
-                : Ui.Icon(Ico.Bot, 19, "AccentBrush"),
+                : Ui.Icon(Ico.Bot, 18, "AccentBrush"),
         };
         header.Children.Add(logo);
 
@@ -159,7 +159,7 @@ public sealed class AssistantDialog : Window
         var close = new Button
         {
             Classes = { "cap", "capclose" },
-            Content = Ui.Icon(Ico.WinClose, 12, "TextSecondaryBrush"),
+            Content = Ui.Icon(Ico.WinClose, 13, "TextSecondaryBrush"),
         };
         close.Click += (_, _) => Close();
         Grid.SetColumn(close, 3);
