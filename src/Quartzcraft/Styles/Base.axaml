@@ -111,6 +111,10 @@
   <!-- ============ 滚动条 ============ -->
   <Style Selector="ScrollBar">
     <Setter Property="Background" Value="Transparent"/>
+    <!-- 宽度收紧：Avalonia 默认 18px 偏宽，扁平化 UI 里 10px 更协调。
+         窄滚动条的关键是 thumb 仍要够宽能点中，所以只收容器不收 thumb。 -->
+    <Setter Property="Width" Value="10"/>
+    <Setter Property="MinWidth" Value="10"/>
   </Style>
   <Style Selector="ScrollBar:vertical /template/ RepeatButton#PART_LineUpButton">
     <Setter Property="IsVisible" Value="False"/>
