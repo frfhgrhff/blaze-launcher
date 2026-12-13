@@ -171,6 +171,26 @@
     <Setter Property="Cursor" Value="Arrow"/>
   </Style>
 
+  <!-- 焦点样式：键盘 Tab 导航时能看清焦点在哪。 -->
+  <!-- 之前完全没有 focus 样式，纯键盘操作时焦点是「隐形」的 —— 无障碍硬伤。 -->
+  <Style Selector="Button:focus-visible">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+
+  <Style Selector="TextBox:focus-visible">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+  </Style>
+
+  <Style Selector="ComboBox:focus-visible">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+  </Style>
+
+  <Style Selector="CheckBox:focus-visible">
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+  </Style>
+
+
   <!-- 标题栏按钮：一个小方块，悬停才有底色 -->
   <Style Selector="Button.cap">
     <Setter Property="Width" Value="38"/>
