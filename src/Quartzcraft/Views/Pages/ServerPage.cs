@@ -38,6 +38,7 @@ public sealed class ServerPage : PageBase
         IsReadOnly = true,
         AcceptsReturn = true,
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 19.4,   // 中文长句需要更宽松的行高
         Height = 300,
         FontFamily = new FontFamily("Cascadia Mono, Consolas, 'Noto Sans Mono', monospace"),
         FontSize = 11,
@@ -322,6 +323,7 @@ public sealed class ServerPage : PageBase
                 FontSize = 11.5,
                 Foreground = Ui.Res("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 20.9,   // 中文长句需要更宽松的行高
             });
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             row.Children.Add(Ui.Button("我已阅读并同意", _ =>

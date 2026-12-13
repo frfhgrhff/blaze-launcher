@@ -138,6 +138,7 @@ public sealed class HomePage : PageBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
         });
 
         // 逐条列出各服务的探测结果，用户能一眼看出是哪个挂了
@@ -338,6 +339,7 @@ public sealed class HomePage : PageBase
             FontSize = 12,
             Foreground = Ui.Res("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 18.6,   // 中文长句需要更宽松的行高
         });
         body.Children.Add(new TextBlock
         {
@@ -345,6 +347,7 @@ public sealed class HomePage : PageBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
         });
         if (!string.IsNullOrWhiteSpace(outcome.Error))
             body.Children.Add(new TextBlock
@@ -353,6 +356,7 @@ public sealed class HomePage : PageBase
                 FontSize = 11.5,
                 Foreground = Ui.Res("DangerBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.8,   // 中文长句需要更宽松的行高
             });
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -391,6 +395,7 @@ public sealed class HomePage : PageBase
                 FontSize = 11.5,
                 Foreground = Ui.Res("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.8,   // 中文长句需要更宽松的行高
             });
         }
 

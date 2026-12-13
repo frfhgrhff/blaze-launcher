@@ -51,6 +51,7 @@ public sealed class TranslatedText : UserControl
             Text = _source,
             FontSize = fontSize,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextSecondaryBrush"),
         };
 

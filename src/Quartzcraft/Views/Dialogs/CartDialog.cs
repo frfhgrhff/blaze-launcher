@@ -51,6 +51,7 @@ public static class CartDialog
                     FontSize = 12.5,
                     Foreground = Ui.Res("TextMutedBrush"),
                     TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 19.4,   // 中文长句需要更宽松的行高
                     Margin = new Thickness(2, 20, 2, 0),
                 });
                 status.Text = "";

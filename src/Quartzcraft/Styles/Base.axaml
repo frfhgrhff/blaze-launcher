@@ -3,7 +3,16 @@
 
   <!-- ============ 基础排版 ============ -->
   <Style Selector="Window">
-    <Setter Property="FontFamily" Value="Inter, 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', sans-serif"/>
+    <!--
+      字体族策略：
+        Inter 负责西文与数字（字形紧凑、小字号清晰），它不含中文字形，
+        遇到中文会自动回退到后面的 CJK 字体。顺序很重要：
+          · Microsoft YaHei UI  —— Win10+ 的标准 UI 雅黑，字重齐全
+          · PingFang SC         —— macOS 系统中文
+          · Noto Sans CJK SC    —— Linux 常见
+        Emoji 字体放在最后但不是可选项：没有它彩色 emoji 会变方框。
+    -->
+    <Setter Property="FontFamily" Value="Inter, 'Microsoft YaHei UI', 'PingFang SC', 'Noto Sans CJK SC', 'Segoe UI Emoji', sans-serif"/>
     <Setter Property="FontSize" Value="13"/>
   </Style>
 
@@ -44,6 +53,27 @@
   <Style Selector="TextBlock.h2">
     <Setter Property="FontSize" Value="15"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+
+  <!-- 标签/徽章文字：小字号 + 中等字重 + 字距，紧凑但不挤 -->
+  <Style Selector="TextBlock.tag">
+    <Setter Property="FontSize" Value="10.5"/>
+    <Setter Property="FontWeight" Value="Medium"/>
+    <Setter Property="LetterSpacing" Value="0.2"/>
+  </Style>
+
+  <!-- 数字/统计值：等宽数字避免跳动（进度、时间、大小） -->
+  <Style Selector="TextBlock.num">
+    <Setter Property="FontFamily" Value="Inter, 'Segoe UI', sans-serif"/>
+    <Setter Property="FontWeight" Value="Medium"/>
+  </Style>
+
+  <!-- 说明文字：比正文小一档，行高放宽一档，长句更好读 -->
+  <Style Selector="TextBlock.hint">
+    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="LineHeight" Value="18"/>
+    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
 
   <!-- ============ 卡片 ============ -->

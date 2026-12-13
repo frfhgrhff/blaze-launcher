@@ -21,6 +21,7 @@ public sealed class HelpDialog : DialogBase
                     FontFamily = mono,
                     FontSize = 11.5,
                     TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 17.8,   // 中文长句需要更宽松的行高
                     Foreground = Ui.Res(title == "通用" ? "TextPrimaryBrush" : "TextSecondaryBrush"),
                 });
         }

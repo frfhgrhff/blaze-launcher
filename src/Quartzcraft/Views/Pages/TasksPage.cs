@@ -22,6 +22,7 @@ public sealed class TasksPage : PageBase
         FontSize = 12.5,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 19.4,   // 中文长句需要更宽松的行高
         HorizontalAlignment = HorizontalAlignment.Center,
         TextAlignment = TextAlignment.Center,
         Margin = new Thickness(0, 60, 0, 0),

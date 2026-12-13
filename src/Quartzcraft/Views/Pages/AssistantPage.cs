@@ -95,6 +95,7 @@ public sealed class AssistantPage : PageBase
             Watermark = "说人话就行：装个 sodium / 检查 Java / 该分多少内存 / 也可以直接聊天",
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             MinHeight = 62,
             MaxHeight = 150,
             VerticalContentAlignment = VerticalAlignment.Top,
@@ -254,6 +255,7 @@ public sealed class AssistantPage : PageBase
             Foreground = Ui.Res("TextMutedBrush"),
             Margin = new Thickness(2, 8, 4, 0),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 15.5,   // 中文长句需要更宽松的行高
         };
         Grid.SetRow(foot, 2);
         grid.Children.Add(foot);
@@ -670,6 +672,7 @@ public sealed class AssistantPage : PageBase
                 Text = message.Text,
                 FontSize = 12.5,
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 19.4,   // 中文长句需要更宽松的行高
                 Foreground = Ui.Res("TextPrimaryBrush"),
             },
         };
@@ -772,6 +775,7 @@ public sealed class AssistantPage : PageBase
             FontSize = 12.5,
             Foreground = Ui.Res("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
         };
         var bubble = WrapAssistant(_dotsLabel);
         _chat.Children.Add(bubble);
@@ -1369,6 +1373,7 @@ internal sealed class MarkdownPresenter : StackPanel
                         FontSize = level <= 1 ? 15.5 : level == 2 ? 14 : 13,
                         FontWeight = FontWeight.SemiBold,
                         TextWrapping = TextWrapping.Wrap,
+                        LineHeight = 19.4,   // 中文长句需要更宽松的行高
                     });
                     continue;
                 }
@@ -1434,6 +1439,7 @@ internal sealed class MarkdownPresenter : StackPanel
         {
             FontSize = 12.5,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextPrimaryBrush"),
         };
 
@@ -1520,6 +1526,7 @@ internal sealed class MarkdownPresenter : StackPanel
             FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextPrimaryBrush"),
             Margin = new Thickness(0, 2, 0, 0),
         };

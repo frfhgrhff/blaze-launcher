@@ -96,6 +96,7 @@ public static class Ui
         FontSize = size,
         Foreground = brushKey is null ? Res("TextPrimaryBrush") : Res(brushKey),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 19.4,   // 中文长句需要更宽松的行高
     };
 
     public static Button Button(string text, Action<Button> onClick, bool accent = false, IconShape? icon = null)
@@ -184,6 +185,7 @@ public static class Ui
             FontWeight = FontWeight.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 21.7,   // 中文长句需要更宽松的行高
             TextAlignment = TextAlignment.Center,
         });
         if (!string.IsNullOrWhiteSpace(subtitle))
@@ -195,6 +197,7 @@ public static class Ui
                 Foreground = Res("TextSecondaryBrush"),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18.6,   // 中文长句需要更宽松的行高
                 TextAlignment = TextAlignment.Center,
             });
         }

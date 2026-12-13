@@ -366,6 +366,7 @@ public sealed class SettingsPage : PageBase
                 FontSize = 11,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 19.4,   // 中文长句需要更宽松的行高
                 TextAlignment = TextAlignment.Left,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 MaxWidth = 420,
@@ -949,6 +950,7 @@ public sealed class SettingsPage : PageBase
                 FontSize = 11.5,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.8,   // 中文长句需要更宽松的行高
             });
         }
         foreach (var rt in runtimes)
@@ -1180,6 +1182,7 @@ public sealed class SettingsPage : PageBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
             MaxWidth = 520,
         };
 

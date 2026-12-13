@@ -18,6 +18,7 @@ public sealed class ConfirmDialog : DialogBase
             Text = message,
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 20.2,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextPrimaryBrush"),
         };
         Body.Children.Add(text);

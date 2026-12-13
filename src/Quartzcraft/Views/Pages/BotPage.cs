@@ -32,6 +32,7 @@ public sealed class BotPage : PageBase
         IsReadOnly = true,
         AcceptsReturn = true,
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 18.6,   // 中文长句需要更宽松的行高
         MinHeight = 160,
         FontFamily = new FontFamily("Consolas"),
         FontSize = 11.5,

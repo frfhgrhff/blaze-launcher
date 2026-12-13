@@ -68,6 +68,7 @@ public sealed class AddGameDialog : DialogBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 22.5,   // 中文长句需要更宽松的行高
             MaxWidth = 330,
         });
         panel.Children.Add(text);

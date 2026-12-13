@@ -30,6 +30,7 @@ public sealed class ImportVersionDialog : DialogBase
         FontSize = 12,
         Foreground = Ui.Res("TextSecondaryBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 18.6,   // 中文长句需要更宽松的行高
         Text = "尚未选择文件夹",
     };
     private readonly StackPanel _versionList = new() { Spacing = 6 };
@@ -39,6 +40,7 @@ public sealed class ImportVersionDialog : DialogBase
         FontSize = 12,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 18.6,   // 中文长句需要更宽松的行高
     };
 
     // ---- 第二步：导入方式 ----
@@ -49,6 +51,7 @@ public sealed class ImportVersionDialog : DialogBase
         FontSize = 12,
         Foreground = Ui.Res("TextSecondaryBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 18.6,   // 中文长句需要更宽松的行高
     };
 
     private readonly TextBox _log = LogBox(120);
@@ -132,6 +135,7 @@ public sealed class ImportVersionDialog : DialogBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
         };
         _modePanel.Children.Add(_refHint);
 
@@ -205,6 +209,7 @@ public sealed class ImportVersionDialog : DialogBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 20.9,   // 中文长句需要更宽松的行高
             MaxWidth = 440,
         });
         panel.Children.Add(text);
@@ -292,6 +297,7 @@ public sealed class ImportVersionDialog : DialogBase
                 FontSize = 11,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 20.2,   // 中文长句需要更宽松的行高
             });
             _versionList.Children.Add(new Border
             {

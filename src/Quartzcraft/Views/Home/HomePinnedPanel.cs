@@ -160,6 +160,7 @@ public sealed class HomePinnedPanel : UserControl
                 FontSize = 11.5,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.8,   // 中文长句需要更宽松的行高
                 Margin = new Thickness(0, 2, 0, 0),
             });
             return Ui.Card(stack, "14");

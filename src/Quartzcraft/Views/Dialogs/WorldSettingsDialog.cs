@@ -299,6 +299,7 @@ public sealed class WorldSettingsDialog : DialogBase
                 FontSize = 11.5,
                 Foreground = Ui.Res("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.8,   // 中文长句需要更宽松的行高
             },
         });
 
@@ -342,6 +343,7 @@ public sealed class WorldSettingsDialog : DialogBase
                 FontSize = 11.5,
                 Foreground = Ui.Res("DangerBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.8,   // 中文长句需要更宽松的行高
             });
         }
 
@@ -361,6 +363,7 @@ public sealed class WorldSettingsDialog : DialogBase
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,   // 中文长句需要更宽松的行高
         });
 
         foreach (var def in GameRulesCatalog.All)
@@ -471,6 +474,7 @@ public sealed class WorldSettingsDialog : DialogBase
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,   // 中文长句需要更宽松的行高
         });
 
         return page;
@@ -487,6 +491,7 @@ public sealed class WorldSettingsDialog : DialogBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextSecondaryBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
         });
 
         page.Children.Add(new TextBlock

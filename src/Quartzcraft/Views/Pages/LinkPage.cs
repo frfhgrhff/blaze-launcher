@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -31,6 +31,7 @@ public sealed class LinkPage : PageBase
         IsReadOnly = true,
         AcceptsReturn = true,
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 34.1,   // 中文长句需要更宽松的行高
         Height = 190,
         FontFamily = new FontFamily("Cascadia Mono, Consolas, 'Noto Sans Mono', monospace"),
         FontSize = 11,
@@ -58,6 +59,7 @@ public sealed class LinkPage : PageBase
             FontSize = 10.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 16.3,   // 中文长句需要更宽松的行高
             MaxWidth = 720,
         });
 

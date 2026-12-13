@@ -97,6 +97,7 @@ public sealed class InstanceSettingsDialog : DialogBase
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,   // 中文长句需要更宽松的行高
             IsVisible = false,
         };
 

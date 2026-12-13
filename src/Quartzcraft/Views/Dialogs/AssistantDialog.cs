@@ -340,6 +340,7 @@ public sealed class AssistantDialog : Window
                 Text = text,
                 FontSize = 12.5,
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 19.4,   // 中文长句需要更宽松的行高
                 Foreground = mine ? Ui.Res("AccentBrush") : Ui.Res("TextPrimaryBrush"),
             },
         };
@@ -361,6 +362,7 @@ public sealed class AssistantDialog : Window
             Text = text,
             FontSize = 12.5,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextSecondaryBrush"),
         };
         var bubble = new Border

@@ -23,6 +23,7 @@ public static class EditionSection
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 23.2,   // 中文长句需要更宽松的行高
             MaxWidth = 460,
         });
 
@@ -44,6 +45,7 @@ public static class EditionSection
                 FontSize = 11,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17,   // 中文长句需要更宽松的行高
                 MaxWidth = 200,
             });
 
@@ -81,6 +83,7 @@ public static class EditionSection
                 FontSize = 11,
                 Foreground = Ui.Res("WarningBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17,   // 中文长句需要更宽松的行高
                 MaxWidth = 460,
             });
         }

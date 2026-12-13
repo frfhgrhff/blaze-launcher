@@ -56,6 +56,7 @@ public abstract class DialogBase : Window
                 FontSize = 12,
                 Foreground = Ui.Res("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 26.4,   // 中文长句需要更宽松的行高
             });
 
         _footer = new StackPanel
@@ -71,6 +72,7 @@ public abstract class DialogBase : Window
             Foreground = Ui.Res("TextMutedBrush"),
             VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
             MaxWidth = 300,
         };
 
@@ -205,6 +207,7 @@ public abstract class DialogBase : Window
                 FontSize = 11,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18.6,   // 中文长句需要更宽松的行高
                 TextAlignment = TextAlignment.Left,
                 HorizontalAlignment = HorizontalAlignment.Left,
             });
@@ -239,6 +242,7 @@ public abstract class DialogBase : Window
         IsReadOnly = true,
         AcceptsReturn = true,
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 19.4,   // 中文长句需要更宽松的行高
         Height = height,
         FontFamily = new FontFamily("Cascadia Mono, Consolas, 'Noto Sans Mono', monospace"),
         FontSize = 11,

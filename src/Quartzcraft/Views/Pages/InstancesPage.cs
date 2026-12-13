@@ -1549,6 +1549,7 @@ public sealed class InstancesPage : PageBase
                 FontSize = 11.5,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.8,   // 中文长句需要更宽松的行高
                 MaxWidth = 560,
             });
         }
@@ -1563,6 +1564,7 @@ public sealed class InstancesPage : PageBase
                 FontSize = 11.5,
                 Foreground = missing == 0 ? Ui.Res("TextMutedBrush") : Ui.Res("WarningBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17.8,   // 中文长句需要更宽松的行高
                 MaxWidth = 560,
             });
         }
@@ -1654,6 +1656,7 @@ public sealed class InstancesPage : PageBase
                 FontSize = 10.5,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 16.3,   // 中文长句需要更宽松的行高
             });
         }
         return Ui.Card(stack, "16");
@@ -1726,6 +1729,7 @@ public sealed class InstancesPage : PageBase
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,   // 中文长句需要更宽松的行高
         });
 
         var listHost = new StackPanel { Spacing = 6 };
@@ -2117,6 +2121,7 @@ public sealed class InstancesPage : PageBase
                 FontSize = 11,
                 Foreground = Ui.Res("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17,   // 中文长句需要更宽松的行高
                 MaxWidth = 560,
             });
 
@@ -2127,6 +2132,7 @@ public sealed class InstancesPage : PageBase
                     FontSize = 11,
                     Foreground = Ui.Res("AccentBrush"),
                     TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 17,   // 中文长句需要更宽松的行高
                     MaxWidth = 560,
                 });
 
@@ -2603,6 +2609,7 @@ public sealed class InstancesPage : PageBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 21.7,   // 中文长句需要更宽松的行高
             MaxWidth = 520,
         });
         header.Children.Add(text);
@@ -2667,6 +2674,7 @@ public sealed class InstancesPage : PageBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 21.7,   // 中文长句需要更宽松的行高
             MaxWidth = 620,
         });
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -2689,6 +2697,7 @@ public sealed class InstancesPage : PageBase
             FontSize = 10.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 16.3,   // 中文长句需要更宽松的行高
             MaxWidth = 660,
         });
         return stack;

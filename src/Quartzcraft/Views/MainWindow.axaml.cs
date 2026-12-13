@@ -1570,6 +1570,7 @@ public partial class MainWindow : Window
             FontSize = 11.5,
             FontWeight = FontWeight.SemiBold,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
             MaxLines = 3,
         });
 
@@ -1581,6 +1582,7 @@ public partial class MainWindow : Window
                 FontSize = 10.5,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 16.3,   // 中文长句需要更宽松的行高
                 MaxLines = 2,
             });
 

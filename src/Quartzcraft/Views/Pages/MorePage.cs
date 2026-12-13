@@ -42,6 +42,7 @@ public sealed class MorePage : PageBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 32.6,   // 中文长句需要更宽松的行高
             MaxWidth = 620,
         });
         root.Children.Add(head);
@@ -91,6 +92,7 @@ public sealed class MorePage : PageBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
             MaxWidth = 236,
             MinHeight = 34,
         });

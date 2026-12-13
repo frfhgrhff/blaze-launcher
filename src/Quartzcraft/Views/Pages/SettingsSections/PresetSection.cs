@@ -38,6 +38,7 @@ public static class PresetSection
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 23.2,   // 中文长句需要更宽松的行高
             MaxWidth = 460,
         });
         root.Children.Add(head);
@@ -152,6 +153,7 @@ public static class PresetSection
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,   // 中文长句需要更宽松的行高
             MaxWidth = 460,
         });
         grid.Children.Add(left);
@@ -191,6 +193,7 @@ public static class PresetSection
                 FontSize = 11,
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 19.4,   // 中文长句需要更宽松的行高
                 MaxWidth = 170,
             });
         grid.Children.Add(stack);

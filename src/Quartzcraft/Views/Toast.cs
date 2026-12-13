@@ -44,6 +44,7 @@ public static class Toast
         {
             Text = message,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             MaxWidth = 380,
             FontSize = 12.5,
             VerticalAlignment = VerticalAlignment.Center,

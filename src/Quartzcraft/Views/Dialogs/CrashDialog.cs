@@ -152,6 +152,7 @@ _analysis = analysis;
                 FontSize = 12.5,
                 FontWeight = FontWeight.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 19.4,   // 中文长句需要更宽松的行高
                 Foreground = Ui.Res("TextPrimaryBrush"),
             });
             head.Children.Add(new TextBlock
@@ -161,6 +162,7 @@ _analysis = analysis;
                     : "没有任何游戏输出可用于分析。请重试一次启动；如果仍然没有日志，检查实例目录是否被安全软件拦截写入。",
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 18.6,   // 中文长句需要更宽松的行高
                 Foreground = Ui.Res("TextSecondaryBrush"),
             });
             return Accent(head, "DangerBrush");
@@ -173,6 +175,7 @@ _analysis = analysis;
             Text = analysis.Basis,
             FontSize = 12.5,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextPrimaryBrush"),
         });
         head.Children.Add(new TextBlock
@@ -180,6 +183,7 @@ _analysis = analysis;
             Text = files + (analysis.CrashTime is { } t ? $" · 崩溃时间 {t:yyyy-MM-dd HH:mm:ss}" : ""),
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextMutedBrush"),
         });
         return Accent(head, "AccentBrush");
@@ -208,6 +212,7 @@ _analysis = analysis;
             FontSize = 14,
             FontWeight = FontWeight.SemiBold,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 21.7,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextPrimaryBrush"),
         };
         var tags = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Top };
@@ -226,6 +231,7 @@ _analysis = analysis;
             Text = finding.Cause,
             FontSize = 12.5,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextSecondaryBrush"),
         });
 
@@ -280,6 +286,7 @@ _analysis = analysis;
             FontSize = 11,
             FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextSecondaryBrush"),
             Margin = new Thickness(10, 1, 0, 0),
         };
@@ -316,6 +323,7 @@ _analysis = analysis;
             Text = advice.Text,
             FontSize = 12.5,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextSecondaryBrush"),
             Margin = new Thickness(10, 1, 8, 0),
         };
@@ -366,6 +374,7 @@ _analysis = analysis;
                 : $"退出码 {analysis.ExitCode}，但日志里没有匹配到已知的崩溃特征。",
             FontSize = 12.5,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextSecondaryBrush"),
         });
         panel.Children.Add(new TextBlock
@@ -373,6 +382,7 @@ _analysis = analysis;
             Text = "展开下面的原始日志，搜索第一条 “Exception” 或 “Caused by”；如果是刚加/换了模组，先禁用最近改动的那个再试。",
             FontSize = 11.5,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
             Foreground = Ui.Res("TextMutedBrush"),
         });
         return Accent(panel, "BorderBrushSoft");
@@ -393,6 +403,7 @@ _analysis = analysis;
                 FontFamily = new FontFamily("Cascadia Mono, Consolas, monospace"),
                 Foreground = Ui.Res("TextMutedBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 16.3,   // 中文长句需要更宽松的行高
                 Margin = new Thickness(8, 2, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             };

@@ -214,6 +214,7 @@ public sealed class AddAccountDialog : DialogBase
         FontSize = 11.5,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 17.8,   // 中文长句需要更宽松的行高
     };
 
     public static async Task<Account?> ShowAsync(Window owner, AppServices app)

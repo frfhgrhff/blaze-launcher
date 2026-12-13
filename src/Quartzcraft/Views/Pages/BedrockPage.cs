@@ -26,6 +26,7 @@ public sealed class BedrockPage : PageBase
         FontSize = 11.5,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 17.8,   // 中文长句需要更宽松的行高
     };
     private List<BedrockInstall> _installs = new();
     private bool _busy;
@@ -43,6 +44,7 @@ public sealed class BedrockPage : PageBase
             FontSize = 11.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 32.6,   // 中文长句需要更宽松的行高
             MaxWidth = 640,
         });
         head.Children.Add(title);
@@ -78,6 +80,7 @@ public sealed class BedrockPage : PageBase
             FontSize = 11,
             Foreground = Ui.Res("WarningBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 23.2,   // 中文长句需要更宽松的行高
             MaxWidth = 660,
         });
 
@@ -208,6 +211,7 @@ public sealed class BedrockPage : PageBase
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 23.2,   // 中文长句需要更宽松的行高
         });
         stack.Children.Add(head);
 
@@ -221,6 +225,7 @@ public sealed class BedrockPage : PageBase
                 FontSize = 11,
                 Foreground = Ui.Res("TextSecondaryBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 17,   // 中文长句需要更宽松的行高
             });
         }
 

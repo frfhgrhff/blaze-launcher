@@ -570,6 +570,7 @@ public sealed class ChunkEditorPage : PageBase
             FontWeight = FontWeight.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 24.8,   // 中文长句需要更宽松的行高
             TextAlignment = TextAlignment.Center,
         };
         panel.Children.Add(_emptyTitle);
@@ -581,6 +582,7 @@ public sealed class ChunkEditorPage : PageBase
             Foreground = Ui.Res("TextSecondaryBrush"),
             HorizontalAlignment = HorizontalAlignment.Center,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 18.6,   // 中文长句需要更宽松的行高
             TextAlignment = TextAlignment.Center,
         };
         panel.Children.Add(_emptySubtitle);

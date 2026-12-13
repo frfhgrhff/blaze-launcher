@@ -60,6 +60,7 @@ public sealed class ProjectionPage : PageBase
         FontSize = 10.5,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 16.3,   // 中文长句需要更宽松的行高
     };
 
     // ---- 编辑工具栏
@@ -240,6 +241,7 @@ public sealed class ProjectionPage : PageBase
             FontSize = 10.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 16.3,   // 中文长句需要更宽松的行高
         });
 
         var layerBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
@@ -268,6 +270,7 @@ public sealed class ProjectionPage : PageBase
             FontSize = 10.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 16.3,   // 中文长句需要更宽松的行高
         });
 
         _layerCard = new Border
@@ -296,6 +299,7 @@ public sealed class ProjectionPage : PageBase
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,   // 中文长句需要更宽松的行高
             Margin = new Thickness(2, 6, 0, 0),
         };
         side.Children.Add(_tip);

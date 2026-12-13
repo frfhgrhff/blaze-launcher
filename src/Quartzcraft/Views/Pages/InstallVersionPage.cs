@@ -69,6 +69,7 @@ public sealed class InstallVersionPage : PageBase
             FontSize = 12.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 32.6,   // 中文长句需要更宽松的行高
         });
         // 标题区包卡片：直接放壁纸上时副标题几乎读不清
         root.Children.Add(Ui.Card(head, "14"));
@@ -218,6 +219,7 @@ public sealed class InstallVersionPage : PageBase
                     FontSize = 11.5,
                     Foreground = Ui.Res("DangerBrush"),
                     TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 17.8,   // 中文长句需要更宽松的行高
                 });
             });
         }

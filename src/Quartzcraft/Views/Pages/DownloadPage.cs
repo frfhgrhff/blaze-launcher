@@ -63,6 +63,7 @@ public sealed class DownloadPage : PageBase
         FontSize = 11.5,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 17.8,   // 中文长句需要更宽松的行高
         Margin = new Thickness(0, 2, 0, 0),
     };
     private readonly List<McInstance> _instanceChoices = new();
@@ -1136,6 +1137,7 @@ public sealed class DownloadPage : PageBase
             FontSize = 12.5,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 19.4,   // 中文长句需要更宽松的行高
             Margin = new Thickness(4, 30, 4, 4),
         };
     }
@@ -1183,6 +1185,7 @@ public sealed class DownloadPage : PageBase
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 2,
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17.8,   // 中文长句需要更宽松的行高
         };
         texts.Children.Add(descBlock);
         texts.Children.Add(new TextBlock
@@ -1216,6 +1219,7 @@ public sealed class DownloadPage : PageBase
                 FontSize = 10.5,
                 Foreground = Ui.Res("WarningBrush"),
                 TextWrapping = TextWrapping.Wrap,
+                LineHeight = 16.3,   // 中文长句需要更宽松的行高
                 MaxWidth = 460,
                 VerticalAlignment = VerticalAlignment.Center,
             });

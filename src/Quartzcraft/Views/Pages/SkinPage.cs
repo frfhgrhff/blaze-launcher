@@ -27,6 +27,7 @@ public sealed class SkinPage : PageBase
         FontSize = 11.5,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 23.2,   // 中文长句需要更宽松的行高
         MaxWidth = 300,
     };
     private readonly WrapPanel _grid = new() { ItemWidth = double.NaN };
@@ -53,6 +54,7 @@ public sealed class SkinPage : PageBase
         FontSize = 11,
         Foreground = Ui.Res("TextMutedBrush"),
         TextWrapping = TextWrapping.Wrap,
+        LineHeight = 17,   // 中文长句需要更宽松的行高
         MaxWidth = 560,
     };
     private readonly ProgressBar _fetchBar = new()
@@ -238,6 +240,7 @@ public sealed class SkinPage : PageBase
             FontSize = 11,
             Foreground = Ui.Res("TextMutedBrush"),
             TextWrapping = TextWrapping.Wrap,
+            LineHeight = 17,   // 中文长句需要更宽松的行高
             Margin = new Thickness(0, 10, 8, 0),
         };
         DockPanel.SetDock(hint, Dock.Bottom);
