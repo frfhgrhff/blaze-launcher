@@ -69,13 +69,8 @@
                        RenderOptions.BitmapInterpolationMode="HighQuality"/>
               </Button>
             </StackPanel>
-
-            <!-- 底部固定区：安装版本 + 设置。
-                 这两项始终可见、不随滚动移动 —— 用户随时想装版本或改设置都能点到。 -->
+            <!-- 底部固定区：设置。安装版本已改为导航项，不再需要单独按钮。 -->
             <StackPanel DockPanel.Dock="Bottom" Spacing="2" Margin="0,8,0,0">
-              <Button Name="InstallVersionBtn" Classes="rail" Click="OnInstallVersionClick" ToolTip.Tip="安装新版本">
-                <qc:IconShape IconPath="{x:Static qc:Ico.Install}" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
-              </Button>
               <Button Name="SettingsBtn" Classes="rail" Click="OnSettingsClick" ToolTip.Tip="设置">
                 <qc:IconShape IconPath="{x:Static qc:Ico.Settings}" IconSize="16" IconBrush="{DynamicResource TextSecondaryBrush}"/>
               </Button>

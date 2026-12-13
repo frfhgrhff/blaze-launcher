@@ -206,9 +206,10 @@ public sealed class ModHealth
                 foreach (var meta in metas)
                 {
                     if (string.IsNullOrWhiteSpace(meta.McVersion)) continue;
-                    if (meta.McVersion.Contains(instanceMc!, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (instanceMc!.Contains(meta.McVersion, StringComparison.OrdinalIgnoreCase)) continue;
-
+                    // 用真正的约束匹配器，而不是 Contains 子串比较：
+                    // 真实约束有 >=1.21.10 / 1.21.x / >=1.21.11- <1.21.12- 等 6 种形式，
+                    // Contains 判不了，会导致游戏里跑得好好的模组被误报「版本不符」。
+                    if (VersionConstraint.Satisfies(meta.McVersion, instanceMc)) continue;
                     report.Issues.Add(new Issue(Severity.Warning, "版本不符", meta.Name, meta.FileName,
                         $"「{meta.Name}」标注支持 Minecraft {meta.McVersion}，而本实例是 {instanceMc}。",
                         "如果游戏启动后崩溃或行为异常，优先换一个对应版本。"));
@@ -395,13 +396,20 @@ public sealed class ModHealth
         return ids;
     }
 
+    /// <summary>
+    /// 读取 minecraft 依赖声明的**原始约束文本**（如 ">=1.21.11- <1.21.12-"）。
+    ///
+    /// 之前这里把约束「清洗」成第一个像版本号的东西（"1.21.11"），
+    /// 丢掉了 >= / < 这些比较符和区间上界。结果：
+    ///   · 区间约束退化成精确匹配 → 误报「版本不符」
+    ///   · 约束语义丢失后无法正确判断兼容性
+    /// 现在原样保留，交给 VersionConstraint 解析。
+    /// </summary>
     private static string? CleanVersionConstraint(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return null;
         var s = raw.Trim();
-        // 取出第一个像版本号的片段
-        var m = System.Text.RegularExpressions.Regex.Match(s, @"\d+\.\d+(\.\d+)?");
-        return m.Success ? m.Value : s;
+        return s.Length == 0 ? null : s;
     }
 
     /// <summary>

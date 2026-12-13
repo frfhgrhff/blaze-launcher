@@ -227,7 +227,12 @@ public sealed class ChunkEditorPage : PageBase
 
     private Control BuildRoot()
     {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("352,*") };
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("352,*"),
+            // 不写 RowDefinitions 时高度是「自动」，两列的 ScrollViewer 会撑破可视区
+            RowDefinitions = new RowDefinitions("*"),
+        };
 
         var side = new ScrollViewer
         {

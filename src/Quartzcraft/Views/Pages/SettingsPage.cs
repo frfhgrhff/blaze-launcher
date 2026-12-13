@@ -43,7 +43,13 @@ public sealed class SettingsPage : PageBase
 
     public SettingsPage(AppServices app, MainWindow shell) : base(app, shell)
     {
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("200,*") };
+        // 内容再长也不会被约束在可视区内，ScrollViewer 就滑不动了。
+        // 这是「设置页往下滑一段就滑不动」的根因。
+        var root = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("200,*"),
+            RowDefinitions = new RowDefinitions("*"),
+        };
         var left = new StackPanel { Spacing = 10, Margin = new Thickness(24, 8, 10, 20) };
         var title = new StackPanel { Spacing = 2 };
         title.Children.Add(new TextBlock { Text = "设置", FontSize = 21, FontWeight = FontWeight.SemiBold });
@@ -74,6 +80,7 @@ public sealed class SettingsPage : PageBase
         {
             Content = _content,
             Padding = new Thickness(6, 8, 28, 28),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
         Grid.SetColumn(_contentScroll, 1);

@@ -1515,7 +1515,11 @@ public sealed class InstancesPage : PageBase
     private Control DependencyPanel(McInstance instance)
     {
         var stack = new StackPanel { Spacing = 10 };
-        var defs = DependencyInstaller.RecommendedFor(instance);
+        // 只根据**模组实际声明**的缺失依赖来提示，不用内置推荐列表。
+        // 之前用 DependencyInstaller.RecommendedFor（一份固定的「常见前置」清单），
+        // 于是即使用户的模组根本不需要某个库，也会被提示「未安装」—— 这就是
+        // 「不必要的前置怎么还待在那」的来源。
+        var defs = DependencyInstaller.MissingFor(instance);
 
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         var titles = new StackPanel { Spacing = 2 };
@@ -1826,9 +1830,17 @@ public sealed class InstancesPage : PageBase
         };
     }
 
+    /// <summary>
+    /// 模组依赖图卡片。
+    ///
+    /// 设计目标（用户反馈「不够直观」后重做）：
+    ///   · 之前只平铺「A → B」的边列表，用户看完还是不知道「我装的 Sodium 到底要什么」
+    ///   · 现在按**每个模组一张小卡**列出它依赖谁，一眼对得上自己装过的东西
+    ///   · 同时保留「谁被最多人依赖」（核心前置）视图，用于判断哪些不能删
+    /// </summary>
     private Control ModGraphCard(ModGraph.Graph graph)
     {
-        var stack = new StackPanel { Spacing = 10 };
+        var stack = new StackPanel { Spacing = 12 };
 
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
         head.Children.Add(Ui.Icon(Ico.Link, 14, "AccentBrush"));
@@ -1860,11 +1872,95 @@ public sealed class InstancesPage : PageBase
             return Ui.Card(stack, "14");
         }
 
-        // ---- 核心前置 ----
-        var core = graph.CoreMods().ToList();
+        var nameOf = graph.Nodes.ToDictionary(n => n.Id, n => n.Name, StringComparer.OrdinalIgnoreCase);
+
+        // ================= 视图 1：每个模组依赖什么 =================
+        // 这是用户最想看的：「我装的 X 需要哪些前置」
+        var withDeps = graph.Nodes
+            .Where(n => n.DependsOn.Count > 0)
+            .OrderByDescending(n => n.DependsOn.Count)
+            .ThenBy(n => n.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+        if (withDeps.Count > 0)
+        {
+            stack.Children.Add(SectionLabel("每个模组需要什么", Ico.Package));
+
+            var rows = new StackPanel { Spacing = 5 };
+            foreach (var node in withDeps.Take(30))
+            {
+                var row = new Grid { ColumnDefinitions = new ColumnDefinitions("220,*") };
+
+                // 左边：模组名（带内嵌标记）
+                var left = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                left.Children.Add(new TextBlock
+                {
+                    Text = node.Name,
+                    FontSize = 11.5,
+                    FontWeight = FontWeight.Medium,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 210,
+                });
+                if (node.FromEmbedded)
+                    left.Children.Add(new TextBlock
+                    {
+                        Text = "内嵌于 " + (node.EmbeddedIn ?? "?"),
+                        FontSize = 9.5,
+                        Foreground = Ui.Res("TextMutedBrush"),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxWidth = 210,
+                    });
+                row.Children.Add(left);
+
+                // 右边：依赖的前置，每个一个 chip
+                var chips = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                foreach (var depId in node.DependsOn.Take(6))
+                {
+                    var depName = nameOf.TryGetValue(depId, out var dn) ? dn : depId;
+                    // 缺失的用红字，找得到的用普通色
+                    var exists = graph.Nodes.Any(n =>
+                        n.Id.Equals(depId, StringComparison.OrdinalIgnoreCase));
+                    chips.Children.Add(new Border
+                    {
+                        Classes = { "pill" },
+                        Margin = new Thickness(0, 0, 4, 2),
+                        Background = Ui.Res(exists ? "Panel2Brush" : "DangerBrushSofter"),
+                        Child = new TextBlock
+                        {
+                            Text = depName,
+                            FontSize = 10,
+                            Foreground = Ui.Res(exists ? "TextSecondaryBrush" : "DangerBrush"),
+                        },
+                    });
+                }
+                if (node.DependsOn.Count > 6)
+                    chips.Children.Add(new TextBlock
+                    {
+                        Text = $"+{node.DependsOn.Count - 6}",
+                        FontSize = 10,
+                        Foreground = Ui.Res("TextMutedBrush"),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                Grid.SetColumn(chips, 1);
+                row.Children.Add(chips);
+
+                rows.Children.Add(row);
+            }
+            if (withDeps.Count > 30)
+                rows.Children.Add(new TextBlock
+                {
+                    Text = $"…还有 {withDeps.Count - 30} 个模组有依赖",
+                    FontSize = 10.5,
+                    Foreground = Ui.Res("TextMutedBrush"),
+                });
+            stack.Children.Add(rows);
+        }
+
+        // ================= 视图 2：核心前置 =================
+        var core = graph.CoreMods(6).ToList();
         if (core.Count > 0)
         {
-            stack.Children.Add(SectionLabel("核心前置（被依赖最多）", Ico.Shield));
+            stack.Children.Add(SectionLabel("被依赖最多（这些不能删）", Ico.Shield));
             var wrap = new WrapPanel();
             foreach (var n in core)
             {
@@ -1875,25 +1971,24 @@ public sealed class InstancesPage : PageBase
                     Background = Ui.Res("AccentBrushSofter"),
                     Child = new TextBlock
                     {
-                        Text = $"{n.Name} × {n.DependedBy.Count}",
+                        Text = $"{n.Name}  ←  {n.DependedBy.Count} 个模组",
                         FontSize = 10.5,
                         Foreground = Ui.Res("AccentBrush"),
                     },
                 };
-                ToolTip.SetTip(badge, "被 " + string.Join("、", n.DependedBy.Take(6)) +
-                    (n.DependedBy.Count > 6 ? " 等" : "") + " 依赖");
+                ToolTip.SetTip(badge, "依赖它的模组：\n" +
+                    string.Join("\n", n.DependedBy.Take(10).Select(id => "· " + (nameOf.TryGetValue(id, out var x) ? x : id))));
                 wrap.Children.Add(badge);
             }
             stack.Children.Add(wrap);
         }
 
-        // ---- 缺失项 ----
+        // ================= 缺失项 =================
         if (graph.Missing.Count > 0)
         {
             stack.Children.Add(SectionLabel("声明了但找不到", Ico.Warn));
             var wrap = new WrapPanel();
             foreach (var id in graph.Missing.Take(20))
-            {
                 wrap.Children.Add(new Border
                 {
                     Classes = { "pill" },
@@ -1901,19 +1996,17 @@ public sealed class InstancesPage : PageBase
                     Background = Ui.Res("DangerBrushSofter"),
                     Child = new TextBlock { Text = id, FontSize = 10.5, Foreground = Ui.Res("DangerBrush") },
                 });
-            }
             stack.Children.Add(wrap);
         }
 
-        // ---- 孤岛模组 ----
-        var isolated = graph.Isolated().Take(8).ToList();
+        // ================= 孤立模组 =================
+        var isolated = graph.Isolated().Take(6).ToList();
         if (isolated.Count > 0)
         {
-            stack.Children.Add(SectionLabel("没有被依赖的模组", Ico.Info));
+            stack.Children.Add(SectionLabel("没有模组依赖它（独立功能，正常）", Ico.Info));
             var wrap = new WrapPanel();
             foreach (var n in isolated)
-            {
-                var badge = new Border
+                wrap.Children.Add(new Border
                 {
                     Classes = { "pill" },
                     Margin = new Thickness(0, 0, 6, 4),
@@ -1923,45 +2016,8 @@ public sealed class InstancesPage : PageBase
                         FontSize = 10.5,
                         Foreground = Ui.Res("TextSecondaryBrush"),
                     },
-                };
-                ToolTip.SetTip(badge, "没有其他模组依赖它。如果是独立功能（如优化、小地图），这是正常的。");
-                wrap.Children.Add(badge);
-            }
+                });
             stack.Children.Add(wrap);
-        }
-
-        // ---- 完整边列表（可折叠）
-        if (graph.Edges.Count > 0)
-        {
-            var detail = new StackPanel { Spacing = 4, IsVisible = false };
-            var nameOf = graph.Nodes.ToDictionary(n => n.Id, n => n.Name, StringComparer.OrdinalIgnoreCase);
-            foreach (var (from, to) in graph.Edges.Take(60))
-            {
-                var a = nameOf.TryGetValue(from, out var an) ? an : from;
-                var b = nameOf.TryGetValue(to, out var bn) ? bn : to;
-                detail.Children.Add(new TextBlock
-                {
-                    Text = $"  {a}  →  {b}",
-                    FontSize = 10.5,
-                    Foreground = Ui.Res("TextMutedBrush"),
-                });
-            }
-            if (graph.Edges.Count > 60)
-                detail.Children.Add(new TextBlock
-                {
-                    Text = $"  …还有 {graph.Edges.Count - 60} 条",
-                    FontSize = 10.5,
-                    Foreground = Ui.Res("TextMutedBrush"),
-                });
-
-            var toggle = Ui.Button($"展开全部 {graph.Edges.Count} 条依赖",
-                b =>
-                {
-                    detail.IsVisible = !detail.IsVisible;
-                    b.Content = detail.IsVisible ? "收起" : $"展开全部 {graph.Edges.Count} 条依赖";
-                }, icon: Ui.Icon(Ico.ChevronRight, 13));
-            stack.Children.Add(toggle);
-            stack.Children.Add(detail);
         }
 
         return Ui.Card(stack, "14");

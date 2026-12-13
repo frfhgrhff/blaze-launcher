@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
@@ -116,6 +117,140 @@ public sealed class DependencyInstaller
     public static string ModsDir(McInstance instance) => Path.Combine(instance.ContentRoot, "mods");
 
     /// <summary>本地是否已装过某个前置（按文件名标记匹配，含 .disabled）。</summary>
+    /// <summary>
+    /// 找出这个实例**实际缺少**的前置。
+    ///
+    /// 和 RecommendedFor 的区别（这是本次修复的核心）：
+    ///   · RecommendedFor 返回的是「这类加载器的常见前置」—— 一份固定清单，
+    ///     不管用户装了什么模组，都会把清单里没装的项目列为「未安装」。
+    ///     于是用户明明只装了几个不需要 Fabric API 的模组，也会被提示缺前置。
+    ///   · MissingFor 扫描 mods 目录里每个 jar 的 depends，只把**真的被声明、
+    ///     且确实缺失**的依赖返回。没被任何模组需要的库，不会出现在这里。
+    ///
+    /// 返回值仍然映射成 DependencyDef（这样能复用已有的「一键安装」按钮），
+    /// 但对不上已知清单的缺失项会生成一个临时 def，保证信息不丢。
+    /// </summary>
+    public static List<DependencyDef> MissingFor(McInstance instance)
+    {
+        var result = new List<DependencyDef>();
+        var dir = ModsDir(instance);
+        if (!Directory.Exists(dir)) return result;
+
+        // 收集已提供的 id（顶层模组 + 内嵌 jar）
+        var provided = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var jar in Directory.EnumerateFiles(dir, "*.jar*"))
+        {
+            var lower = Path.GetFileName(jar).ToLowerInvariant();
+            if (!lower.EndsWith(".jar") && !lower.EndsWith(".jar.disabled")) continue;
+
+            try
+            {
+                using var zip = ZipFile.OpenRead(jar);
+                var entry = zip.GetEntry("fabric.mod.json");
+                if (entry is not null)
+                {
+                    using var stream = entry.Open();
+                    using var doc = JsonDocument.Parse(stream);
+                    var id = doc.RootElement.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(id)) provided.Add(id);
+                }
+
+                // 内嵌 jar 也算已提供
+                foreach (var e in zip.Entries)
+                {
+                    if (!e.FullName.StartsWith("META-INF/jars/", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!e.FullName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) continue;
+                    try
+                    {
+                        using var inner = e.Open();
+                        using var buf = new MemoryStream();
+                        inner.CopyTo(buf);
+                        buf.Position = 0;
+                        using var iz = new ZipArchive(buf, ZipArchiveMode.Read);
+                        var me = iz.GetEntry("fabric.mod.json");
+                        if (me is null) continue;
+                        using var s2 = me.Open();
+                        using var d2 = JsonDocument.Parse(s2);
+                        var iid = d2.RootElement.TryGetProperty("id", out var ie) ? ie.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(iid)) provided.Add(iid);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        // 收集所有被声明但缺失的依赖 id
+        var missingIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var jar in Directory.EnumerateFiles(dir, "*.jar*"))
+        {
+            var lower = Path.GetFileName(jar).ToLowerInvariant();
+            if (!lower.EndsWith(".jar") && !lower.EndsWith(".jar.disabled")) continue;
+
+            try
+            {
+                using var zip = ZipFile.OpenRead(jar);
+                var entry = zip.GetEntry("fabric.mod.json");
+                if (entry is null) continue;
+
+                using var stream = entry.Open();
+                using var doc = JsonDocument.Parse(stream);
+                if (!doc.RootElement.TryGetProperty("depends", out var deps)) continue;
+                if (deps.ValueKind != JsonValueKind.Object) continue;
+
+                foreach (var p in deps.EnumerateObject())
+                {
+                    var id = p.Name;
+                    if (IsLoaderBuiltin(id)) continue;
+                    if (provided.Contains(id)) continue;
+                    // Fabric API 的子模块由 fabric-api 统一提供
+                    if (id.StartsWith("fabric-", StringComparison.OrdinalIgnoreCase)
+                        && id.Contains("-api-", StringComparison.OrdinalIgnoreCase)
+                        && provided.Contains("fabric-api")) continue;
+                    // 模糊匹配（有些模组写 fabric-api，实际 id 是 fabric）
+                    if (provided.Any(k => k.Contains(id, StringComparison.OrdinalIgnoreCase)
+                                          || id.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
+                    missingIds.Add(id);
+                }
+            }
+            catch { }
+        }
+
+        // 映射成 DependencyDef
+        foreach (var id in missingIds)
+        {
+            var known = KnownDependencies.FirstOrDefault(d =>
+                d.Slug.Equals(id, StringComparison.OrdinalIgnoreCase) ||
+                d.FileNameMarkers.Any(m => id.Contains(m, StringComparison.OrdinalIgnoreCase)));
+
+            if (known is not null)
+            {
+                if (!result.Any(r => r.Slug == known.Slug)) result.Add(known);
+            }
+            else
+            {
+                // 不在已知清单里：生成临时 def，至少把 id 显示出来
+                result.Add(new DependencyDef(
+                    id, id, "由已安装的模组声明为必需依赖",
+                    Array.Empty<string>(), new[] { id }));
+            }
+        }
+
+        return result;
+    }
+
+    private static bool IsLoaderBuiltin(string id) =>
+        id.Equals("minecraft", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("java", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("fabricloader", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("fabric-loader", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("fabric", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("quilt_loader", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("quilt-loader", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("quilt", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("forge", StringComparison.OrdinalIgnoreCase) ||
+        id.Equals("neoforge", StringComparison.OrdinalIgnoreCase);
+
     public static bool IsInstalled(McInstance instance, DependencyDef def)
     {
         var dir = ModsDir(instance);

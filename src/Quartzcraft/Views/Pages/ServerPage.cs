@@ -47,7 +47,12 @@ public sealed class ServerPage : PageBase
 
     public ServerPage(AppServices app, MainWindow shell) : base(app, shell)
     {
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("330,*") };
+        // 内容再长也不会被约束在可视区，滚动失效。
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("330,*"),
+            RowDefinitions = new RowDefinitions("*"),
+        };
         grid.Children.Add(BuildLeft());
         var scroll = new ScrollViewer
         {

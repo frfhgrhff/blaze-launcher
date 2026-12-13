@@ -432,6 +432,7 @@ public partial class MainWindow : Window
     {
         new(NavKey.Home, "首页", Ico.Home),
         new(NavKey.Instances, "实例库", Ico.Library),
+        new(NavKey.InstallVersion, "安装版本", Ico.Install),
         new(NavKey.Download, "资源下载", Ico.Download),
         new(NavKey.Tasks, "下载任务", Ico.TaskList),
         new(NavKey.Skin, "皮肤", Ico.Shirt),
@@ -717,7 +718,7 @@ public partial class MainWindow : Window
     public void Navigate(NavKey key, bool force)
     {
         if (_host is null) return;
-        if (key == NavKey.InstallVersion) return;
+        // InstallVersion 现在是真正的页面（安装/导入的分流页），不再提前返回
         if (!force && key == _current && _host.Content is not null) return;
 
         var previous = _host.Content as Control;
@@ -736,6 +737,7 @@ public partial class MainWindow : Window
         PageBase page = key switch
         {
             NavKey.Instances => new InstancesPage(_app, this),
+            NavKey.InstallVersion => new InstallVersionPage(_app, this),
             NavKey.Download => new DownloadPage(_app, this),
             NavKey.SeedMap => new SeedMapPage(_app, this),
             NavKey.ChunkEditor => new ChunkEditorPage(_app, this),
@@ -876,7 +878,7 @@ public partial class MainWindow : Window
         var startPage = NavKey.Home;
         if (!string.IsNullOrWhiteSpace(_app.Settings.LastPage)
             && Enum.TryParse<NavKey>(_app.Settings.LastPage, out var restored)
-            && restored != NavKey.InstallVersion)   // 动作按钮不是页面
+            )
         {
             startPage = restored;
         }
@@ -2076,7 +2078,7 @@ public partial class MainWindow : Window
     /// 既占了选中指示器的一格（导致圆圈套错位置），语义上也不算一个「页面」。
     /// 现在单独放在底部，点击后直接打开安装对话框。
     /// </summary>
-    internal void OnInstallVersionClick(object? sender, RoutedEventArgs e) => OnAddGame(sender, e);
+    internal void OnInstallVersionClick(object? sender, RoutedEventArgs e) => Navigate(NavKey.InstallVersion);
 
     /// <summary>侧边栏加号：直接安装 / 导入版本（版本粒度，可复制或引用原位置）。</summary>
     public async void OnAddGame(object? sender, RoutedEventArgs e)

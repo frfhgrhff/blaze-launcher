@@ -315,6 +315,13 @@ public sealed class ImportVersionDialog : DialogBase
     /// <summary>识别所选文件夹：游戏根目录（含 versions）/ versions 目录本身 / 具体版本文件夹。同时区分 .minecraft 与 Modrinth 两种格式。</summary>
     private async Task ScanFolderAsync(string dir)
     {
+        // 文件夹选择器返回的路径**末尾带斜杠**（如 D:\xxx\versions\1.21.11\）。
+        // Path.GetFileName() 对带尾斜杠的路径返回空串，导致拼出的 json 路径变成 "\.json"，
+        // 于是「直接选版本文件夹」永远识别失败 —— 而选上层 versions 目录时
+        // 走的是 EnumerateDirectories（不带尾斜杠），所以正常。
+        // 必须在入口处先规范化。
+        if (!string.IsNullOrWhiteSpace(dir))
+            dir = Path.TrimEndingDirectorySeparator(dir);
         _packPath = null;
         _importButton!.Content = "导入";
         _candidates.Clear();
