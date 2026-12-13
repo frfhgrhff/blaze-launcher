@@ -131,6 +131,11 @@ public static class ThemeInit
         }
 
         Set("AppBrush", Palettes.Ink, Palettes.Paper);
+
+        // 页面遮罩：深色主题 72% 不透明黑，浅色主题 78% 不透明白。
+        // 壁纸透出一部分保持氛围，同时把文字对比度稳定住。
+        r["PageVeilBrush"] = new ImmutableSolidColorBrush(
+            light ? Color.Parse("#C7FAFBFC") : Color.Parse("#B80C0F12"));
         Panel("PanelBrush", Palettes.InkPanel, Palettes.PaperPanel, 0.0);
         Panel("Panel2Brush", Palettes.InkPanel2, Palettes.PaperPanel2, 0.04);
         Panel("ElevatedBrush", Palettes.InkElevated, Palettes.PaperElevated, 0.08);

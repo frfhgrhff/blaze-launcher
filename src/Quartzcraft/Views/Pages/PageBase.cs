@@ -16,7 +16,11 @@ public abstract class PageBase : UserControl
     {
         App = app;
         Shell = shell;
-        Background = Brushes.Transparent;
+        // 页面底色：不能用 Transparent。
+        // 透明时所有文字直接压在壁纸上，壁纸深浅不一会让标题、说明几乎读不出来
+        // （安装页、模组页都踩过）。这里用一层很淡的遮罩：壁纸仍然可见，
+        // 但对比度稳定在可读范围。具体色值由主题提供（浅色主题用白色遮罩）。
+        Background = Ui.Res("PageVeilBrush");
         HorizontalAlignment = HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
     }
