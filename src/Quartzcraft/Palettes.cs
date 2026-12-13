@@ -136,6 +136,19 @@ public static class ThemeInit
         // 壁纸透出一部分保持氛围，同时把文字对比度稳定住。
         r["PageVeilBrush"] = new ImmutableSolidColorBrush(
             light ? Color.Parse("#C7FAFBFC") : Color.Parse("#B80C0F12"));
+
+        // 分隔线：比 BorderBrushSoft 更淡，用于「一行之间的细线」而不是区块边界。
+        // 之前代码里引用了 HairlineBrush 但没定义，Ui.Res 会回退成 Transparent —— 线直接看不见。
+        r["HairlineBrush"] = new ImmutableSolidColorBrush(
+            light ? Color.Parse("#E8ECEF") : Color.Parse("#1A1F25"));
+
+        // 危险色的极淡版本：用于「错误项」的底色（如缺失依赖的 chip）。
+        // 之前同样引用了没定义，底色是透明的。
+        r["DangerBrushSofter"] = new ImmutableSolidColorBrush(
+            light ? WithAlpha(ThemeService_Darken(Palettes.Danger, 0.18), 0.12)
+                  : WithAlpha(Palettes.Danger, 0.18));
+
+        // 强调色的极淡版本（AccentBrushSofter 已存在，这里确认为同一含义）
         Panel("PanelBrush", Palettes.InkPanel, Palettes.PaperPanel, 0.0);
         Panel("Panel2Brush", Palettes.InkPanel2, Palettes.PaperPanel2, 0.04);
         Panel("ElevatedBrush", Palettes.InkElevated, Palettes.PaperElevated, 0.08);
