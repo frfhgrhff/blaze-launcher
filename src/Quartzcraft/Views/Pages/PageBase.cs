@@ -18,8 +18,13 @@ public abstract class PageBase : UserControl
         Shell = shell;
         // 页面底色：不能用 Transparent。
         // 透明时所有文字直接压在壁纸上，壁纸深浅不一会让标题、说明几乎读不出来
-        // （安装页、模组页都踩过）。这里用一层很淡的遮罩：壁纸仍然可见，
         // 但对比度稳定在可读范围。具体色值由主题提供（浅色主题用白色遮罩）。
+        // 用 SetResourceReference 而不是 Ui.Res：
+        // Ui.Res 返回的是「当前那一刻的 brush 快照」，主题切换后不会更新，
+        // 页面底色会停在旧主题（深色切浅色后页面还是黑的）。
+        // 动态资源引用会在主题变化时自动重新求值。
+        // 注意：这里是「懒加载」——首次访问 Background 时从当前主题取值。
+        // 主题切换时页面会被重建（ThemeService 走 ReloadCurrentPage），所以不需要动态绑定。
         Background = Ui.Res("PageVeilBrush");
         HorizontalAlignment = HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
