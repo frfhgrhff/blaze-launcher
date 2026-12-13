@@ -2166,6 +2166,8 @@ public sealed class InstancesPage : PageBase
         // 模组体检：启动前先把「缺前置 / 重复 / 空 jar / 版本不符」摆出来。
         // 这些是崩溃日志里最难自查的几类问题，放在最上面比藏在列表里有用。
         var healthHost = new StackPanel { Spacing = 8 };
+        // 体检要扫所有 jar，先放骨架屏占位，避免这块空白一秒
+        healthHost.Children.Add(Ui.LoadingLine("正在检查模组…"));
         stack.Children.Add(healthHost);
         _ = Task.Run(async () =>
         {
@@ -2182,6 +2184,7 @@ public sealed class InstancesPage : PageBase
 
         // 依赖图：谁依赖谁、哪些是核心前置、哪些是孤岛
         var graphHost = new StackPanel { Spacing = 8 };
+        graphHost.Children.Add(Ui.LoadingLine("正在分析依赖…"));
         stack.Children.Add(graphHost);
         _ = Task.Run(async () =>
         {

@@ -223,4 +223,98 @@ public static class Ui
         if (string.IsNullOrEmpty(text)) return "";
         return text.Length <= max ? text : text[..Math.Max(0, max - 1)] + "…";
     }
+
+    // ---------------------------------------------------------------- 加载占位
+
+    /// <summary>
+    /// 骨架屏：一个带柔和脉动的占位块。
+    ///
+    /// 为什么需要它：
+    /// 之前页面在异步加载时是**完全空白**的，用户不知道是卡住了还是在加载。
+    /// 参考 Modrinth App 的做法 —— 用「即将出现的内容形状」占位，
+    /// 既说明「正在加载」，也避免内容突然跳出造成的跳动感。
+    ///
+    /// 动画用透明度呼吸（0.5 ↔ 1.0），比横扫式 shimmer 省 CPU，
+    /// 在虚拟机和低配机器上也不会掉帧。
+    /// </summary>
+    public static Control Skeleton(double width = 0, double height = 14, double radius = 6)
+    {
+        var block = new Border
+        {
+            Width = width > 0 ? width : double.NaN,
+            Height = height,
+            CornerRadius = new CornerRadius(radius),
+            Background = Res("Panel2Brush"),
+            Opacity = 0.55,
+            HorizontalAlignment = width > 0 ? HorizontalAlignment.Left : HorizontalAlignment.Stretch,
+        };
+
+        // 呼吸动画：无限循环，0.45 ↔ 0.85
+        var anim = new Avalonia.Animation.Animation
+        {
+            Duration = TimeSpan.FromMilliseconds(900),
+            IterationCount = Avalonia.Animation.IterationCount.Infinite,
+            PlaybackDirection = Avalonia.Animation.PlaybackDirection.Alternate,
+            Children =
+            {
+                new Avalonia.Animation.KeyFrame
+                {
+                    Cue = new Avalonia.Animation.Cue(0),
+                    Setters = { new Avalonia.Styling.Setter(Avalonia.Visual.OpacityProperty, 0.45) },
+                },
+                new Avalonia.Animation.KeyFrame
+                {
+                    Cue = new Avalonia.Animation.Cue(1),
+                    Setters = { new Avalonia.Styling.Setter(Avalonia.Visual.OpacityProperty, 0.85) },
+                },
+            },
+        };
+        _ = anim.RunAsync(block);
+        return block;
+    }
+
+    /// <summary>
+    /// 列表骨架屏：N 行「图标 + 两行文字」的占位，模拟真实列表项形状。
+    /// 加载完成前先用它占位，内容出现时布局不会跳。
+    /// </summary>
+    public static Control SkeletonList(int rows = 5)
+    {
+        var stack = new StackPanel { Spacing = 10 };
+        for (var i = 0; i < rows; i++)
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*") };
+
+            row.Children.Add(Skeleton(34, 34, 8));
+
+            var text = new StackPanel { Spacing = 6, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            // 每行宽度略有差异，看起来更像真实内容
+            text.Children.Add(Skeleton(160 + (i % 3) * 40, 12, 4));
+            text.Children.Add(Skeleton(100 + (i % 2) * 50, 10, 4));
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+
+            stack.Children.Add(row);
+        }
+        return stack;
+    }
+
+    /// <summary>加载中的一行提示（不占大块空间，用于局部刷新）。</summary>
+    public static Control LoadingLine(string text = "加载中…")
+    {
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Margin = new Thickness(0, 8),
+        };
+        row.Children.Add(Skeleton(14, 14, 7));
+        row.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 11.5,
+            Foreground = Res("TextMutedBrush"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return row;
+    }
 }
