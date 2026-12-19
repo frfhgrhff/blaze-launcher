@@ -1,0 +1,322 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Microsoft.Web.WebView2.Core;
+using Quartzcraft.Core;
+using Quartzcraft.Services;
+
+namespace Quartzcraft.WebShell;
+
+/// <summary>
+/// 新的主窗口：一个无边框 Avalonia Window，客户区里只放一个填满窗口的 WebView2。
+/// 所有界面（侧栏、页面、弹窗、动画）都由前端 HTML/CSS/JS 负责；
+/// C# 只通过 <see cref="WebBridge"/> 提供数据与操作。
+///
+/// 与旧界面的关系：旧的 MainWindow 原样保留（自检 / 截图 / 回退用），
+/// 默认启动走这个 Web 壳。设置环境变量 QC_LEGACY_UI=1 可回到旧界面。
+/// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001",
+    Justification = "WebBridge 在窗口 Closing 事件里统一 Dispose；Avalonia Window 本身不是 IDisposable。")]
+public sealed class WebShellWindow : Window
+{
+    private readonly AppServices _app;
+    private CoreWebView2Controller? _controller;
+    private CoreWebView2? _core;
+    private WebBridge? _bridge;
+    private DispatcherTimer? _boundsTimer;
+    private string? _webRoot;
+
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private const int WM_NCLBUTTONDOWN = 0xA1;
+    private const int HTCAPTION = 2;
+
+    public WebShellWindow(AppServices app)
+    {
+        _app = app;
+
+        Title = "Breeze Launcher";
+        Width = 1240;
+        Height = 780;
+        MinWidth = 980;
+        MinHeight = 640;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        SystemDecorations = SystemDecorations.None;
+        CanResize = true;
+        Background = new SolidColorBrush(Color.Parse("#F5F6F8"));
+        // 没设 Wallpaper：新界面不使用任何壁纸（纯色分层背景，浅色默认）。
+        try { Icon = new WindowIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "breeze.ico")); } catch { }
+
+        Opened += (_, _) => _ = InitAsync();
+        Closing += (_, _) => DisposeWebView();
+    }
+
+    private async Task InitAsync()
+    {
+        try
+        {
+            _webRoot = ResolveWebRoot();
+            if (_webRoot is null)
+            {
+                ShowFatal("找不到前端资源目录（WebUI）。请确认发布包里带了 WebUI 文件夹。");
+                return;
+            }
+
+            var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+            if (hwnd == IntPtr.Zero)
+            {
+                ShowFatal("无法取得窗口句柄，WebView 无法挂载。");
+                return;
+            }
+
+            var userData = System.IO.Path.Combine(Paths.DataDir, "WebView2");
+            Directory.CreateDirectory(userData);
+            Log.Info("WebShell", $"初始化 WebView2：前端目录 {_webRoot}，用户数据 {userData}");
+
+            Log.Info("WebShell", "hwnd=" + hwnd + " userData=" + userData);
+            var env = await CoreWebView2Environment.CreateAsync(null, userData, null);
+            Log.Info("WebShell", "WebView2 环境已创建，browser=" + env.BrowserVersionString);
+            try
+            {
+                _controller = await env.CreateCoreWebView2ControllerAsync(hwnd);
+            }
+            catch (Exception cex) when (IsProcessElevated())
+            {
+                // WebView2 的浏览器进程会按沙箱策略降权运行，无法把窗口挂到提权进程的 HWND 下
+                // （表现为 E_ACCESSDENIED）。普通用户启动时不会走这里；
+                // 如果启动器本身是「以管理员身份运行」的，就用 SAFER 降权重启自己。
+                Log.Warn("WebShell", "提权进程无法挂载 WebView2（" + cex.Message + "），改用普通权限重新启动界面");
+                if (Environment.GetEnvironmentVariable("QC_NO_RELAUNCH") != "1" && RelaunchDeElevated())
+                {
+                    Dispatcher.UIThread.Post(() => Close());
+                    return;
+                }
+                throw;
+            }
+            _core = _controller.CoreWebView2;
+
+            // 右键菜单与快捷键：前端自己实现上下文菜单，关掉 WebView 默认菜单
+            _core.Settings.AreDefaultContextMenusEnabled = false;
+            _core.Settings.IsStatusBarEnabled = false;
+            _core.Settings.IsWebMessageEnabled = true;
+            _core.Settings.AreDevToolsEnabled = true;
+            _core.Settings.IsZoomControlEnabled = false;
+            _core.Settings.IsSwipeNavigationEnabled = false;
+            _core.Settings.AreBrowserAcceleratorKeysEnabled = true;
+            _core.Settings.IsBuiltInErrorPageEnabled = true;
+
+            _core.SetVirtualHostNameToFolderMapping("breeze.local", _webRoot,
+                CoreWebView2HostResourceAccessKind.Allow);
+
+            _bridge = new WebBridge(_app, this);
+            _core.WebMessageReceived += OnWebMessageReceived;
+            _core.ProcessFailed += (_, e) =>
+            {
+                Log.Error("WebShell", "WebView 进程失败：" + e.ProcessFailedKind);
+            };
+            _core.NavigationCompleted += (_, e) =>
+            {
+                if (!e.IsSuccess) Log.Error("WebShell", "前端加载失败：" + e.WebErrorStatus);
+            };
+
+            SyncBounds();
+            _controller.IsVisible = true;
+
+            // 最大化/还原/DPI 变化都靠这个轻量轮询兜底：WebView 是原生子窗口，
+            // 必须显式同步它的像素矩形，不然窗口变大后右下角会留白。
+            _boundsTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            _boundsTimer.Tick += (_, _) => SyncBounds();
+            _boundsTimer.Start();
+
+            _core.Navigate("https://breeze.local/index.html");
+            Log.Info("WebShell", "前端已导航");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("WebShell", "WebView2 初始化失败：" + ex);
+            ShowFatal("WebView2 初始化失败：" + ex.Message + "\n\n请确认已安装 Microsoft Edge WebView2 Runtime。");
+        }
+    }
+
+    private static string? ResolveWebRoot()
+    {
+        var candidates = new[]
+        {
+            System.IO.Path.Combine(AppContext.BaseDirectory, "WebUI"),
+            System.IO.Path.Combine(AppContext.BaseDirectory, "..", "WebUI"),
+        };
+        foreach (var c in candidates)
+        {
+            var full = System.IO.Path.GetFullPath(c);
+            if (File.Exists(System.IO.Path.Combine(full, "index.html"))) return full;
+        }
+        return null;
+    }
+
+    private void SyncBounds()
+    {
+        if (_controller is null) return;
+        try
+        {
+            var scale = RenderScaling <= 0 ? 1 : RenderScaling;
+            var w = Math.Max(1, (int)Math.Round(ClientSize.Width * scale));
+            var h = Math.Max(1, (int)Math.Round(ClientSize.Height * scale));
+            var r = new System.Drawing.Rectangle(0, 0, w, h);
+            if (_controller.Bounds != r) _controller.Bounds = r;
+        }
+        catch { }
+    }
+
+    private void ShowFatal(string message)
+    {
+        // 兜底：前端加载不出来时至少让人看到原因（这是唯一一处非 Web 的内容）
+        var text = new TextBlock
+        {
+            Text = message,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 14,
+            Foreground = new SolidColorBrush(Color.Parse("#1F2937")),
+            Margin = new Thickness(32),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            MaxWidth = 620,
+        };
+        Content = text;
+    }
+
+    private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        string json;
+        try { json = e.TryGetWebMessageAsString(); }
+        catch { try { json = e.WebMessageAsJson; } catch { return; } }
+
+        if (string.IsNullOrWhiteSpace(json)) return;
+        // 所有来自前端的东西都走 invokeCSharpAction(JSON字符串) → 这里解析并分发。
+        _ = Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            try
+            {
+                if (_bridge is null) return;
+                var response = await _bridge.HandleAsync(json);
+                if (response is null) return;
+                // C# → JS：InvokeScript（ExecuteScriptAsync），把结果回传给前端的 Promise。
+                await InvokeScriptAsync(response);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("WebShell", "处理前端消息失败：" + ex.Message);
+            }
+        });
+    }
+
+    /// <summary>C# → JS 的 InvokeScript：执行一段脚本（ExecuteScriptAsync）。</summary>
+    public async Task InvokeScriptAsync(string script)
+    {
+        if (_core is null) return;
+        try { await _core.ExecuteScriptAsync(script); }
+        catch (Exception ex) { Log.Debug("WebShell", "InvokeScript 失败：" + ex.Message); }
+    }
+
+    /// <summary>把一条事件推给前端（C# → JS）。</summary>
+    public void PushEvent(string action, object? payload)
+    {
+        if (_core is null) return;
+        var payloadJson = System.Text.Json.JsonSerializer.Serialize(payload,
+            new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+        var script = "window.__breezeEvent && window.__breezeEvent(" +
+                     System.Text.Json.JsonSerializer.Serialize(action) + "," +
+                     System.Text.Json.JsonSerializer.Serialize(payloadJson) + ")";
+        _ = Dispatcher.UIThread.InvokeAsync(() => InvokeScriptAsync(script));
+    }
+
+    // ------------------------------------------------------------ 窗口操作（前端标题栏用）
+
+    public void DragWindow()
+    {
+        var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (hwnd == IntPtr.Zero) return;
+        ReleaseCapture();
+        SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+    }
+
+    public void ResizeWindow(string edge)
+    {
+        var hwnd = TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (hwnd == IntPtr.Zero) return;
+        var ht = edge switch
+        {
+            "n" => 12, "s" => 15, "w" => 10, "e" => 11,
+            "nw" => 13, "ne" => 14, "sw" => 16, "se" => 17,
+            _ => 0,
+        };
+        if (ht == 0) return;
+        ReleaseCapture();
+        SendMessage(hwnd, WM_NCLBUTTONDOWN, (IntPtr)ht, IntPtr.Zero);
+    }
+
+    public void ToggleMaximize()
+    {
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        DispatcherTimer.RunOnce(SyncBounds, TimeSpan.FromMilliseconds(120));
+        DispatcherTimer.RunOnce(SyncBounds, TimeSpan.FromMilliseconds(420));
+    }
+
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Interoperability", "CA1416", Justification = "WebView2 壳仅 Windows 使用；非 Windows 走旧界面。")]
+    private static bool IsProcessElevated()
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows()) return false;
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            var principal = new System.Security.Principal.WindowsPrincipal(identity);
+            return principal.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>用 Windows 自带的 SAFER 降权（runas /trustlevel:0x20000）重新启动自己。</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Interoperability", "CA1416", Justification = "仅 Windows 使用。")]
+    private static bool RelaunchDeElevated()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe)) return false;
+            var args = Environment.GetCommandLineArgs().Skip(1).Select(QuoteArg);
+            var psi = new System.Diagnostics.ProcessStartInfo("runas.exe",
+                "/trustlevel:0x20000 \"" + exe + "\"" + (args.Any() ? " " + string.Join(" ", args) : ""))
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+                WorkingDirectory = AppContext.BaseDirectory,
+            };
+            System.Diagnostics.Process.Start(psi);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("WebShell", "降权重启失败：" + ex.Message);
+            return false;
+        }
+    }
+
+    private static string QuoteArg(string a) => a.Contains(' ') ? "\"" + a.Replace("\"", "\\\"") + "\"" : a;
+    private void DisposeWebView()
+    {
+        try { _bridge?.Dispose(); } catch { }
+        try { _boundsTimer?.Stop(); } catch { }
+        try { _core?.Stop(); } catch { }
+        try { _controller?.Close(); } catch { }
+        _controller = null;
+        _core = null;
+    }
+}

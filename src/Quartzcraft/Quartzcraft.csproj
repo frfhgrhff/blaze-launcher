@@ -18,6 +18,8 @@
     <Content Include="Assets\demo\house.schem" CopyToOutputDirectory="PreserveNewest" />
     <!-- 种子地图用的 cubiomes 原生库，必须与 exe 同目录，否则 P/Invoke 找不到 -->
     <None Include="native\cubiomes.dll" CopyToOutputDirectory="PreserveNewest" Link="cubiomes.dll" />
+    <!-- WebView 前端：构建产物随程序一起发布（WebView2 用虚拟主机映射加载本地文件） -->
+    <Content Include="WebUI\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,6 +32,15 @@
     <PackageReference Include="Avalonia.Diagnostics" Version="$(AvaloniaVersion)" Condition="'$(Configuration)' == 'Debug'" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Tomlyn" Version="2.10.1" />
+  </ItemGroup>
+
+  <!-- WebView2：只引用 Core 程序集 + 原生 Loader（包里的 WinForms/WPF 程序集用不到，还会带来 WindowsBase 版本冲突警告） -->
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <Reference Include="Microsoft.Web.WebView2.Core">
+      <HintPath>$(NuGetPackageRoot)microsoft.web.webview2\1.0.3351.48\lib\net462\Microsoft.Web.WebView2.Core.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <None Include="$(NuGetPackageRoot)microsoft.web.webview2\1.0.3351.48\runtimes\win-x64\native\WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

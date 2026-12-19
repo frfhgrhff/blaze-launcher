@@ -1,0 +1,449 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Text.Json;
+using Quartzcraft.Core;
+using Quartzcraft.Models;
+using Quartzcraft.Services;
+using Quartzcraft.Services.World;
+
+namespace Quartzcraft.WebShell;
+
+/// <summary>种子地图、区块编辑相关 action。</summary>
+public sealed partial class WebBridge
+{
+    private readonly Dictionary<string, ChunkMap> _chunkMaps = new(StringComparer.OrdinalIgnoreCase);
+    private ChunkClipboard? _clipboard;
+
+    // ================================================================ 种子地图
+
+    /// <summary>
+    /// 结构类型表：type 与 cubiomes 的 StructureType 枚举一一对应，
+    /// 26 是 SeedMapNative 里专门用来表示要塞的合成类型。
+    /// 每个结构带一个 icon key，前端用同名的 SVG 图标画在地图上（不是色点）。
+    /// </summary>
+    private static readonly (int Type, string Name, string Icon, int Dim)[] Structures =
+    {
+        (1, "沙漠神殿", "desert_pyramid", 0),
+        (2, "丛林神庙", "jungle_temple", 0),
+        (3, "沼泽小屋", "swamp_hut", 0),
+        (4, "雪屋", "igloo", 0),
+        (5, "村庄", "village", 0),
+        (6, "海底废墟", "ocean_ruin", 0),
+        (7, "沉船", "shipwreck", 0),
+        (8, "海底神殿", "monument", 0),
+        (9, "林地府邸", "mansion", 0),
+        (10, "掠夺者前哨", "outpost", 0),
+        (11, "废弃传送门", "ruined_portal", 0),
+        (12, "废弃传送门", "ruined_portal", -1),
+        (13, "远古城市", "ancient_city", 0),
+        (14, "埋藏的宝藏", "treasure", 0),
+        (15, "废弃矿井", "mineshaft", 0),
+        (16, "沙漠水井", "desert_well", 0),
+        (17, "紫水晶洞", "geode", 0),
+        (18, "下界要塞", "fortress", -1),
+        (19, "堡垒遗迹", "bastion", -1),
+        (20, "末地城", "end_city", 1),
+        (21, "末地折跃门", "end_gateway", 1),
+        (22, "末地浮岛", "end_island", 1),
+        (23, "古迹废墟", "trail_ruins", 0),
+        (24, "试炼密室", "trial_chambers", 0),
+        (26, "要塞", "stronghold", 0),
+    };
+
+    private object SeedMapMeta() => new
+    {
+        available = SeedMapNative.Available,
+        error = SeedMapNative.Error,
+        versions = SeedMapNative.Versions.Select(v => new { mc = v.Mc, name = v.Name }).ToList(),
+        structures = Structures.Select(s => new { type = s.Type, name = s.Name, icon = s.Icon, dim = s.Dim }).ToList(),
+        defaultShown = SeedMapNative.DefaultShownStructures,
+        dims = new[]
+        {
+            new { id = 0, name = "主世界" },
+            new { id = -1, name = "下界" },
+            new { id = 1, name = "末地" },
+        },
+        scales = new[] { 1, 4, 16, 64, 256 },
+    };
+
+    private static int AlignDown(int value, int unit)
+    {
+        if (value >= 0) return value / unit * unit;
+        return -((-value + unit - 1) / unit) * unit;
+    }
+
+    private static ulong BlockedMaskFor(int spanBlocks)
+    {
+        // 大尺度下只找跨度大的结构，避免 256×256 格里塞进上千个点
+        int[] shown;
+        if (spanBlocks > 16384) shown = new[] { SeedMapNative.StrongholdType };
+        else if (spanBlocks > 4096) shown = new[] { 5, 9, 13, 20, SeedMapNative.StrongholdType };
+        else shown = SeedMapNative.DefaultShownStructures;
+
+        ulong mask = 0;
+        for (var t = 1; t < 32; t++)
+        {
+            if (Array.IndexOf(shown, t) >= 0) continue;
+            mask |= 1UL << t;
+        }
+        return mask;
+    }
+
+    private async Task<object?> SeedMapRenderAsync(JsonElement p)
+    {
+        var mc = Int(p, "mc", 0);
+        var seedText = Str(p, "seed", "0");
+        if (!long.TryParse(seedText, out var seed)) seed = seedText.GetHashCode();
+        var dim = Int(p, "dim", 0);
+        var scale = Math.Max(1, Int(p, "scale", 16));
+        var cells = Math.Clamp(Int(p, "cells", 256), 32, 512);
+        var centerX = Int(p, "centerX", 0);
+        var centerZ = Int(p, "centerZ", 0);
+        var large = Bool(p, "largeBiomes");
+        var showStructures = Bool(p, "showStructures", true);
+        var typeFilter = -1;
+        if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("types", out var typesEl) && typesEl.ValueKind == JsonValueKind.Array)
+        {
+            // types: null 表示「用默认集」；数组表示只显示这些类型（前端复选框）
+            var list = new List<int>();
+            foreach (var t in typesEl.EnumerateArray()) if (t.TryGetInt32(out var tv)) list.Add(tv);
+            if (list.Count == 0) showStructures = false;
+            else if (list.Count < 25)
+            {
+                ulong mask = 0;
+                for (var t = 1; t < 32; t++) if (!list.Contains(t)) mask |= 1UL << t;
+                typeFilter = unchecked((int)mask);
+            }
+        }
+
+        var span = cells * scale;
+        var left = AlignDown(centerX - span / 2, scale);
+        var top = AlignDown(centerZ - span / 2, scale);
+
+        return await Task.Run(() =>
+        {
+            var grid = SeedMapNative.GenerateBiomes(mc, seed, dim, scale, left, top, cells, cells, large);
+            if (grid is null)
+                return (object)new { ok = false, error = "当前版本 / 维度组合不受支持，换个版本试试" };
+
+            var palette = SeedMapNative.Colors;
+            var argb = new int[cells * cells];
+            for (var i = 0; i < grid.Length; i++)
+            {
+                var id = Math.Clamp(grid[i], 0, 255);
+                var o = id * 3;
+                argb[i] = unchecked((int)(0xFF000000u | ((uint)palette[o] << 16) | ((uint)palette[o + 1] << 8) | palette[o + 2]));
+            }
+            var png = PngWriter.Encode(argb, cells, cells);
+
+            List<object> structs = new();
+            (int X, int Z)? spawn = null;
+            if (showStructures)
+            {
+                var mask = typeFilter >= 0 ? unchecked((ulong)(uint)typeFilter) : BlockedMaskFor(span);
+                var hits = SeedMapNative.Structures(mc, seed, dim, left, top, span, span, mask, 4000);
+                structs = hits.Select(h => (object)new
+                {
+                    type = h.Type,
+                    x = h.X,
+                    z = h.Z,
+                }).ToList();
+            }
+            if (dim == 0) spawn = SeedMapNative.Spawn(mc, seed, large);
+
+            return (object)new
+            {
+                ok = true,
+                dataUrl = "data:image/png;base64," + Convert.ToBase64String(png),
+                left,
+                top,
+                span,
+                scale,
+                cells,
+                structures = structs,
+                spawn = spawn is { } sp ? new { x = sp.X, z = sp.Z } : null,
+            };
+        });
+    }
+
+    // ================================================================ 区块编辑
+
+    private ChunkMap RequireChunkMap(string instanceName, string worldFolder, int dim, out McInstance instance, out string worldPath)
+    {
+        instance = RequireInstance(instanceName);
+        var world = _app.Worlds.Scan(instance).FirstOrDefault(w => w.Folder == worldFolder || w.Name == worldFolder)
+                    ?? throw new InvalidOperationException("找不到存档：" + worldFolder);
+        worldPath = world.Path;
+        var regionDir = ChunkMap.DimRegionDir(world.Path, dim);
+        if (!Directory.Exists(regionDir))
+            throw new InvalidOperationException("这个维度还没有生成过（缺少 region 目录）");
+        var key = regionDir.ToLowerInvariant();
+        if (_chunkMaps.TryGetValue(key, out var map)) return map;
+        map = ChunkMap.Load(regionDir, world.Path);
+        _chunkMaps[key] = map;
+        return map;
+    }
+
+    private static object[] ChunkArray(ChunkMap map) => map.Chunks.Values.Select(c => (object)new
+    {
+        x = c.X,
+        z = c.Z,
+        color = unchecked((int)c.SurfaceArgb),
+        status = c.Status,
+        inhabited = c.InhabitedTime,
+        surface = c.SurfaceBlock,
+    }).ToArray();
+
+    private object ChunksPayload(ChunkMap map, string? note = null)
+    {
+        var list = map.Chunks.Values.ToList();
+
+        int minX = 0, maxX = 0, minZ = 0, maxZ = 0;
+        if (list.Count > 0)
+        {
+            minX = list.Min(c => c.X); maxX = list.Max(c => c.X);
+            minZ = list.Min(c => c.Z); maxZ = list.Max(c => c.Z);
+        }
+
+        return new
+        {
+            ok = true,
+            chunks = ChunkArray(map),
+            bounds = new { minX, maxX, minZ, maxZ },
+            count = list.Count,
+            canUndo = map.CanUndo,
+            undoDepth = map.UndoDepth,
+            note,
+        };
+    }
+
+    private async Task<object?> ChunkLoadAsync(JsonElement p)
+    {
+        await EnsureScanAsync();
+        var instanceName = Str(p, "instance");
+        var worldFolder = Str(p, "world");
+        var dim = Int(p, "dim", 0);
+        try
+        {
+            var map = await Task.Run(() => RequireChunkMap(instanceName, worldFolder, dim, out _, out _));
+            return ChunksPayload(map);
+        }
+        catch (Exception ex)
+        {
+            return new { ok = false, error = ex.Message, chunks = Array.Empty<object>(), count = 0 };
+        }
+    }
+
+    private async Task<object?> ChunkOpAsync(JsonElement p)
+    {
+        await EnsureScanAsync();
+        var instanceName = Str(p, "instance");
+        var worldFolder = Str(p, "world");
+        var dim = Int(p, "dim", 0);
+        var op = Str(p, "op").ToLowerInvariant();
+        var yMin = Int(p, "yMin", ChunkNbt.WorldMinY);
+        var yMax = Int(p, "yMax", ChunkNbt.WorldMaxY);
+
+        if (_app.Launch.IsRunning)
+            return new { ok = false, error = "游戏正在运行，先退出游戏再改存档" };
+
+        var chunks = new List<(int X, int Z)>();
+        if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("chunks", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var c in arr.EnumerateArray())
+            {
+                if (c.ValueKind == JsonValueKind.Array && c.GetArrayLength() >= 2 &&
+                    c[0].TryGetInt32(out var cx) && c[1].TryGetInt32(out var cz))
+                    chunks.Add((cx, cz));
+            }
+        }
+
+        try
+        {
+            var map = await Task.Run(() => RequireChunkMap(instanceName, worldFolder, dim, out _, out _));
+            var label = worldFolder;
+
+            switch (op)
+            {
+                case "copy":
+                {
+                    if (chunks.Count == 0) return new { ok = false, error = "先左键选中要复制的区块" };
+                    var clip = await Task.Run(() => map.CopyChunks(chunks, yMin, yMax, label));
+                    if (!clip.Ok) return new { ok = false, error = clip.Error ?? "复制失败" };
+                    _clipboard = clip;
+                    return new { ok = true, message = $"已复制 {clip.Count} 个区块（Y {clip.YMin}…{clip.YMax}）", clipboard = ChunkClipboardInfo() };
+                }
+                case "cut":
+                {
+                    if (chunks.Count == 0) return new { ok = false, error = "先左键选中要剪切的区块" };
+                    var clip = await Task.Run(() => map.CopyChunks(chunks, yMin, yMax, label));
+                    if (!clip.Ok) return new { ok = false, error = clip.Error ?? "复制失败，未删除任何区块" };
+                    _clipboard = clip;
+                    var res = await Task.Run(() => map.DeleteChunks(chunks));
+                    if (!res.Ok) return new { ok = false, error = res.Error ?? "剪切失败" };
+                    return new { ok = true, message = $"已剪切 {clip.Count} 个区块并写入存档", clipboard = ChunkClipboardInfo(), chunks = ChunkArray(map) };
+                }
+                case "paste":
+                {
+                    if (_clipboard is null || !_clipboard.Ok) return new { ok = false, error = "剪贴板是空的，先复制或剪切区块" };
+                    var tx = Int(p, "targetX", int.MinValue);
+                    var tz = Int(p, "targetZ", int.MinValue);
+                    if (tx == int.MinValue || tz == int.MinValue) return new { ok = false, error = "缺少粘贴目标坐标" };
+                    var res = await Task.Run(() => map.Paste(_clipboard, tx, tz));
+                    if (!res.Ok) return new { ok = false, error = res.Error ?? "粘贴失败" };
+                    return new { ok = true, message = $"已粘贴 {_clipboard.Count} 个区块到 ({tx}, {tz})", chunks = ChunkArray(map) };
+                }
+                case "regen":
+                {
+                    if (chunks.Count == 0) return new { ok = false, error = "先左键选中要重新生成的区块" };
+                    var res = await Task.Run(() => map.Regenerate(chunks, yMin, yMax));
+                    if (!res.Ok) return new { ok = false, error = res.Error ?? "重新生成失败" };
+                    var full = ChunkNbt.CoversFullHeight(yMin, yMax);
+                    return new { ok = true, message = full ? $"已移除 {res.Removed} 个区块，下次进游戏会按种子重新生成" : $"已清空 {chunks.Count} 个区块的 Y {yMin}…{yMax} 段", chunks = ChunkArray(map) };
+                }
+                case "air":
+                {
+                    if (chunks.Count == 0) return new { ok = false, error = "先左键选中要替换的区块" };
+                    // 替换为空气：保留区块本身，把方块 section 清成空气。
+                    // ChunkMap.Regenerate 在 Y 段不是整列时走的是 ClearSections；整列时它会把区块删掉，
+                    // 所以这里把上限收 1 格（-64..318 仍对齐到全部 24 个 section），保证走 ClearSections。
+                    var airMin = Math.Min(yMin, yMax);
+                    var airMax = Math.Max(yMin, yMax);
+                    if (ChunkNbt.CoversFullHeight(airMin, airMax)) airMax = ChunkNbt.WorldMaxY - 1;
+                    var res = await Task.Run(() => map.Regenerate(chunks, airMin, airMax));
+                    if (!res.Ok) return new { ok = false, error = res.Error ?? "替换为空气失败" };
+                    return new { ok = true, message = $"已把 {chunks.Count} 个区块的方块替换为空气（Y {airMin}…{airMax}）", chunks = ChunkArray(map) };
+                }
+                default:
+                    return new { ok = false, error = "未知的区块操作：" + op };
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("WebBridge", $"区块操作 {op} 失败：{ex.Message}");
+            return new { ok = false, error = ex.Message };
+        }
+    }
+
+    private async Task<object?> ChunkUndoAsync(JsonElement p)
+    {
+        var instanceName = Str(p, "instance");
+        var worldFolder = Str(p, "world");
+        var dim = Int(p, "dim", 0);
+        try
+        {
+            var map = await Task.Run(() => RequireChunkMap(instanceName, worldFolder, dim, out _, out _));
+            var had = map.CanUndo;
+            // ChunkMap.Undo()：成功返回 null，失败返回错误文案；之前把返回值当成功标志写反了
+            var msg = await Task.Run(() => map.Undo());
+            var ok = had && msg is null;
+            return new
+            {
+                ok,
+                message = ok ? "已撤销上一步" : (msg ?? "没有可撤销的操作"),
+                chunks = ChunkArray(map),
+                canUndo = map.CanUndo,
+                undoDepth = map.UndoDepth,
+            };
+        }
+        catch (Exception ex) { return new { ok = false, error = ex.Message }; }
+    }
+
+    private object? ChunkClipboardInfo()
+    {
+        if (_clipboard is null || !_clipboard.Ok) return null;
+        return new
+        {
+            count = _clipboard.Count,
+            sizeX = _clipboard.SizeX,
+            sizeZ = _clipboard.SizeZ,
+            yMin = _clipboard.YMin,
+            yMax = _clipboard.YMax,
+            fullHeight = _clipboard.FullHeight,
+            source = _clipboard.SourceLabel,
+            created = _clipboard.Created,
+        };
+    }
+
+}
+
+/// <summary>极简 PNG 编码器（RGBA，不依赖第三方库）：种子地图的群系网格用它变成 data URL。</summary>
+internal static class PngWriter
+{
+    private static readonly uint[] CrcTable = MakeTable();
+
+    private static uint[] MakeTable()
+    {
+        var table = new uint[256];
+        for (uint n = 0; n < 256; n++)
+        {
+            var c = n;
+            for (var k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[n] = c;
+        }
+        return table;
+    }
+
+    private static uint Crc(byte[] type, byte[] data)
+    {
+        var crc = 0xFFFFFFFFu;
+        foreach (var b in type) crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        foreach (var b in data) crc = CrcTable[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        return crc ^ 0xFFFFFFFFu;
+    }
+
+    private static void WriteBe(Stream s, uint v)
+    {
+        s.WriteByte((byte)(v >> 24)); s.WriteByte((byte)(v >> 16)); s.WriteByte((byte)(v >> 8)); s.WriteByte((byte)v);
+    }
+
+    private static void Chunk(Stream s, string type, byte[] data)
+    {
+        var t = Encoding.ASCII.GetBytes(type);
+        WriteBe(s, (uint)data.Length);
+        s.Write(t, 0, t.Length);
+        s.Write(data, 0, data.Length);
+        WriteBe(s, Crc(t, data));
+    }
+
+    public static byte[] Encode(int[] argb, int w, int h)
+    {
+        using var ms = new MemoryStream();
+        ms.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        var ihdr = new byte[13];
+        ihdr[0] = (byte)(w >> 24); ihdr[1] = (byte)(w >> 16); ihdr[2] = (byte)(w >> 8); ihdr[3] = (byte)w;
+        ihdr[4] = (byte)(h >> 24); ihdr[5] = (byte)(h >> 16); ihdr[6] = (byte)(h >> 8); ihdr[7] = (byte)h;
+        ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+        Chunk(ms, "IHDR", ihdr);
+
+        using var raw = new MemoryStream();
+        for (var y = 0; y < h; y++)
+        {
+            raw.WriteByte(0);
+            var row = y * w;
+            for (var x = 0; x < w; x++)
+            {
+                var c = argb[row + x];
+                raw.WriteByte((byte)((c >> 16) & 255));
+                raw.WriteByte((byte)((c >> 8) & 255));
+                raw.WriteByte((byte)(c & 255));
+                raw.WriteByte(255);
+            }
+        }
+
+        using var comp = new MemoryStream();
+        using (var z = new ZLibStream(comp, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            raw.Position = 0;
+            raw.CopyTo(z);
+        }
+        Chunk(ms, "IDAT", comp.ToArray());
+        Chunk(ms, "IEND", Array.Empty<byte>());
+        return ms.ToArray();
+    }
+}

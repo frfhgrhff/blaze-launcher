@@ -9,6 +9,7 @@ using Avalonia.Themes.Fluent;
 using Quartzcraft.Core;
 using Quartzcraft.Services;
 using Quartzcraft.Views;
+using Quartzcraft.WebShell;
 
 namespace Quartzcraft;
 
@@ -35,7 +36,7 @@ public partial class App : Application
     {
         // Fluent 主题必须排在自定义样式之前，否则 Fluent 的 Button.accent 会盖掉强调色。
         Styles.Insert(0, new FluentTheme());
-        RequestedThemeVariant = ThemeVariant.Dark;
+        RequestedThemeVariant = ThemeVariant.Light;   // 5.0 起默认浅色主题
         ThemeInit.Install(this);
 
         Log.SetupCrashHandler();
@@ -43,6 +44,14 @@ public partial class App : Application
 
         // 让静态的 UpdateChecker 能读到设置里的自定义更新源
         Quartzcraft.Services.UpdateChecker.CustomSource = () => Services.Settings.CustomUpdateSource;
+        // 5.0 起默认浅色主题：老版本的默认值是 dark，这里做一次性迁移。
+        // 之后用户在设置里选的浅色/深色/跟随系统都照常保存。
+        if (!Services.Settings.ThemeDefaultLight)
+        {
+            Services.Settings.Theme = "light";
+            Services.Settings.ThemeDefaultLight = true;
+            try { Services.Settings.Save(); } catch { }
+        }
         Services.Theme.Apply();
         Log.Info("App", $"Breeze Launcher 启动，数据目录：{Paths.DataDir}");
 
@@ -51,7 +60,17 @@ public partial class App : Application
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var window = new MainWindow(Services);
+            // 5.0：默认主窗口换成「Avalonia 壳 + WebView2」，界面由前端 HTML/CSS/JS 负责。
+            // 旧的 MainWindow 原样保留：自检 / 截图工具（--shots / --selftest）以及
+            // 设置 QC_LEGACY_UI=1 时仍然走旧界面，方便对照与回退。
+            var cliArgs = Environment.GetCommandLineArgs();
+            var legacy = Environment.GetEnvironmentVariable("QC_LEGACY_UI") == "1"
+                         || cliArgs.Contains("--shots") || cliArgs.Contains("--selftest") || cliArgs.Contains("--legacy-ui");
+            Window window;
+            if (!legacy && OperatingSystem.IsWindows())
+                window = new WebShellWindow(Services);
+            else
+                window = new MainWindow(Services);
             MainWindow = window;
             desktop.MainWindow = window;
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;

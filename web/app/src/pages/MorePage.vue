@@ -1,0 +1,94 @@
+<template>
+  <div class="page more">
+    <div class="head">
+      <div>
+        <div class="page-title">更多</div>
+        <div class="page-sub">常用工具入口</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div v-for="m in tools" :key="m.key" class="card tool" @click="navigate(m.key)">
+        <div class="tool-icon"><Icon :name="m.icon" :size="20" /></div>
+        <div class="grow">
+          <div class="tool-title">{{ m.title }}</div>
+          <div class="tiny muted">{{ m.desc }}</div>
+        </div>
+        <Icon name="chevron-right" :size="16" class="muted" />
+      </div>
+    </div>
+
+    <div class="card legacy">
+      <div class="section-title"><Icon name="info" :size="15" /> 其它模块（在旧版界面里打开，功能完整保留）</div>
+      <div class="tiny muted" style="margin-top: 6px; line-height: 1.75">
+        下面这些模块的界面还没有迁移到 WebView，但功能一个都没删——点一下会用旧的 Avalonia 界面单独打开对应页面。
+      </div>
+      <div class="legacy-list">
+        <button v-for="m in legacy" :key="m.page" class="legacy-item" @click="openLegacy(m)">
+          <span class="tool-icon" style="width: 32px; height: 32px; border-radius: 9px"><Icon :name="m.icon" :size="16" /></span>
+          <span class="grow" style="text-align: left">
+            <span class="legacy-name">{{ m.title }}</span>
+            <span class="tiny muted legacy-desc">{{ m.desc }}</span>
+          </span>
+          <Icon name="external" :size="14" class="muted" />
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import Icon from '../components/Icon.vue';
+import { invoke } from '../bridge';
+import { navigate, toast, type PageKey } from '../store';
+
+const tools: { key: PageKey; title: string; desc: string; icon: string }[] = [
+  { key: 'download', title: '资源下载', desc: 'Modrinth / CurseForge 搜索并安装模组、整合包、资源包、光影', icon: 'download' },
+  { key: 'tasks', title: '下载任务', desc: '查看正在下载的文件类型、速度与进度', icon: 'tasks' },
+  { key: 'seedmap', title: '种子地图', desc: '按种子预览群系与结构；每个结构有图标，可按三个维度筛选', icon: 'map' },
+  { key: 'chunk', title: '区块编辑', desc: '查看 / 重新生成 / 替换为空气 / 复制 / 剪切 / 粘贴真实区块', icon: 'layers' },
+  { key: 'projection', title: '投影蓝图库', desc: '从 MCS 蓝图站拉取，按实例版本筛选，不显示高于实例版本的投影', icon: 'cube' },
+  { key: 'install', title: '安装版本', desc: '下载新版本或导入已有版本', icon: 'plus' },
+  { key: 'instances', title: '实例库', desc: '管理实例、世界、模组与服务器', icon: 'library' },
+  { key: 'settings', title: '设置', desc: '主题、强调色、下载、账号与密钥', icon: 'settings' },
+];
+
+// 旧版界面里已有、尚未迁到 WebView 的模块：通过 app.openLegacy 用旧界面单独打开（后端和页面都原样保留）
+const legacy: { page: string; title: string; desc: string; icon: string }[] = [
+  { page: 'home', title: '旧版完整界面', desc: '打开旧版 Avalonia 界面（首页），所有旧功能都在那里', icon: 'home' },
+  { page: 'skin', title: '皮肤', desc: '换肤、皮肤库、披风', icon: 'palette' },
+  { page: 'server', title: '服务器', desc: '本地服务器的新建、启动、停止、属性与 RCON', icon: 'server' },
+  { page: 'link', title: '联机', desc: '局域网联机 / 好友房间', icon: 'link' },
+  { page: 'bot', title: '假人 BOT', desc: '服务器里的挂机假人', icon: 'users' },
+  { page: 'editor', title: '文件编辑器', desc: '带语法高亮的配置文件 / 脚本编辑器', icon: 'terminal' },
+  { page: 'assistant', title: 'Breeze 助手', desc: 'AI 助手页面', icon: 'sparkles' },
+  { page: 'bedrock', title: '基岩版', desc: '本机 Minecraft for Windows 检测与基岩版模式', icon: 'box' },
+  { page: 'netease', title: '网易服务器', desc: '网易（Java / 基岩）服务器条目', icon: 'globe' },
+];
+
+async function openLegacy(m: { page: string; title: string }) {
+  try {
+    const res = await invoke<any>('app.openLegacy', { page: m.page });
+    if (res?.ok) toast('已用旧版界面打开「' + m.title + '」', 'ok');
+    else toast(res?.error || '打开失败', 'error');
+  } catch (e: any) { toast(e.message, 'error'); }
+}
+</script>
+
+<style scoped>
+.head { margin-bottom: 16px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.tool { display: flex; align-items: center; gap: 12px; padding: 14px 16px; cursor: pointer; transition: box-shadow var(--dur) var(--ease), transform var(--dur-fast) var(--ease); }
+.tool:hover { box-shadow: var(--shadow-2); }
+.tool:active { transform: scale(0.995); }
+.tool-icon { width: 38px; height: 38px; border-radius: 11px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none; }
+.tool-title { font-size: 13.5px; font-weight: 600; }
+.legacy { margin-top: 16px; padding: 14px 18px; }
+.mono { font-family: var(--mono); font-size: 11.5px; background: var(--surface-3); padding: 1px 5px; border-radius: 5px; }
+.legacy-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin-top: 10px; }
+.legacy-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); color: var(--text); cursor: pointer; font: inherit; transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
+.legacy-item:hover { background: var(--surface-3); border-color: var(--border-strong); }
+.legacy-item:active { transform: scale(0.99); }
+.legacy-name { display: block; font-size: 12.5px; font-weight: 600; }
+.legacy-desc { display: block; line-height: 1.45; }
+</style>

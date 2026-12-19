@@ -11,7 +11,9 @@ namespace Quartzcraft.Models;
 public sealed class Settings
 {
     // 界面
-    public string Theme { get; set; } = "dark";              // dark / light / system
+    public string Theme { get; set; } = "light";             // dark / light / system（5.0 起默认浅色）
+    /// <summary>5.0 迁移标记：老版本的默认 Theme 是 dark，升级后第一次启动强制切浅色一次。</summary>
+    public bool ThemeDefaultLight { get; set; }
     /// <summary>java / bedrock：两套模式相互独立，切换后隐藏不可用的模块。</summary>
     public string Edition { get; set; } = "java";
     public string AccentColor { get; set; } = "#6BA8F5";

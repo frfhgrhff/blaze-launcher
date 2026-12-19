@@ -10,6 +10,23 @@
 
 ---
 
+## 5.0 界面重构（Avalonia 壳 + WebView2）
+
+从 5.0 开始，Windows 上的主界面改为 **Avalonia 窗口 + 一个填满窗口的 WebView2**，界面由 `web/app/`（Vue 3 + Vite + TypeScript）构建后输出到 `src/Quartzcraft/WebUI/` 并随程序发布。
+
+- 壳只负责窗口（无边框拖动 / 缩放、最小化 / 最大化 / 关闭）、WebView2 初始化与消息桥接：
+  - C# → JS：`InvokeScriptAsync`（`window.__breezeEvent` / `window.__breezeResolve`）
+  - JS → C#：`invokeCSharpAction(JSON字符串)`，格式 `{ "id": "...", "action": "...", "payload": { ... } }`，由 `WebMessageReceived` 解析并分发
+- 桥接代码在 `src/Quartzcraft/WebShell/`（`WebShellWindow.cs`、`WebBridge*.cs`、`CurseForgeFast.cs`）。原有 C# 后端类与方法保持不动，只加桥接层。
+- 新界面覆盖：首页（当前实例 / 存档一键进入 / servers.dat 服务器 / 最近实例）、实例库、安装版本、资源搜索（Modrinth / CurseForge 快速通道）、下载任务（文件级进度：JAR / JSON / 依赖库 / 资源……）、种子地图（结构图标、三档维度筛选）、区块编辑（左键选中 / 右键菜单：重新生成、替换为空气、复制、剪切、粘贴、撤销；真实写 `region/*.mca`，写前备份）、投影蓝图库（来自 mcschematic.top，按实例版本过滤）、设置、更多。
+- 皮肤 / 服务器 / 联机 / 假人 BOT / 文件编辑器 / Breeze 助手 / 基岩版 / 网易：仍在旧版 Avalonia 界面里，入口在「更多 → 其它模块」，点击会在旧界面中打开对应页面（功能保留）。
+- 旧界面原样保留：`--legacy-ui`（或 `QC_LEGACY_UI=1`）启动旧界面；`--shots`、`--selftest` 也仍走旧界面。
+- 以管理员身份运行时 WebView2 无法挂载到提权窗口，程序会自动改用普通权限（`runas /trustlevel:0x20000`）重新启动自己。
+- 需要系统安装 **WebView2 Runtime**（Win11 自带；Win10 可从微软官网装 Evergreen Runtime）。非 Windows 平台仍走旧界面。
+- 前端构建：`cd web/app && npm install && npm run build`（输出到 `src/Quartzcraft/WebUI/`）。
+
+---
+
 ## 快速开始
 
 ```bash

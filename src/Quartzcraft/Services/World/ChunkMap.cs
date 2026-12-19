@@ -20,7 +20,7 @@ namespace Quartzcraft.Services.World;
 /// </summary>
 public sealed class ChunkMap
 {
-    private const string CacheMagic = "QCC1";
+    private const string CacheMagic = "QCC2";
 
     /// <summary>一次复制最多读进内存的原始 NBT 字节数，防止误选超大区域把内存吃光。</summary>
     private const long MaxClipboardBytes = 512L * 1024 * 1024;

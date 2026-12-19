@@ -128,15 +128,19 @@ public sealed class ChunkSnapshot
             }
         }
 
-        // 高度图缺失或那段全是空气：从最高 section 往下找
+        // 高度图缺失、数值不可信或那段全是空气：从最高的 section 顶逐格往下扫。
+        // 以前只看最高 section 的 5 格 —— 超平坦世界 / 方块都在地板附近时永远落空，
+        // 整张地图会变成默认灰。
         var top = int.MinValue;
+        var bottom = int.MaxValue;
         foreach (var sectionY in sections.Keys)
         {
             if (sectionY > top) top = sectionY;
+            if (sectionY < bottom) bottom = sectionY;
         }
         if (top == int.MinValue) return (null, 0);
 
-        for (var y = (top << 4) + 15; y >= (top << 4) - 4; y--)
+        for (var y = (top << 4) + 15; y >= bottom << 4; y--)
         {
             var block = BlockAt(sections, x, y, z);
             if (block is null || IsAir(block)) continue;
