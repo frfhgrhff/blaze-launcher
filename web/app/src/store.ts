@@ -3,7 +3,8 @@ import { invoke } from './bridge';
 
 export type PageKey =
   | 'home' | 'instances' | 'install' | 'download' | 'tasks'
-  | 'seedmap' | 'chunk' | 'projection' | 'settings' | 'more';
+  | 'seedmap' | 'chunk' | 'projection' | 'settings' | 'more'
+  | 'skin' | 'link' | 'bedrock' | 'netease';
 
 export interface ToastItem { id: number; text: string; kind: 'info' | 'ok' | 'warn' | 'error'; }
 

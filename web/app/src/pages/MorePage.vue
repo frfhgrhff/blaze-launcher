@@ -51,19 +51,19 @@ const tools: { key: PageKey; title: string; desc: string; icon: string }[] = [
   { key: 'install', title: '安装版本', desc: '下载新版本或导入已有版本', icon: 'plus' },
   { key: 'instances', title: '实例库', desc: '管理实例、世界、模组与服务器', icon: 'library' },
   { key: 'settings', title: '设置', desc: '主题、强调色、下载、账号与密钥', icon: 'settings' },
+  { key: 'skin', title: '皮肤', desc: '内置 / 本地皮肤列表，导入 PNG，切换离线皮肤', icon: 'palette' },
+  { key: 'netease', title: '网易服务器', desc: '记录常用服务器地址；Java 实例直连启动，基岩版唤起', icon: 'server' },
+  { key: 'link', title: '联机', desc: 'Terracotta 局域网联机：启动组件、创建房间、输入房间码加入', icon: 'link' },
+  { key: 'bedrock', title: '基岩版', desc: '检测本机 Minecraft for Windows、存档目录与启动', icon: 'box' },
 ];
 
 // 旧版界面里已有、尚未迁到 WebView 的模块：通过 app.openLegacy 用旧界面单独打开（后端和页面都原样保留）
 const legacy: { page: string; title: string; desc: string; icon: string }[] = [
   { page: 'home', title: '旧版完整界面', desc: '打开旧版 Avalonia 界面（首页），所有旧功能都在那里', icon: 'home' },
-  { page: 'skin', title: '皮肤', desc: '换肤、皮肤库、披风', icon: 'palette' },
   { page: 'server', title: '服务器', desc: '本地服务器的新建、启动、停止、属性与 RCON', icon: 'server' },
-  { page: 'link', title: '联机', desc: '局域网联机 / 好友房间', icon: 'link' },
   { page: 'bot', title: '假人 BOT', desc: '服务器里的挂机假人', icon: 'users' },
   { page: 'editor', title: '文件编辑器', desc: '带语法高亮的配置文件 / 脚本编辑器', icon: 'terminal' },
   { page: 'assistant', title: 'Breeze 助手', desc: 'AI 助手页面', icon: 'sparkles' },
-  { page: 'bedrock', title: '基岩版', desc: '本机 Minecraft for Windows 检测与基岩版模式', icon: 'box' },
-  { page: 'netease', title: '网易服务器', desc: '网易（Java / 基岩）服务器条目', icon: 'globe' },
 ];
 
 async function openLegacy(m: { page: string; title: string }) {

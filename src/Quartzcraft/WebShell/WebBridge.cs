@@ -123,6 +123,20 @@ public sealed partial class WebBridge : IDisposable
             ["projection.load"] = async p => await ProjectionLoadAsync(p),
             ["projection.files"] = async p => ProjectionFiles(p),
             ["projection.textures"] = async p => await ProjectionTexturesAsync(p),
+            // 其它模块：网易服务器 / 基岩版 / 皮肤 / 联机
+            ["netease.list"] = async _ => NetEaseList(),
+            ["netease.add"] = async p => NetEaseAdd(p),
+            ["netease.remove"] = async p => NetEaseRemove(p),
+            ["netease.launch"] = async p => await NetEaseLaunchAsync(p),
+            ["bedrock.list"] = async _ => await BedrockListAsync(),
+            ["bedrock.launch"] = async p => await BedrockLaunchAsync(p),
+            ["skin.list"] = async _ => SkinList(),
+            ["skin.preview"] = async p => SkinPreview(p),
+            ["skin.set"] = async p => SkinSet(p),
+            ["skin.reset"] = async _ => SkinReset(),
+            ["skin.import"] = async _ => await SkinImportAsync(),
+            ["link.status"] = async _ => await LinkStatusAsync(),
+            ["link.action"] = async p => await LinkActionAsync(p),
         };
     }
 

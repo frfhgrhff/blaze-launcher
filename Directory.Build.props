@@ -11,8 +11,8 @@
     <NeutralLanguage>zh-Hans</NeutralLanguage>
     <Product>Breeze Launcher</Product>
     <Company>Breeze Launcher</Company>
-    <Version>5.0.2</Version>
-    <AssemblyVersion>5.0.2.0</AssemblyVersion>
-    <FileVersion>5.0.2.0</FileVersion>
+    <Version>5.0.3</Version>
+    <AssemblyVersion>5.0.3.0</AssemblyVersion>
+    <FileVersion>5.0.3.0</FileVersion>
   </PropertyGroup>
 </Project>
