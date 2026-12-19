@@ -10,6 +10,7 @@ using Quartzcraft.Core;
 using Quartzcraft.Models;
 using Quartzcraft.Services;
 using Quartzcraft.Services.World;
+using Quartzcraft.Services.Projection;
 
 namespace Quartzcraft.WebShell;
 
@@ -168,6 +169,31 @@ public sealed partial class WebBridge
             // 3D 示意地形用的高度网格（按群系估算，非真实 NBT 高度）：每个格子一个字节，单位是方块
             var heights = new byte[grid.Length];
             for (var i = 0; i < grid.Length; i++) heights[i] = EstimateHeight(grid[i], dim);
+            // 按群系逐格取高度会形成方块状断崖：做两遍 3x3 均值平滑，让 3D 起伏自然一些（仍是示意高度）
+            if (dim == 0)
+            {
+                for (var pass = 0; pass < 2; pass++)
+                {
+                    var sm = new byte[heights.Length];
+                    for (var z = 0; z < cells; z++)
+                    {
+                        for (var x = 0; x < cells; x++)
+                        {
+                            int sum = 0, cnt = 0;
+                            for (var dz = -1; dz <= 1; dz++)
+                            for (var dx = -1; dx <= 1; dx++)
+                            {
+                                var nx = x + dx; var nz = z + dz;
+                                if (nx < 0 || nz < 0 || nx >= cells || nz >= cells) continue;
+                                var w = dx == 0 && dz == 0 ? 2 : 1;
+                                sum += heights[nz * cells + nx] * w; cnt += w;
+                            }
+                            sm[z * cells + x] = (byte)(sum / Math.Max(1, cnt));
+                        }
+                    }
+                    heights = sm;
+                }
+            }
 
             List<object> structs = new();
             (int X, int Z)? spawn = null;
@@ -202,18 +228,61 @@ public sealed partial class WebBridge
 
     // ================================================================ 区块编辑
 
+    // 直接导入的存档（不要求属于任何已安装的实例 / 版本），folder 形如 "import:0" → 存档根目录绝对路径
+    private readonly Dictionary<string, string> _importedWorlds = new(StringComparer.OrdinalIgnoreCase);
+
+    private async Task<object?> ChunkImportAsync(JsonElement p)
+    {
+        try
+        {
+            // 有 path 参数就直接用它（拖放 / 脚本导入）；否则弹出文件夹选择框
+            var path = Str(p, "path");
+            if (string.IsNullOrWhiteSpace(path))
+                path = await Quartzcraft.Core.FilePicker.PickFolderAsync(_window, "选择存档文件夹（里面要有 level.dat）");
+            if (string.IsNullOrWhiteSpace(path)) return new { ok = false, cancelled = true };
+            path = Path.GetFullPath(path.TrimEnd('\\', '/'));
+            if (!File.Exists(Path.Combine(path, "level.dat")))
+                return new { ok = false, error = "这个文件夹里没有 level.dat，不是 Minecraft 存档（请选到具体存档文件夹，例如 saves\\新的世界）" };
+            if (!Directory.Exists(Path.Combine(path, "region")) && !Directory.Exists(Path.Combine(path, "DIM-1")) && !Directory.Exists(Path.Combine(path, "DIM1")))
+                return new { ok = false, error = "存档里没有 region 目录，可能不是 Java 版存档" };
+            var existing = _importedWorlds.FirstOrDefault(kv => string.Equals(kv.Value, path, StringComparison.OrdinalIgnoreCase)).Key;
+            string folder;
+            if (existing is not null) folder = existing;
+            else { folder = "import:" + _importedWorlds.Count; _importedWorlds[folder] = path; }
+            Log.Info("ChunkEdit", $"已导入存档：{path}");
+            return new { ok = true, folder, name = Path.GetFileName(path), path, worlds = ImportedWorldsInfo() };
+        }
+        catch (Exception ex) { return new { ok = false, error = ex.Message }; }
+    }
+
+    private object[] ImportedWorldsInfo() => _importedWorlds.Select(kv => (object)new
+    {
+        folder = kv.Key,
+        name = Path.GetFileName(kv.Value.TrimEnd('\\', '/')),
+        path = kv.Value,
+    }).ToArray();
+
     private ChunkMap RequireChunkMap(string instanceName, string worldFolder, int dim, out McInstance instance, out string worldPath)
     {
-        instance = RequireInstance(instanceName);
-        var world = _app.Worlds.Scan(instance).FirstOrDefault(w => w.Folder == worldFolder || w.Name == worldFolder)
-                    ?? throw new InvalidOperationException("找不到存档：" + worldFolder);
-        worldPath = world.Path;
-        var regionDir = ChunkMap.DimRegionDir(world.Path, dim);
+        if (!string.IsNullOrEmpty(worldFolder) && _importedWorlds.TryGetValue(worldFolder, out var importedPath))
+        {
+            // 导入的存档：直接按目录打开，不去找实例 / 版本，也不要求「已安装」
+            instance = null!;
+            worldPath = importedPath;
+        }
+        else
+        {
+            instance = RequireInstance(instanceName);
+            var world = _app.Worlds.Scan(instance).FirstOrDefault(w => w.Folder == worldFolder || w.Name == worldFolder)
+                        ?? throw new InvalidOperationException("找不到存档：" + worldFolder);
+            worldPath = world.Path;
+        }
+        var regionDir = ChunkMap.DimRegionDir(worldPath, dim);
         if (!Directory.Exists(regionDir))
             throw new InvalidOperationException("这个维度还没有生成过（缺少 region 目录）");
         var key = regionDir.ToLowerInvariant();
         if (_chunkMaps.TryGetValue(key, out var map)) return map;
-        map = ChunkMap.Load(regionDir, world.Path);
+        map = ChunkMap.Load(regionDir, worldPath);
         _chunkMaps[key] = map;
         return map;
     }
@@ -399,6 +468,52 @@ public sealed partial class WebBridge
         };
     }
 
+
+    /// <summary>种子地图 3D 漫游用的官方方块贴图（草方块 / 石头 / 沙子 / 水 / 雪 …），同样来自 BlockTextures。</summary>
+    private async Task<object?> SeedMapTexturesAsync(JsonElement p)
+    {
+        var instName = Str(p, "instance");
+        return await Task.Run<object?>(() =>
+        {
+            try
+            {
+                McInstance? inst = null;
+                try { if (!string.IsNullOrWhiteSpace(instName)) inst = _app.Instances.FindByName(instName); } catch { }
+                string[] blocks =
+                {
+                    "minecraft:grass_block", "minecraft:dirt", "minecraft:stone", "minecraft:sand", "minecraft:water", "minecraft:snow_block",
+                    "minecraft:gravel", "minecraft:sandstone", "minecraft:oak_leaves", "minecraft:ice", "minecraft:terracotta", "minecraft:mycelium",
+                    "minecraft:podzol", "minecraft:mud", "minecraft:moss_block", "minecraft:deepslate",
+                };
+                string? jar = null;
+                try { jar = BlockTextures.FindClientJar(_app.Settings.GameDirs, inst?.VersionId); } catch { }
+                if (jar is null) { try { jar = BlockTextures.FindClientJar(Paths.DefaultGameDirs(), inst?.VersionId); } catch { } }
+                var cacheDir = Path.Combine(Paths.DataDir, "textures", "block");
+                if (jar is null)
+                {
+                    try { BlockTextures.PrefetchAsync(blocks, inst?.VersionId, cacheDir).GetAwaiter().GetResult(); } catch { }
+                }
+                using var tex = BlockTextures.Open(jar, cacheDir);
+                var list = new List<object>();
+                foreach (var n in blocks)
+                {
+                    try
+                    {
+                        list.Add(new
+                        {
+                            name = n,
+                            top = TexDataUrl(tex.Get(n, 2)),
+                            side = TexDataUrl(tex.Get(n, 0)),
+                            bottom = TexDataUrl(tex.Get(n, 3)),
+                        });
+                    }
+                    catch { list.Add(new { name = n }); }
+                }
+                return new { ok = true, textures = list, loaded = tex.LoadedCount, missing = tex.MissingCount, source = tex.SourceJar ?? "" };
+            }
+            catch (Exception ex) { return new { ok = false, error = ex.Message }; }
+        });
+    }
 }
 
 /// <summary>极简 PNG 编码器（RGBA，不依赖第三方库）：种子地图的群系网格用它变成 data URL。</summary>

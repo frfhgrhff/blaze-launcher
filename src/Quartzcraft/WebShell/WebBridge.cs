@@ -95,12 +95,15 @@ public sealed partial class WebBridge : IDisposable
             // 种子地图
             ["seedmap.meta"] = async _ => SeedMapMeta(),
             ["seedmap.render"] = async p => await SeedMapRenderAsync(p),
+            ["seedmap.textures"] = async p => await SeedMapTexturesAsync(p),
 
             // 区块编辑
             ["chunk.load"] = async p => await ChunkLoadAsync(p),
             ["chunk.op"] = async p => await ChunkOpAsync(p),
             ["chunk.undo"] = async p => await ChunkUndoAsync(p),
             ["chunk.clipboard"] = async _ => ChunkClipboardInfo(),
+            ["chunk.import"] = async p => await ChunkImportAsync(p),
+            ["chunk.imported"] = async _ => new { ok = true, worlds = ImportedWorldsInfo() },
 
             // 下载 / 任务
             ["download.search"] = async p => await DownloadSearchAsync(p),

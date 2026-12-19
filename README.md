@@ -35,6 +35,12 @@
 - 蓝图站 API：参数 `pageSize` 改为 `limit`（2026-12 起旧参数返回 400）；作者改读 `author.displayName`。
 - CurseForge 快速通道：不再向镜像传 `gameVersion` / `modLoaderType`（会 15 秒断开），拿到结果后本地按 `latestFilesIndexes` 过滤版本/加载器；镜像可用时冷请求约 3.7 秒、缓存命中 0.3 秒（Modrinth 约 0.8 秒）。
 - 正版登录：与 PCL2 的设备码流程逐段对照一致（devicecode → XBL `d=` token → XSTS → `login_with_xbox`）；补充 XSTS 错误码、429/403/503 与无效客户端 ID 的中文提示。仍需自备 Azure 客户端 ID，本轮没有真实账号可实测。
+### 5.0.2
+
+- **修复 Fabric / Quilt 首次启动 remap 失败**（`client-intermediary.jar.tmp can't be written` / `ReadOnlyFileSystemException`）：部分受限环境里 Java 的 `Files.isWritable` 对新文件误报只读，导致 TinyRemapper 把输出 jar 当只读。现在随程序附带 `Assets/java/fabric-remap-agent.jar`（源码 `native/java/FabricRemapAgent.java`），只在没有 remap 缓存、需要现场 remap 时挂上 `-javaagent`，只修正 ZipFileSystem / TinyRemapper 的只读误判。已有 remap 缓存时仍走原来的跳过逻辑。
+- **种子地图 3D 漫游**：接入官方方块贴图（草方块 / 泥土 / 石头 / 沙子 / 水 / 雪 / 沙砾 / 砂岩等，来自客户端 jar 或官方资源缓存），草方块与水按群系染色；高度估算做了两遍 3×3 平滑并降低竖向夸张，地形不再是一根根断崖。
+- **区块编辑支持直接导入存档**：工具栏「导入存档…」选任意 Java 版存档文件夹（含 `level.dat` + `region`）即可编辑，不需要对应版本已安装、也不需要属于任何实例；实例存档与导入存档在下拉框里分组显示。写盘前仍自动备份、可撤销。
+- （5.0.1 已包含：cubiomes 升级到 1.21.5～26.4、2D 滚轮缩放、投影 3D 官方贴图 + WASD、蓝图站 API `limit`、CF 本地筛选、登录错误提示。）
 ---
 
 ## 快速开始

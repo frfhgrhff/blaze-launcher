@@ -17,9 +17,15 @@
       <label class="ctrl"><span class="tiny muted">存档</span>
         <select v-model="worldName" class="select" style="width: 200px" @change="load">
           <option value="">选择存档</option>
-          <option v-for="w in worlds" :key="w.folder" :value="w.folder">{{ w.name }} · {{ w.version || '' }}</option>
+          <optgroup v-if="importedWorlds.length" label="导入的存档（不依赖实例）">
+            <option v-for="w in importedWorlds" :key="w.folder" :value="w.folder">{{ w.name }} · 导入</option>
+          </optgroup>
+          <optgroup v-if="worlds.length" label="实例里的存档">
+            <option v-for="w in worlds" :key="w.folder" :value="w.folder">{{ w.name }} · {{ w.version || '' }}</option>
+          </optgroup>
         </select>
       </label>
+      <button class="btn" :disabled="loading || busy" title="直接选一个存档文件夹（含 level.dat），不需要对应的版本已安装" @click="importWorld"><Icon name="folder" :size="14" /> 导入存档…</button>
       <label class="ctrl"><span class="tiny muted">维度</span>
         <select v-model.number="dim" class="select" @change="load">
           <option :value="0">主世界</option>
@@ -39,14 +45,10 @@
       <button class="btn" :disabled="!canUndo || busy" @click="undo"><Icon name="undo" :size="14" /> 撤销</button>
     </div>
 
-    <div v-if="!instanceName" class="empty card" style="margin-top: 12px">
+    <div v-if="!worldName && !loading" class="empty card" style="margin-top: 12px">
       <div class="empty-icon"><Icon name="layers" :size="20" /></div>
-      <div class="empty-title">先选一个实例和存档</div>
-      <div class="tiny">编辑的是存档 region/*.mca 里真实存在的区块。</div>
-    </div>
-    <div v-else-if="!worldName" class="empty card" style="margin-top: 12px">
-      <div class="empty-title">这个实例还没有存档</div>
-      <div class="tiny">先进入游戏创建世界。</div>
+      <div class="empty-title">先选一个存档，或直接导入存档文件夹</div>
+      <div class="tiny">编辑的是存档 region/*.mca 里真实存在的区块。可以选实例里的存档，也可以点「导入存档…」直接打开任意 Java 版存档（不需要对应的版本已安装）。</div>
     </div>
 
     <div v-else class="editor">
@@ -137,6 +139,7 @@ import { state, toast } from '../store';
 const instances = ref<any[]>([]);
 const instanceName = ref(state.info?.selectedInstance || '');
 const worlds = ref<any[]>([]);
+const importedWorlds = ref<any[]>([]);
 const worldName = ref('');
 const dim = ref(0);
 const yMin = ref(-64);
@@ -443,8 +446,21 @@ async function onInstanceChange() {
   } catch (e: any) { toast(e.message, 'error'); }
 }
 
+async function importWorld() {
+  if (loading.value || busy.value) return;
+  try {
+    const res = await invoke<any>('chunk.import');
+    if (!res?.ok) { if (!res?.cancelled) toast(res.error || '导入失败', 'error', 5000); return; }
+    importedWorlds.value = res.worlds || [];
+    worldName.value = res.folder;
+    dim.value = 0;
+    toast('已导入存档：' + res.name, 'ok');
+    await load();
+  } catch (e: any) { toast(e.message, 'error', 5000); }
+}
+
 async function load() {
-  if (!instanceName.value || !worldName.value) return;
+  if (!worldName.value) return;
   loading.value = true; loadError.value = ''; selection.clear(); chunks.value = []; chunkMap.clear();
   try {
     const res = await invoke<any>('chunk.load', { instance: instanceName.value, world: worldName.value, dim: dim.value });
@@ -530,7 +546,9 @@ let resizeObs: ResizeObserver | null = null;
 onMounted(async () => {
   document.addEventListener('click', onDocClick);
   await loadInstances();
+  try { const imp = await invoke<any>('chunk.imported'); importedWorlds.value = imp?.worlds || []; } catch { /* ignore */ }
   if (instanceName.value) await onInstanceChange();
+  else if (importedWorlds.value.length) { worldName.value = importedWorlds.value[0].folder; await load(); }
   try { clipboard.value = await invoke('chunk.clipboard'); } catch { /* ignore */ }
   await nextTick();
   resizeCanvas();

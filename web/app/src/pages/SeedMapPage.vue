@@ -352,8 +352,10 @@ const STRIDE = 3 * FLOAT_BYTES;
 function setView(v: '2d' | '3d') {
   view.value = v;
   if (v === '3d') {
-    nextTick(() => {
+    nextTick(async () => {
+      await loadSeedTextures();
       ensureGl();
+      if (gl) uploadSeedTexture();
       if (result.value) { buildMesh(); resetCamera(); }
       startLoop();
     });
@@ -363,6 +365,49 @@ function setView(v: '2d' | '3d') {
   }
 }
 
+// ---- 官方方块贴图图集：每种地形方块 2 个 tile（顶面 / 侧面）----
+const SM_COLS = 8, SM_TILE = 32;
+let smAtlas: HTMLCanvasElement | null = null, smGlTex: WebGLTexture | null = null, smRows = 1, smUV: WebGLBuffer | null = null;
+let smLoading: Promise<void> | null = null;
+function loadSeedTextures(): Promise<void> {
+  if (smAtlas || smLoading) return smLoading || Promise.resolve();
+  smLoading = (async () => {
+    try {
+      const res = await invoke<any>('seedmap.textures', { instance: state.info?.selectedInstance || '' });
+      if (!res?.ok || !res.textures?.length) return;
+      const n = res.textures.length;
+      const rows = Math.max(1, Math.ceil((n * 2) / SM_COLS));
+      const cv = document.createElement('canvas'); cv.width = SM_COLS * SM_TILE; cv.height = rows * SM_TILE;
+      const c2 = cv.getContext('2d')!; c2.imageSmoothingEnabled = false;
+      const jobs: Promise<void>[] = [];
+      for (let i = 0; i < n; i++) {
+        const t = res.textures[i] || {};
+        const urls = [t.top, t.side];
+        for (let s = 0; s < 2; s++) {
+          const url = urls[s]; if (!url) continue;
+          const k = i * 2 + s; const px = (k % SM_COLS) * SM_TILE, py = Math.floor(k / SM_COLS) * SM_TILE;
+          jobs.push(new Promise<void>((resolve) => { const im = new Image(); im.onload = () => { try { c2.drawImage(im, px, py, SM_TILE, SM_TILE); } catch { /* ignore */ } resolve(); }; im.onerror = () => resolve(); im.src = url; }));
+        }
+      }
+      await Promise.all(jobs);
+      smAtlas = cv; smRows = rows;
+    } catch { /* 没贴图就继续用群系配色 */ }
+    finally { smLoading = null; }
+  })();
+  return smLoading;
+}
+function uploadSeedTexture() {
+  if (!gl || !smAtlas) return;
+  if (!smGlTex) smGlTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, smGlTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, smAtlas);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+}
 function ensureGl() {
   if (gl || glReady.value) return;
   const cv = glcanvas.value;
@@ -372,23 +417,29 @@ function ensureGl() {
     if (!ctx) { glError.value = '当前环境不支持 WebGL2，3D 视图不可用'; return; }
     gl = ctx;
     const vs = `#version 300 es
-      in vec3 aPos; in vec3 aCol; in vec3 aNrm;
+      in vec3 aPos; in vec3 aCol; in vec3 aNrm; in vec2 aTile;
       uniform mat4 uProj; uniform mat4 uView;
-      out vec3 vCol; out vec3 vNrm; out vec3 vPos;
-      void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); vCol = aCol; vNrm = aNrm; vPos = aPos; }`;
+      out vec3 vCol; out vec3 vNrm; out vec3 vPos; flat out vec2 vTile;
+      void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); vCol = aCol; vNrm = aNrm; vPos = aPos; vTile = aTile; }`;
     const fs = `#version 300 es
       precision highp float;
-      in vec3 vCol; in vec3 vNrm; in vec3 vPos;
-      uniform vec3 uCam; uniform float uSpan; uniform float uSun;
+      in vec3 vCol; in vec3 vNrm; in vec3 vPos; flat in vec2 vTile;
+      uniform vec3 uCam; uniform float uSpan; uniform float uCell; uniform vec2 uGrid; uniform sampler2D uTex; uniform float uUseTex;
       out vec4 outColor;
       void main() {
-        vec3 n = normalize(vNrm);
-        float d = max(dot(n, normalize(vec3(0.45, 0.85, 0.3))), 0.0);
-        float d2 = max(dot(n, normalize(vec3(-0.6, 0.35, -0.5))), 0.0);
-        vec3 c = vCol * (0.38 + 0.60 * d + 0.14 * d2);
+        float d = max(dot(normalize(vNrm), normalize(vec3(0.45, 0.85, 0.3))), 0.0);
+        float light = 0.58 + 0.55 * d;
+        vec3 base;
+        if (uUseTex > 0.5) {
+          vec4 tx = texture(uTex, (vTile + fract(vPos.xz / uCell)) / uGrid);
+          if (tx.a < 0.12) discard;
+          base = tx.rgb * vCol * light;
+        } else {
+          base = vCol * light;
+        }
         float dist = length(vPos - uCam);
         float fog = clamp((dist - uSpan * 0.30) / (uSpan * 0.95), 0.0, 1.0);
-        c = mix(c, vec3(0.69, 0.80, 0.92), fog * 0.8);
+        vec3 c = mix(base, vec3(0.69, 0.80, 0.92), fog * 0.8);
         outColor = vec4(c, 1.0);
       }`;
     const compile = (type: number, src: string) => {
@@ -399,16 +450,17 @@ function ensureGl() {
     const p = ctx.createProgram()!;
     ctx.attachShader(p, compile(ctx.VERTEX_SHADER, vs));
     ctx.attachShader(p, compile(ctx.FRAGMENT_SHADER, fs));
-    ctx.bindAttribLocation(p, 0, 'aPos'); ctx.bindAttribLocation(p, 1, 'aCol'); ctx.bindAttribLocation(p, 2, 'aNrm');
+    ctx.bindAttribLocation(p, 0, 'aPos'); ctx.bindAttribLocation(p, 1, 'aCol'); ctx.bindAttribLocation(p, 2, 'aNrm'); ctx.bindAttribLocation(p, 3, 'aTile');
     ctx.linkProgram(p);
     if (!ctx.getProgramParameter(p, ctx.LINK_STATUS)) throw new Error(ctx.getProgramInfoLog(p) || 'link error');
     prog = p;
     vao = ctx.createVertexArray();
-    posBuf = ctx.createBuffer(); colBuf = ctx.createBuffer(); nrmBuf = ctx.createBuffer(); idxBuf = ctx.createBuffer();
+    posBuf = ctx.createBuffer(); colBuf = ctx.createBuffer(); nrmBuf = ctx.createBuffer(); idxBuf = ctx.createBuffer(); smUV = ctx.createBuffer();
     ctx.bindVertexArray(vao);
     ctx.bindBuffer(ctx.ARRAY_BUFFER, posBuf); ctx.enableVertexAttribArray(0); ctx.vertexAttribPointer(0, 3, ctx.FLOAT, false, 0, 0);
     ctx.bindBuffer(ctx.ARRAY_BUFFER, colBuf); ctx.enableVertexAttribArray(1); ctx.vertexAttribPointer(1, 3, ctx.FLOAT, false, 0, 0);
     ctx.bindBuffer(ctx.ARRAY_BUFFER, nrmBuf); ctx.enableVertexAttribArray(2); ctx.vertexAttribPointer(2, 3, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, smUV); ctx.enableVertexAttribArray(3); ctx.vertexAttribPointer(3, 2, ctx.FLOAT, false, 0, 0);
     ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, idxBuf);
     ctx.bindVertexArray(null);
     ctx.enable(ctx.DEPTH_TEST);
@@ -444,11 +496,13 @@ function buildMesh() {
   let heights: Uint8Array;
   try { heights = decodeB64(r.heights); } catch { return; }
   if (heights.length < N * N) return;
-  const exag = Math.max(1, scaleV * 0.5);          // 竖向夸张，避免大范围时地形看起来是一条线
+  const exag = Math.max(1, scaleV * 0.4);          // 竖向夸张（已调低，配合平滑后的高度更自然）
   const half = (N / 2) * scaleV;
   const pos = new Float32Array(N * N * 3);
   const col = new Float32Array(N * N * 3);
   const nrm = new Float32Array(N * N * 3);
+  const tiles = new Float32Array(N * N * 2);
+  const useTex = !!(smAtlas && smGlTex);
   const hAt = (x: number, z: number) => heights[z * N + x] * exag;
   for (let z = 0; z < N; z++) {
     for (let x = 0; x < N; x++) {
@@ -459,6 +513,22 @@ function buildMesh() {
       if (colorsRGBA && colorsRGBA.length >= (i + 1) * 4) {
         col[i * 3] = colorsRGBA[i * 4] / 255; col[i * 3 + 1] = colorsRGBA[i * 4 + 1] / 255; col[i * 3 + 2] = colorsRGBA[i * 4 + 2] / 255;
       } else { col[i * 3] = 0.45; col[i * 3 + 1] = 0.6; col[i * 3 + 2] = 0.35; }
+      if (useTex && colorsRGBA) {
+        // 官方贴图图集顺序：0 草方块 1 泥土 2 石头 3 沙子 4 水 5 雪 6 沙砾 7 砂岩 8 橡树叶 9 冰 10 陶瓦 11 菌丝 12 灰化土 13 泥 14 苔藓 15 深板岩
+        const e = heights[i], rr = colorsRGBA[i * 4], gg = colorsRGBA[i * 4 + 1], bb = colorsRGBA[i * 4 + 2];
+        let kind = 0;
+        if (e <= 56) kind = 4;
+        else if (e <= 63) kind = 3;
+        else if (rr > 200 && gg > 205 && bb > 210) kind = 5;
+        else if (rr > 180 && gg > 150 && bb < 150) kind = 3;
+        else if (e >= 100) kind = 2;
+        else if (e >= 92) kind = 6;
+        const tile = kind * 2;
+        tiles[i * 2] = (tile % SM_COLS); tiles[i * 2 + 1] = Math.floor(tile / SM_COLS);
+        // 草方块顶面 / 水是灰度贴图，用群系颜色染色；其它方块（石头、沙子、雪…）用原色
+        if (kind !== 0 && kind !== 4) { col[i * 3] = 1; col[i * 3 + 1] = 1; col[i * 3 + 2] = 1; }
+        else { col[i * 3] = Math.min(1, col[i * 3] * 1.25); col[i * 3 + 1] = Math.min(1, col[i * 3 + 1] * 1.25); col[i * 3 + 2] = Math.min(1, col[i * 3 + 2] * 1.25); }
+      }
       const hl = hAt(Math.max(0, x - 1), z), hr = hAt(Math.min(N - 1, x + 1), z);
       const hu = hAt(x, Math.max(0, z - 1)), hd = hAt(x, Math.min(N - 1, z + 1));
       let nx = hl - hr, ny = 2 * scaleV, nz = hu - hd;
@@ -479,6 +549,7 @@ function buildMesh() {
   ctx.bindBuffer(ctx.ARRAY_BUFFER, posBuf); ctx.bufferData(ctx.ARRAY_BUFFER, pos, ctx.STATIC_DRAW);
   ctx.bindBuffer(ctx.ARRAY_BUFFER, colBuf); ctx.bufferData(ctx.ARRAY_BUFFER, col, ctx.STATIC_DRAW);
   ctx.bindBuffer(ctx.ARRAY_BUFFER, nrmBuf); ctx.bufferData(ctx.ARRAY_BUFFER, nrm, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, smUV); ctx.bufferData(ctx.ARRAY_BUFFER, tiles, ctx.STATIC_DRAW);
   ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, idxBuf); ctx.bufferData(ctx.ELEMENT_ARRAY_BUFFER, idx, ctx.STATIC_DRAW);
   ctx.bindVertexArray(null);
   meshIndexCount = idx.length; meshN = N; meshSpan = N * scaleV;
@@ -617,6 +688,10 @@ function drawGl() {
   gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uView'), false, viewM);
   gl.uniform3f(gl.getUniformLocation(prog, 'uCam'), camX, camY, camZ);
   gl.uniform1f(gl.getUniformLocation(prog, 'uSpan'), span);
+  gl.uniform1f(gl.getUniformLocation(prog, 'uCell'), (result.value?.scale || 16));
+  gl.uniform2f(gl.getUniformLocation(prog, 'uGrid'), SM_COLS, smRows);
+  if (smGlTex) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, smGlTex); gl.uniform1i(gl.getUniformLocation(prog, 'uTex'), 0); }
+  gl.uniform1f(gl.getUniformLocation(prog, 'uUseTex'), smGlTex && smAtlas ? 1 : 0);
   gl.bindVertexArray(vao);
   gl.drawElements(gl.TRIANGLES, meshIndexCount, gl.UNSIGNED_INT, 0);
   gl.bindVertexArray(null);

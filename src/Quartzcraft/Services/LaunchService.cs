@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -1286,6 +1286,19 @@ public sealed class LaunchService
                 // fabric.gameMappingNamespace 是别的用途，写错了等于没设。
                 jvmArgs.Add("-Dfabric.runtimeMappingNamespace=intermediary");
                 Log.Info("Launch", "检测到 Fabric remap 缓存，跳过 remap 直接复用：" + intermediary);
+            }
+            else
+            {
+                // 首次启动没有 remap 缓存，Fabric 会自己 remap。某些受限环境里
+                // Files.isWritable 对新创建的临时 jar 误报只读，ZipFileSystem 直接抛
+                // 「client-intermediary.jar.tmp can't be written」/ ReadOnlyFileSystemException，
+                // 启动就停在这里。这里挂一个随启动器发布的小代理，只修正只读误判，不动游戏内容。
+                var remapAgent = Path.Combine(AppContext.BaseDirectory, "Assets", "java", "fabric-remap-agent.jar");
+                if (File.Exists(remapAgent))
+                {
+                    jvmArgs.Add("-javaagent:" + remapAgent);
+                    Log.Info("Launch", "Fabric 首次 remap：已挂载可写性兼容代理 " + remapAgent);
+                }
             }
         }
 
