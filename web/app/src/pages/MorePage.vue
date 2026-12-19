@@ -55,14 +55,14 @@ const tools: { key: PageKey; title: string; desc: string; icon: string }[] = [
   { key: 'netease', title: '网易服务器', desc: '记录常用服务器地址；Java 实例直连启动，基岩版唤起', icon: 'server' },
   { key: 'link', title: '联机', desc: 'Terracotta 局域网联机：启动组件、创建房间、输入房间码加入', icon: 'link' },
   { key: 'bedrock', title: '基岩版', desc: '检测本机 Minecraft for Windows、存档目录与启动', icon: 'box' },
+  { key: 'server', title: '服务器', desc: '新建本地服务端（原版 / Paper / Fabric / Forge…），启动 / 停止、控制台指令', icon: 'server' },
+  { key: 'bot', title: '假人 BOT', desc: '通过 RCON + Carpet 的 /player 指令生成与控制假人', icon: 'users' },
+  { key: 'editor', title: '文件编辑器', desc: '编辑实例目录里的配置文件与文本文件（options.txt、config 等），直接保存', icon: 'terminal' },
 ];
 
 // 旧版界面里已有、尚未迁到 WebView 的模块：通过 app.openLegacy 用旧界面单独打开（后端和页面都原样保留）
 const legacy: { page: string; title: string; desc: string; icon: string }[] = [
   { page: 'home', title: '旧版完整界面', desc: '打开旧版 Avalonia 界面（首页），所有旧功能都在那里', icon: 'home' },
-  { page: 'server', title: '服务器', desc: '本地服务器的新建、启动、停止、属性与 RCON', icon: 'server' },
-  { page: 'bot', title: '假人 BOT', desc: '服务器里的挂机假人', icon: 'users' },
-  { page: 'editor', title: '文件编辑器', desc: '带语法高亮的配置文件 / 脚本编辑器', icon: 'terminal' },
   { page: 'assistant', title: 'Breeze 助手', desc: 'AI 助手页面', icon: 'sparkles' },
 ];
 

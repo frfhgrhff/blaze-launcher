@@ -137,6 +137,16 @@ public sealed partial class WebBridge : IDisposable
             ["skin.import"] = async _ => await SkinImportAsync(),
             ["link.status"] = async _ => await LinkStatusAsync(),
             ["link.action"] = async p => await LinkActionAsync(p),
+            ["server.list"] = async _ => ServerList(),
+            ["server.create"] = async p => await ServerCreateAsync(p),
+            ["server.action"] = async p => await ServerActionAsync(p),
+            ["bot.status"] = async _ => BotStatus(),
+            ["bot.connect"] = async p => await BotConnectAsync(p),
+            ["bot.command"] = async p => await BotCommandAsync(p),
+            ["bot.disconnect"] = async _ => await BotDisconnectAsync(),
+            ["editor.list"] = async p => EditorList(p),
+            ["editor.read"] = async p => EditorRead(p),
+            ["editor.save"] = async p => EditorSave(p),
         };
     }
 

@@ -4,7 +4,7 @@ import { invoke } from './bridge';
 export type PageKey =
   | 'home' | 'instances' | 'install' | 'download' | 'tasks'
   | 'seedmap' | 'chunk' | 'projection' | 'settings' | 'more'
-  | 'skin' | 'link' | 'bedrock' | 'netease';
+  | 'skin' | 'link' | 'bedrock' | 'netease' | 'server' | 'bot' | 'editor';
 
 export interface ToastItem { id: number; text: string; kind: 'info' | 'ok' | 'warn' | 'error'; }
 

@@ -183,12 +183,16 @@ import SkinPage from './pages/SkinPage.vue';
 import LinkPage from './pages/LinkPage.vue';
 import BedrockPage from './pages/BedrockPage.vue';
 import NetEasePage from './pages/NetEasePage.vue';
+import ServerPage from './pages/ServerPage.vue';
+import BotPage from './pages/BotPage.vue';
+import EditorPage from './pages/EditorPage.vue';
 
 const PAGES: Record<PageKey, any> = {
   home: HomePage, instances: InstancesPage, install: InstallPage, download: DownloadPage,
   tasks: TasksPage, seedmap: SeedMapPage, chunk: ChunkEditorPage, projection: ProjectionPage,
   settings: SettingsPage, more: MorePage,
   skin: SkinPage, link: LinkPage, bedrock: BedrockPage, netease: NetEasePage,
+  server: ServerPage, bot: BotPage, editor: EditorPage,
 };
 
 const navItems: { key: PageKey; label: string; icon: string }[] = [
