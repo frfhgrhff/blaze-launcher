@@ -1,0 +1,189 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Quartzcraft.Core;
+using Quartzcraft.Models;
+using Quartzcraft.Services;
+using Quartzcraft.Services.Projection;
+
+namespace Quartzcraft.WebShell;
+
+/// <summary>投影（.litematic / .schem / .nbt / .schematic）3D 预览用到的桥接动作。</summary>
+public sealed partial class WebBridge
+{
+    private async Task<object?> ProjectionPickAsync()
+    {
+        try
+        {
+            var path = await FilePicker.PickFileAsync(_window, "选择投影文件", "投影文件", "litematic", "schem", "schematic", "nbt");
+            if (string.IsNullOrWhiteSpace(path)) return new { ok = false, cancelled = true };
+            return await Task.Run(() => LoadProjectionPayload(path));
+        }
+        catch (Exception ex) { return new { ok = false, error = ex.Message }; }
+    }
+
+    private async Task<object?> ProjectionLoadAsync(JsonElement p)
+    {
+        var path = Bool(p, "demo")
+            ? Path.Combine(AppContext.BaseDirectory, "Assets", "demo", "house.schem")
+            : Str(p, "path");
+        if (string.IsNullOrWhiteSpace(path)) return new { ok = false, error = "没有文件路径" };
+        if (!File.Exists(path)) return new { ok = false, error = "找不到文件：" + path };
+        return await Task.Run(() => LoadProjectionPayload(path));
+    }
+
+    private static object LoadProjectionPayload(string path)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var proj = ProjectionLoader.Load(path);
+        var blocks = proj.Blocks ?? Array.Empty<ushort>();
+        var palette = proj.Palette ?? Array.Empty<string>();
+        var colors = new int[palette.Length];
+        for (var i = 0; i < palette.Length; i++)
+            colors[i] = unchecked((int)BlockTextures.FallbackColor(palette[i] ?? ""));
+
+        string blocksGz;
+        using (var ms = new MemoryStream())
+        {
+            using (var z = new GZipStream(ms, CompressionLevel.Fastest, leaveOpen: true))
+            {
+                var raw = new byte[blocks.Length * 2];
+                Buffer.BlockCopy(blocks, 0, raw, 0, raw.Length);
+                z.Write(raw, 0, raw.Length);
+            }
+            blocksGz = Convert.ToBase64String(ms.ToArray());
+        }
+
+        var top = proj.Counts.OrderByDescending(kv => kv.Value).Take(14).Select(kv => new
+        {
+            name = kv.Key,
+            count = kv.Value,
+            color = unchecked((int)BlockTextures.FallbackColor(kv.Key)),
+        }).ToArray();
+
+        Log.Info("WebBridge", $"投影已加载：{proj.Name} {proj.SizeX}×{proj.SizeY}×{proj.SizeZ} 非空气 {proj.NonAirCount}（{sw.ElapsedMilliseconds}ms）");
+        return new
+        {
+            ok = true,
+            name = proj.Name,
+            author = proj.Author ?? "",
+            format = proj.Format.ToString(),
+            formatName = ProjectionFormatVersion.FormatName(proj.Format),
+            sizeX = proj.SizeX,
+            sizeY = proj.SizeY,
+            sizeZ = proj.SizeZ,
+            nonAir = proj.NonAirCount,
+            totalBlocks = (long)proj.SizeX * proj.SizeY * proj.SizeZ,
+            palette,
+            colors,
+            blocks = blocksGz,
+            counts = top,
+            path,
+        };
+    }
+
+    private object ProjectionFiles(JsonElement p)
+    {
+        try
+        {
+            var list = new List<object>();
+            var instanceName = Str(p, "instance");
+            McInstance? inst = null;
+            try { inst = string.IsNullOrWhiteSpace(instanceName) ? null : _app.Instances.FindByName(instanceName); } catch { }
+            var dirs = new List<string>();
+            if (inst is not null)
+            {
+                try { if (!string.IsNullOrEmpty(inst.ContentRoot)) dirs.Add(Path.Combine(inst.ContentRoot, "schematics")); } catch { }
+                try { if (!string.IsNullOrEmpty(inst.GameDir)) dirs.Add(Path.Combine(inst.GameDir, "schematics")); } catch { }
+            }
+            dirs.Add(Path.Combine(Paths.PortableGameDir, "schematics"));
+            dirs = dirs.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var d in dirs)
+            {
+                foreach (var f in Directory.EnumerateFiles(d, "*.*", SearchOption.TopDirectoryOnly))
+                {
+                    var ext = Path.GetExtension(f).ToLowerInvariant();
+                    if (ext is not (".schem" or ".litematic" or ".schematic" or ".nbt")) continue;
+                    var fi = new FileInfo(f);
+                    list.Add(new { name = Path.GetFileNameWithoutExtension(f), file = Path.GetFileName(f), path = f, size = fi.Length, modified = fi.LastWriteTime, ext });
+                }
+            }
+            return new
+            {
+                ok = true,
+                files = list.OrderByDescending(x => ((dynamic)x).modified).Take(60).ToList(),
+                dirs,
+            };
+        }
+        catch (Exception ex) { return new { ok = false, error = ex.Message, files = Array.Empty<object>() }; }
+    }
+
+    /// <summary>投影 3D 预览的方块贴图：复用旧界面的 BlockTextures（客户端 jar 或官方资源镜像缓存）。</summary>
+    private async Task<object?> ProjectionTexturesAsync(JsonElement p)
+    {
+        var names = new List<string>();
+        if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("names", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            foreach (var n in arr.EnumerateArray()) { var s = n.GetString(); if (!string.IsNullOrWhiteSpace(s)) names.Add(s); }
+        var instName = Str(p, "instance");
+        if (names.Count == 0) return new { ok = false, error = "没有方块列表" };
+        return await Task.Run<object?>(() =>
+        {
+            try
+            {
+                McInstance? inst = null;
+                try { if (!string.IsNullOrWhiteSpace(instName)) inst = _app.Instances.FindByName(instName); } catch { }
+                string? jar = null;
+                try { jar = BlockTextures.FindClientJar(_app.Settings.GameDirs, inst?.VersionId); } catch { }
+                if (jar is null) { try { jar = BlockTextures.FindClientJar(Paths.DefaultGameDirs(), inst?.VersionId); } catch { } }
+                var cacheDir = Path.Combine(Paths.DataDir, "textures", "block");
+                if (jar is null)
+                {
+                    try { BlockTextures.PrefetchAsync(names, inst?.VersionId, cacheDir).GetAwaiter().GetResult(); }
+                    catch (Exception ex) { Log.Warn("WebBridge", "拉取官方方块贴图失败：" + ex.Message); }
+                }
+                using var textures = BlockTextures.Open(jar, cacheDir);
+                var list = new List<object>();
+                foreach (var name in names)
+                {
+                    try
+                    {
+                        list.Add(new
+                        {
+                            name,
+                            side = TexDataUrl(textures.Get(name, 0)),
+                            top = TexDataUrl(textures.Get(name, 2)),
+                            bottom = TexDataUrl(textures.Get(name, 3)),
+                            tint = unchecked((int)BlockTextures.TintOf(name)),
+                        });
+                    }
+                    catch (Exception ex) { Log.Warn("WebBridge", $"取贴图失败 {name}: {ex.Message}"); list.Add(new { name }); }
+                }
+                return new
+                {
+                    ok = true,
+                    textures = list,
+                    loaded = textures.LoadedCount,
+                    missing = textures.MissingCount,
+                    source = textures.SourceJar ?? "",
+                };
+            }
+            catch (Exception ex) { return (object)new { ok = false, error = ex.Message }; }
+        });
+    }
+
+    private static string? TexDataUrl(BlockTex? t)
+    {
+        if (t is null || t.W <= 0 || t.H <= 0 || t.Rgba.Length < t.W * t.H * 4) return null;
+        var argb = new int[t.W * t.H];
+        for (var i = 0; i < argb.Length; i++)
+        {
+            var o = i * 4;
+            argb[i] = unchecked((int)(((uint)t.Rgba[o + 3] << 24) | ((uint)t.Rgba[o] << 16) | ((uint)t.Rgba[o + 1] << 8) | t.Rgba[o + 2]));
+        }
+        return "data:image/png;base64," + Convert.ToBase64String(PngWriter.Encode(argb, t.W, t.H));
+    }
+}

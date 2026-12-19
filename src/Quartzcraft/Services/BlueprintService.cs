@@ -84,7 +84,8 @@ public sealed class BlueprintService
         var result = new Page { PageIndex = Math.Max(1, pageIndex) };
         try
         {
-            var url = $"{Root}/api/v1/blueprints?page={result.PageIndex}&pageSize={pageSize}";
+            // 2026-12 起站点只认 limit（pageSize 会返回 400 INVALID_REQUEST）
+            var url = $"{Root}/api/v1/blueprints?page={result.PageIndex}&limit={pageSize}";
             var json = await Http.GetStringAsync(url, ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
@@ -139,6 +140,10 @@ public sealed class BlueprintService
             }
 
             if (DateTime.TryParse(Str(e, "createdAt"), out var created)) item.CreatedAt = created;
+
+            // author 现在可能是对象 { displayName, ... }，兼容两种形状
+            if (e.TryGetProperty("author", out var au) && au.ValueKind == JsonValueKind.Object)
+                item.Author = Str(au, "displayName") ?? item.Author;
 
             return string.IsNullOrWhiteSpace(item.Id) ? null : item;
         }

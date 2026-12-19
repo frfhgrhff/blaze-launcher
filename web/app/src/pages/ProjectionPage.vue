@@ -3,11 +3,101 @@
     <div class="head">
       <div>
         <div class="page-title">投影 · 蓝图库</div>
-        <div class="page-sub">来自 MCS 蓝图站（mcschematic.top）的 Litematica / 投影结构文件</div>
+        <div class="page-sub">打开 .litematic / .schem / .nbt / .schematic 做 3D 预览（WASD 漫游）；蓝图列表来自 MCS 蓝图站（mcschematic.top）</div>
       </div>
-      <button class="btn" @click="openSite"><Icon name="external" :size="14" /> 打开蓝图站</button>
+      <div class="row" style="gap: 8px">
+        <button class="btn primary" :disabled="projLoading" @click="pickFile">
+          <Icon name="folder" :size="14" /> {{ projLoading ? '正在解析…' : '打开投影文件…' }}
+        </button>
+        <button class="btn" @click="loadDemo"><Icon name="cube" :size="14" /> 加载示例</button>
+        <button class="btn" @click="openSite"><Icon name="external" :size="14" /> 打开蓝图站</button>
+      </div>
     </div>
 
+    <!-- ============ 3D 投影预览（旧界面 ProjectionView3D 的 WebView 版） ============ -->
+    <div class="viewer-grid">
+      <div class="card viewer-card">
+        <div class="viewer-head">
+          <template v-if="proj">
+            <div class="proj-name ellipsis"><Icon name="cube" :size="16" /> {{ proj.name }}</div>
+            <span class="chip accent">{{ proj.formatName }}</span>
+            <span class="chip">{{ proj.sizeX }} × {{ proj.sizeY }} × {{ proj.sizeZ }}</span>
+            <span class="chip">{{ proj.nonAir }} 个方块</span>
+            <span v-if="texLoaded" class="chip ok" :title="texNote">官方材质 {{ texLoaded }} 种 · 缺 {{ texMissing }}</span>
+            <span v-if="proj.author" class="tiny muted">by {{ proj.author }}</span>
+            <div class="grow"></div>
+            <span class="tiny muted num" v-if="triangles">{{ triangles.toLocaleString() }} 个面</span>
+          </template>
+          <template v-else>
+            <div class="proj-name muted"><Icon name="cube" :size="16" /> 还没有打开投影</div>
+            <div class="grow"></div>
+            <span class="tiny muted">也可以从下方选一个实例里的投影文件</span>
+          </template>
+        </div>
+
+        <div v-if="projError" class="proj-error tiny"><Icon name="alert" :size="14" /> {{ projError }}</div>
+
+        <div class="viewer-stage" ref="glwrap" v-show="proj">
+          <canvas ref="glcanvas" class="gl-canvas" tabindex="0" @mousedown="onDown"></canvas>
+          <div v-if="meshBuilding" class="stage-msg"><Icon name="refresh" :size="14" class="spin" /> 正在生成网格…</div>
+          <div v-else-if="!pointerLocked" class="gl-hint"><Icon name="mouse-pointer" :size="13" /> 点击画面开始 WASD 漫游 · 拖动鼠标也可转视角</div>
+          <div v-if="pointerLocked" class="gl-hint locked"><Icon name="check" :size="13" /> 鼠标已锁定 · Esc 释放 · 空格 / Shift 升降</div>
+        </div>
+
+        <div v-if="!proj" class="viewer-empty">
+          <div class="empty-icon"><Icon name="cube" :size="22" /></div>
+          <div class="empty-title">3D 投影预览</div>
+          <div class="tiny muted">支持 .litematic / .schem / .nbt / .schematic。打开后可用 WASD 飞行、空格 / Shift 升降、鼠标转视角。<br />旧界面的投影功能（分层、选块替换、另存为、格式升级）仍可在「更多 → 旧版完整界面」里使用。</div>
+        </div>
+
+        <div v-if="proj" class="viewer-bar">
+          <span class="tiny muted">Y 层范围</span>
+          <input type="number" class="input num" style="width: 64px; height: 28px" :min="0" :max="proj.sizeY - 1" v-model.number="sliceFrom" />
+          <span class="tiny muted">~</span>
+          <input type="number" class="input num" style="width: 64px; height: 28px" :min="0" :max="proj.sizeY - 1" v-model.number="sliceTo" />
+          <button class="btn sm" @click="buildFromSlice">应用分层</button>
+          <button class="btn sm ghost" @click="resetSlice">全部层</button>
+          <span class="grow"></span>
+          <span class="tiny muted num">移动速度 ×{{ speedMul.toFixed(1) }}（滚轮调节）</span>
+        </div>
+      </div>
+
+      <aside class="side">
+        <div class="card side-card" v-if="proj">
+          <div class="section-title"><Icon name="package" :size="15" /> 主要材料</div>
+          <div class="mat-list">
+            <div v-for="m in proj.counts" :key="m.name" class="mat-row">
+              <span class="mat-color" :style="{ background: argb(m.color) }"></span>
+              <span class="grow ellipsis" :title="m.name">{{ shortName(m.name) }}</span>
+              <span class="tiny muted num">{{ m.count.toLocaleString() }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card side-card">
+          <div class="section-title"><Icon name="folder" :size="15" /> 实例里的投影文件</div>
+          <div class="row" style="margin: 8px 0; gap: 6px">
+            <select v-model="filesInstance" class="select grow" style="height: 30px; font-size: 12px" @change="loadFiles">
+              <option value="">当前实例</option>
+              <option v-for="i in instances" :key="i.name" :value="i.name">{{ i.displayName || i.name }}</option>
+            </select>
+            <button class="btn sm" @click="loadFiles"><Icon name="refresh" :size="13" /></button>
+          </div>
+          <div class="file-list" v-if="files.length">
+            <button v-for="f in files" :key="f.path" class="file-row" :title="f.path" @click="loadPath(f.path)">
+              <Icon name="cube" :size="14" />
+              <span class="grow ellipsis">{{ f.file }}</span>
+              <span class="tiny muted num">{{ fmtBytes(f.size) }}</span>
+            </button>
+          </div>
+          <div v-else class="tiny muted">这个实例的 schematics 目录里还没有投影文件。</div>
+          <div class="tiny muted" style="margin-top: 6px">找不到就在游戏里把 .schem 放进 schematics 目录，或用上面的「打开投影文件…」。</div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- ============ 蓝图库 ============ -->
+    <div class="section-title lib-title"><Icon name="cube" :size="16" /> 投影蓝图库</div>
     <div class="card toolbar">
       <div class="row">
         <span class="tiny muted">按实例筛选</span>
@@ -69,18 +159,19 @@
       <ul class="tiny muted note-list">
         <li>投影列表直接来自 <b>MCS 蓝图站</b> 的公开接口，不再走 CurseForge。</li>
         <li>选定实例后，<b>高于实例版本的投影会被隐藏</b>：低版本游戏打不开高版本的结构文件。</li>
-        <li>下载与详情在蓝图站页面完成；安装到实例时请选择对应版本。</li>
+        <li>3D 预览用方块的代表色渲染（不是游戏贴图）；<b>WASD</b> 移动、<b>空格 / E</b> 上升、<b>Shift / Q</b> 下降、点击画面后移动鼠标转视角、滚轮调速、Esc 释放鼠标。</li>
       </ul>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import Icon from '../components/Icon.vue';
 import { invoke } from '../bridge';
-import { state, toast } from '../store';
+import { state, toast, fmtBytes } from '../store';
 
+// ---------------- 蓝图列表（原有） ----------------
 const instances = ref<any[]>([]);
 const instanceName = ref(state.info?.selectedInstance || '');
 const items = ref<any[]>([]);
@@ -133,19 +224,519 @@ async function copy(t: string) {
   try { await navigator.clipboard.writeText(t); toast('已复制链接', 'ok'); } catch { toast('复制失败', 'warn'); }
 }
 
-watch(instanceName, () => load(1));
+watch(instanceName, () => { load(1); loadFiles(); });
+
+// ---------------- 3D 投影预览 ----------------
+const proj = ref<any>(null);
+const projError = ref('');
+const projLoading = ref(false);
+const files = ref<any[]>([]);
+const filesInstance = ref('');
+const sliceFrom = ref(0);
+const sliceTo = ref(0);
+const speedMul = ref(1);
+const meshBuilding = ref(false);
+const triangles = ref(0);
+const glwrap = ref<HTMLElement | null>(null);
+const glcanvas = ref<HTMLCanvasElement | null>(null);
+const pointerLocked = ref(false);
+
+let gl: WebGL2RenderingContext | null = null;
+let prog: WebGLProgram | null = null;
+let vao: WebGLVertexArrayObject | null = null;
+let posBuf: WebGLBuffer | null = null, colBuf: WebGLBuffer | null = null, nrmBuf: WebGLBuffer | null = null, idxBuf: WebGLBuffer | null = null, uvBuf: WebGLBuffer | null = null;
+// 方块贴图图集（每块 3 个面：侧面 / 顶面 / 底面）
+const ATLAS_COLS = 16, TILE = 32;
+let texAtlas: HTMLCanvasElement | null = null, glTexVal: WebGLTexture | null = null, texRows = 1;
+let texTint: number[] = [];
+const texLoaded = ref(0), texMissing = ref(0), texNote = ref("");
+let indexCount = 0;
+let raf = 0, lastT = 0;
+let camX = 0, camY = 0, camZ = 0, yaw = 0, pitch = 0;
+const keys = new Set<string>();
+let dragging = false, lastMouse = { x: 0, y: 0 };
+let bound = false, ro: ResizeObserver | null = null;
+let blocksCache: Uint16Array | null = null;
+let paletteAir: boolean[] = [];
+let projSizeX = 0, projSizeY = 0, projSizeZ = 0;
+let meshSpan = 1;
+
+function shortName(n: string) { return n.replace(/^minecraft:/, '').replace(/_/g, ' '); }
+function argb(c: number) { const u = c >>> 0; return `rgb(${(u >> 16) & 255},${(u >> 8) & 255},${u & 255})`; }
+function isAirName(n: string) { return /(^|:)(air|cave_air|void_air|structure_void)$/.test(n || ''); }
+
+async function loadPath(path: string) {
+  projLoading.value = true; projError.value = '';
+  try {
+    const res = await invoke<any>('projection.load', { path });
+    if (!res?.ok) { projError.value = res?.error || '打开失败'; return; }
+    await acceptProjection(res);
+  } catch (e: any) { projError.value = e.message; }
+  finally { projLoading.value = false; }
+}
+
+async function pickFile() {
+  projLoading.value = true; projError.value = '';
+  try {
+    const res = await invoke<any>('projection.pick');
+    if (res?.ok) await acceptProjection(res);
+    else if (!res?.cancelled) projError.value = res?.error || '打开失败';
+  } catch (e: any) { projError.value = e.message; }
+  finally { projLoading.value = false; }
+}
+
+async function loadDemo() {
+  projLoading.value = true; projError.value = '';
+  try {
+    const res = await invoke<any>('projection.load', { demo: true });
+    if (res?.ok) await acceptProjection(res);
+    else projError.value = res?.error || '示例文件缺失（Assets/demo/house.schem）';
+  } catch (e: any) { projError.value = e.message; }
+  finally { projLoading.value = false; }
+}
+
+async function acceptProjection(res: any) {
+  proj.value = res;
+  sliceFrom.value = 0; sliceTo.value = Math.max(0, (res.sizeY || 1) - 1);
+  projSizeX = res.sizeX; projSizeY = res.sizeY; projSizeZ = res.sizeZ;
+  paletteAir = (res.palette || []).map((n: string) => isAirName(n));
+  // gzip 解压方块数组（ushort 小端）
+  const bin = atob(res.blocks || '');
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  let raw: ArrayBuffer;
+  try {
+    const ds = new (window as any).DecompressionStream('gzip');
+    raw = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
+  } catch (e: any) { projError.value = '无法解压方块数据：' + e.message; return; }
+  blocksCache = new Uint16Array(raw);
+  await loadTextures();
+  await nextTick();
+  ensureGl();
+  if (gl && texAtlas) ensureTexture();
+  buildMesh();
+  fitCamera();
+  startLoop();
+}
+
+function buildFromSlice() {
+  if (!proj.value) return;
+  sliceFrom.value = Math.max(0, Math.min(projSizeY - 1, Math.round(sliceFrom.value) || 0));
+  sliceTo.value = Math.max(sliceFrom.value, Math.min(projSizeY - 1, Math.round(sliceTo.value) || 0));
+  buildMesh();
+}
+function resetSlice() {
+  sliceFrom.value = 0; sliceTo.value = Math.max(0, projSizeY - 1);
+  buildMesh();
+}
+
+function ensureGl() {
+  if (gl) return;
+  const cv = glcanvas.value; if (!cv) return;
+  try {
+    const ctx = cv.getContext('webgl2', { antialias: true, alpha: false });
+    if (!ctx) { projError.value = '当前环境不支持 WebGL2，3D 预览不可用'; return; }
+    gl = ctx;
+    const vs = `#version 300 es
+      in vec3 aPos; in vec3 aCol; in vec3 aNrm; in vec2 aUV;
+      uniform mat4 uProj; uniform mat4 uView;
+      out vec3 vCol; out vec3 vNrm; out vec3 vPos; out vec2 vUv;
+      void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); vCol = aCol; vNrm = aNrm; vPos = aPos; vUv = aUV; }`;
+    const fs = `#version 300 es
+      precision highp float;
+      in vec3 vCol; in vec3 vNrm; in vec3 vPos; in vec2 vUv;
+      uniform vec3 uCam; uniform float uSpan; uniform sampler2D uTex; uniform float uUseTex;
+      out vec4 outColor;
+      void main() {
+        vec3 base;
+        if (uUseTex > 0.5) {
+          vec4 tx = texture(uTex, vUv);
+          if (tx.a < 0.12) discard;
+          base = tx.rgb * vCol;
+        } else { base = vCol; }
+        float dist = length(vPos - uCam);
+        float fog = clamp((dist - uSpan * 1.1) / (uSpan * 2.6), 0.0, 1.0);
+        vec3 c = mix(base, vec3(0.80, 0.86, 0.93), fog * 0.65);
+        outColor = vec4(c, 1.0);
+      }`;
+    const compile = (type: number, src: string) => {
+      const s = ctx.createShader(type)!; ctx.shaderSource(s, src); ctx.compileShader(s);
+      if (!ctx.getShaderParameter(s, ctx.COMPILE_STATUS)) throw new Error(ctx.getShaderInfoLog(s) || 'shader error');
+      return s;
+    };
+    const p = ctx.createProgram()!;
+    ctx.attachShader(p, compile(ctx.VERTEX_SHADER, vs));
+    ctx.attachShader(p, compile(ctx.FRAGMENT_SHADER, fs));
+    ctx.bindAttribLocation(p, 0, 'aPos'); ctx.bindAttribLocation(p, 1, 'aCol'); ctx.bindAttribLocation(p, 2, 'aNrm'); ctx.bindAttribLocation(p, 3, 'aUV');
+    ctx.linkProgram(p);
+    if (!ctx.getProgramParameter(p, ctx.LINK_STATUS)) throw new Error(ctx.getProgramInfoLog(p) || 'link error');
+    prog = p;
+    vao = ctx.createVertexArray();
+    posBuf = ctx.createBuffer(); colBuf = ctx.createBuffer(); nrmBuf = ctx.createBuffer(); idxBuf = ctx.createBuffer(); uvBuf = ctx.createBuffer();
+    ctx.bindVertexArray(vao);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, posBuf); ctx.enableVertexAttribArray(0); ctx.vertexAttribPointer(0, 3, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, colBuf); ctx.enableVertexAttribArray(1); ctx.vertexAttribPointer(1, 3, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, nrmBuf); ctx.enableVertexAttribArray(2); ctx.vertexAttribPointer(2, 3, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, uvBuf); ctx.enableVertexAttribArray(3); ctx.vertexAttribPointer(3, 2, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, idxBuf);
+    ctx.bindVertexArray(null);
+    ctx.enable(ctx.DEPTH_TEST);
+    ctx.disable(ctx.CULL_FACE);
+    resizeGl();
+    if (glwrap.value && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => resizeGl()); ro.observe(glwrap.value);
+    }
+  } catch (e: any) { projError.value = e.message || String(e); gl = null; }
+}
+
+function resizeGl() {
+  const cv = glcanvas.value; if (!cv || !gl || !glwrap.value) return;
+  const r = glwrap.value.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+}
+
+const FACES: [number, number, number, number[][]][] = [
+  // [法线 x,y,z], 4 角点偏移（以方块为单位）
+  [0, 1, 0, [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]]],
+  [0, -1, 0, [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]],
+  [1, 0, 0, [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]]],
+  [-1, 0, 0, [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]],
+  [0, 0, 1, [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]],
+  [0, 0, -1, [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]]],
+];
+
+function buildMesh() {
+  if (!gl || !prog || !proj.value || !blocksCache) return;
+  const blocks = blocksCache, sx = projSizeX, sy = projSizeY, sz = projSizeZ;
+  if (!sx || !sy || !sz) return;
+  if (proj.value.nonAir > 500000) { projError.value = '投影较大（' + proj.value.nonAir + ' 个方块），3D 预览只支持 50 万方块以内；可以缩小 Y 层范围再试。'; triangles.value = 0; return; }
+  meshBuilding.value = true;
+  const y0 = Math.max(0, Math.min(sy - 1, sliceFrom.value)), y1 = Math.max(y0, Math.min(sy - 1, sliceTo.value));
+  const colors = proj.value.colors as number[];
+  // 第一遍数面，第二遍填缓冲，避免巨大 JS 数组扩容
+  const airAt = (x: number, y: number, z: number) => {
+    if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) return true;
+    const p = blocks[(y * sz + z) * sx + x];
+    return paletteAir[p] !== false;
+  };
+  let quads = 0;
+  for (let y = y0; y <= y1; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) {
+    const idx = (y * sz + z) * sx + x;
+    const p = blocks[idx];
+    if (paletteAir[p] !== false) continue;
+    for (let f = 0; f < 6; f++) {
+      const [nx, ny, nz] = FACES[f];
+      if (!airAt(x + nx, y + ny, z + nz)) continue;
+      if (ny !== 0) { if (y + ny < y0 || y + ny > y1) { if (!(y + ny === y0 - 1 && y === y0) && !(y + ny === y1 + 1 && y === y1)) continue; } }
+      quads++;
+    }
+  }
+  if (quads === 0) { indexCount = 0; triangles.value = 0; meshBuilding.value = false; projError.value = '这个 Y 范围里没有方块'; drawGl(); return; }
+  triangles.value = quads * 2;
+  const pos = new Float32Array(quads * 4 * 3);
+  const col = new Float32Array(quads * 4 * 3);
+  const nrm = new Float32Array(quads * 4 * 3);
+  const uvs = new Float32Array(quads * 4 * 2);
+  const idx = new Uint32Array(quads * 6);
+  const useTex = !!(texAtlas && glTexVal);
+  let v = 0, k = 0;
+  const ox = sx / 2, oz = sz / 2;
+  for (let y = y0; y <= y1; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) {
+    const pi = (y * sz + z) * sx + x;
+    const p = blocks[pi];
+    if (paletteAir[p] !== false) continue;
+    const c = colors[p] >>> 0;
+    const r = ((c >> 16) & 255) / 255, g = ((c >> 8) & 255) / 255, b = (c & 255) / 255;
+    const tint = texTint[p] ?? 0xFFFFFF;
+    const tr = ((tint >> 16) & 255) / 255, tg = ((tint >> 8) & 255) / 255, tb = (tint & 255) / 255;
+    for (let f = 0; f < 6; f++) {
+      const [nx, ny, nz, corners] = FACES[f];
+      if (!airAt(x + nx, y + ny, z + nz)) continue;
+      if (ny !== 0) { if (y + ny < y0 || y + ny > y1) { if (!(y + ny === y0 - 1 && y === y0) && !(y + ny === y1 + 1 && y === y1)) continue; } }
+      const shade = ny === 1 ? 1.0 : ny === -1 ? 0.62 : ny !== 0 ? 0.82 : (nz !== 0 ? 0.76 : 0.88);
+      const slot = f === 0 ? 1 : f === 1 ? 2 : 0;   // 顶 / 底 / 侧面
+      const kTile = p * 3 + slot;
+      const tc = kTile % ATLAS_COLS, trw = Math.floor(kTile / ATLAS_COLS);
+      for (let q = 0; q < 4; q++) {
+        const co = corners[q];
+        pos[v * 3] = x + co[0] - ox; pos[v * 3 + 1] = y + co[1]; pos[v * 3 + 2] = z + co[2] - oz;
+        if (useTex) { col[v * 3] = tr * shade; col[v * 3 + 1] = tg * shade; col[v * 3 + 2] = tb * shade; }
+        else { col[v * 3] = r * shade; col[v * 3 + 1] = g * shade; col[v * 3 + 2] = b * shade; }
+        nrm[v * 3] = nx; nrm[v * 3 + 1] = ny; nrm[v * 3 + 2] = nz;
+        let fu = 0, fv = 0;
+        if (useTex) {
+          if (f === 0 || f === 1) { fu = co[0]; fv = co[2]; }
+          else if (f === 2 || f === 3) { fu = co[2]; fv = 1 - co[1]; }
+          else { fu = co[0]; fv = 1 - co[1]; }
+        }
+        uvs[v * 2] = (tc + fu) / ATLAS_COLS;
+        uvs[v * 2 + 1] = (trw + fv) / texRows;
+        v++;
+      }
+      const base = v - 4;
+      idx[k++] = base; idx[k++] = base + 1; idx[k++] = base + 2; idx[k++] = base; idx[k++] = base + 2; idx[k++] = base + 3;
+    }
+  }
+  const ctx = gl;
+  ctx.bindVertexArray(vao);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, posBuf); ctx.bufferData(ctx.ARRAY_BUFFER, pos, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, colBuf); ctx.bufferData(ctx.ARRAY_BUFFER, col, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, nrmBuf); ctx.bufferData(ctx.ARRAY_BUFFER, nrm, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, uvBuf); ctx.bufferData(ctx.ARRAY_BUFFER, uvs, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, idxBuf); ctx.bufferData(ctx.ELEMENT_ARRAY_BUFFER, idx, ctx.STATIC_DRAW);
+  ctx.bindVertexArray(null);
+  indexCount = idx.length;
+  meshSpan = Math.max(sx, sy, sz);
+  meshBuilding.value = false;
+  drawGl();
+}
+
+async function loadTextures() {
+  texAtlas = null; texTint = []; texLoaded.value = 0; texMissing.value = 0; texNote.value = ''; glTexVal = null;
+  const pv = proj.value; if (!pv) return;
+  try {
+    const res = await invoke<any>('projection.textures', { names: pv.palette, instance: instanceName.value || state.info?.selectedInstance || '' });
+    if (!res?.ok) { texNote.value = res?.error || ''; return; }
+    const n = (res.textures || []).length;
+    if (!n) return;
+    const rows = Math.max(1, Math.ceil((n * 3) / ATLAS_COLS));
+    const cv = document.createElement('canvas'); cv.width = ATLAS_COLS * TILE; cv.height = rows * TILE;
+    const c2 = cv.getContext('2d')!; c2.imageSmoothingEnabled = false;
+    const jobs: Promise<void>[] = [];
+    for (let i = 0; i < n; i++) {
+      const t: any = res.textures[i] || {};
+      texTint[i] = t.tint === undefined ? 0xFFFFFF : (t.tint & 0xFFFFFF);
+      const urls = [t.side, t.top, t.bottom];
+      for (let s = 0; s < 3; s++) {
+        const url = urls[s]; if (!url) continue;
+        const k = i * 3 + s; const px = (k % ATLAS_COLS) * TILE, py = Math.floor(k / ATLAS_COLS) * TILE;
+        jobs.push(new Promise<void>((resolve) => {
+          const im = new Image();
+          im.onload = () => { try { c2.drawImage(im, px, py, TILE, TILE); } catch { /* ignore */ } resolve(); };
+          im.onerror = () => resolve();
+          im.src = url;
+        }));
+      }
+    }
+    await Promise.all(jobs);
+    texAtlas = cv; texRows = rows; texLoaded.value = res.loaded || 0; texMissing.value = res.missing || 0;
+    texNote.value = res.source ? ('来自 ' + String(res.source).split(/[\\/]/).pop()) : '';
+  } catch (e: any) { texNote.value = e.message || ''; }
+}
+
+function ensureTexture() {
+  if (!gl || !texAtlas) return;
+  if (!glTexVal) glTexVal = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, glTexVal);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, texAtlas);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+}
+
+function fitCamera() {
+  if (!proj.value) return;
+  const sx = projSizeX, sy = projSizeY, sz = projSizeZ;
+  const d = Math.max(sx, sy, sz, 4);
+  const fov = Math.PI / 3;
+  const dist = d / (2 * Math.tan(fov / 2)) * 1.5 + d * 0.25;
+  const ty = Math.min(sy, sliceTo.value + 1) / 2;
+  camX = dist * 0.72; camY = ty + dist * 0.55; camZ = dist * 0.78;
+  const dx = -camX, dy = ty - camY, dz = -camZ;
+  yaw = Math.atan2(dx, -dz);
+  pitch = Math.asin(dy / Math.hypot(dx, dy, dz));
+  speedMul.value = 1;
+}
+
+function startLoop() {
+  if (raf) return;
+  lastT = 0;
+  if (!bound) {
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    document.addEventListener('pointerlockchange', onPlc);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    bound = true;
+  }
+  raf = requestAnimationFrame(frame);
+}
+function stopLoop() {
+  if (raf) cancelAnimationFrame(raf); raf = 0;
+  if (bound) {
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('blur', onBlur);
+    document.removeEventListener('pointerlockchange', onPlc);
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    bound = false;
+  }
+  keys.clear();
+}
+function onPlc() { pointerLocked.value = document.pointerLockElement === glcanvas.value; }
+function onBlur() { keys.clear(); dragging = false; }
+function typing(t: EventTarget | null) {
+  const el = t as HTMLElement | null; if (!el || !el.tagName) return false;
+  return ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable;
+}
+function onKeyDown(e: KeyboardEvent) {
+  if (typing(e.target) || !proj.value) return;
+  // 只有指针锁定或画布获得焦点时才响应，避免在页面别处打字时误触
+  const active = document.pointerLockElement === glcanvas.value || document.activeElement === glcanvas.value;
+  if (!active) return;
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyE', 'KeyQ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+    keys.add(e.code); e.preventDefault();
+  }
+}
+function onKeyUp(e: KeyboardEvent) { keys.delete(e.code); }
+function onDown(ev: MouseEvent) {
+  if (ev.button !== 0) return;
+  const cv = glcanvas.value; if (!cv) return;
+  cv.focus();
+  dragging = true; lastMouse = { x: ev.clientX, y: ev.clientY };
+  try { cv.requestPointerLock(); } catch { /* ignore */ }
+}
+function onMove(ev: MouseEvent) {
+  if (!proj.value) return;
+  if (document.pointerLockElement === glcanvas.value) {
+    yaw += (ev.movementX || 0) * 0.0022;
+    pitch = Math.max(-1.5, Math.min(1.5, pitch - (ev.movementY || 0) * 0.0022));
+  } else if (dragging) {
+    yaw += (ev.clientX - lastMouse.x) * 0.004;
+    pitch = Math.max(-1.5, Math.min(1.5, pitch - (ev.clientY - lastMouse.y) * 0.004));
+    lastMouse = { x: ev.clientX, y: ev.clientY };
+  }
+}
+function onUp() { dragging = false; }
+
+function perspective(fov: number, aspect: number, near: number, far: number): Float32Array {
+  const f = 1 / Math.tan(fov / 2), nf = 1 / (near - far);
+  return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]);
+}
+function lookAt(ex: number, ey: number, ez: number, cx: number, cy: number, cz: number): Float32Array {
+  let zx = ex - cx, zy = ey - cy, zz = ez - cz;
+  let l = Math.hypot(zx, zy, zz) || 1; zx /= l; zy /= l; zz /= l;
+  let xx = zz, xz = -zx; // up = (0,1,0) → x = up × z = (zz, 0, -zx)（归一化后）
+  l = Math.hypot(xx, xz) || 1; xx /= l; xz /= l;
+  const xy = 0;
+  const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+  return new Float32Array([
+    xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0,
+    -(xx * ex + xy * ey + xz * ez), -(yx * ex + yy * ey + yz * ez), -(zx * ex + zy * ey + zz * ez), 1,
+  ]);
+}
+
+function drawGl() {
+  const cv = glcanvas.value;
+  if (!gl || !prog || !cv) return;
+  resizeGl();
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.clearColor(0.80, 0.86, 0.93, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  if (indexCount === 0) return;
+  const aspect = cv.width / Math.max(1, cv.height);
+  const span = meshSpan || 16;
+  const projM = perspective(Math.PI / 3, aspect, Math.max(0.05, span / 2000), Math.max(400, span * 8));
+  const cp = Math.cos(pitch), sp = Math.sin(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const fx = sy * cp, fy = sp, fz = -cy * cp;
+  const viewM = lookAt(camX, camY, camZ, camX + fx, camY + fy, camZ + fz);
+  gl.useProgram(prog);
+  gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uProj'), false, projM);
+  gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uView'), false, viewM);
+  gl.uniform3f(gl.getUniformLocation(prog, 'uCam'), camX, camY, camZ);
+  gl.uniform1f(gl.getUniformLocation(prog, 'uSpan'), span);
+  if (glTexVal) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, glTexVal); gl.uniform1i(gl.getUniformLocation(prog, 'uTex'), 0); }
+  gl.uniform1f(gl.getUniformLocation(prog, 'uUseTex'), glTexVal && texAtlas ? 1 : 0);
+  gl.bindVertexArray(vao);
+  gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
+  gl.bindVertexArray(null);
+}
+
+function frame(t: number) {
+  raf = requestAnimationFrame(frame);
+  const dt = lastT ? Math.min(0.05, (t - lastT) / 1000) : 0;
+  lastT = t;
+  if (keys.size) {
+    const speed = (Math.max(projSizeX, projSizeY, projSizeZ, 4) / 5) * speedMul.value;
+    let f = 0, rgt = 0, up = 0;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) rgt += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) rgt -= 1;
+    if (keys.has('Space') || keys.has('KeyE')) up += 1;
+    if (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyQ')) up -= 1;
+    const cp = Math.cos(pitch), sp = Math.sin(pitch), sy2 = Math.sin(yaw), cy2 = Math.cos(yaw);
+    const fx = sy2 * cp, fy = sp, fz = -cy2 * cp;
+    camX += (fx * f + cy2 * rgt) * speed * dt;
+    camY += (fy * f + up) * speed * dt;
+    camZ += (fz * f + sy2 * rgt) * speed * dt;
+  }
+  drawGl();
+}
+
+function onWheel(ev: WheelEvent) {
+  if (!proj.value) return;
+  speedMul.value = Math.max(0.1, Math.min(10, speedMul.value * (ev.deltaY < 0 ? 1.15 : 0.87)));
+}
+
+async function loadFiles() {
+  try {
+    const res = await invoke<any>('projection.files', { instance: filesInstance.value || instanceName.value || '' });
+    files.value = res?.ok ? (res.files || []) : [];
+  } catch { files.value = []; }
+}
 
 onMounted(async () => {
   try {
     const res = await invoke<any>('instances.list');
     instances.value = res.instances || [];
   } catch { /* ignore */ }
-  await load(1);
+  await Promise.all([load(1), loadFiles()]);
+  // 把滚轮挂到预览容器（用捕获阶段，不影响蓝图列表滚动）
+  window.addEventListener('wheel', onStageWheel, { passive: false });
 });
+onUnmounted(() => {
+  stopLoop();
+  ro?.disconnect();
+  window.removeEventListener('wheel', onStageWheel);
+});
+function onStageWheel(ev: WheelEvent) {
+  if (!proj.value) return;
+  const el = glwrap.value;
+  if (el && ev.target instanceof Node && el.contains(ev.target)) { ev.preventDefault(); onWheel(ev); }
+}
 </script>
 
 <style scoped>
-.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; flex-wrap: wrap; }
+.viewer-grid { display: flex; gap: 14px; align-items: flex-start; }
+.viewer-card { flex: 1; min-width: 0; padding: 12px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+.viewer-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 26px; }
+.proj-name { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; max-width: 320px; }
+.proj-error { color: var(--danger); display: flex; align-items: center; gap: 6px; }
+.viewer-stage { position: relative; width: 100%; height: 430px; border-radius: 10px; overflow: hidden; background: #ccdbeb; cursor: grab; }
+.viewer-stage:active { cursor: grabbing; }
+.gl-canvas { width: 100%; height: 100%; display: block; outline: none; }
+.stage-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: #234; font-size: 13px; background: rgba(204,219,235,0.7); }
+.gl-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: rgba(15, 23, 32, 0.62); color: #fff; font-size: 11.5px; white-space: nowrap; pointer-events: none; backdrop-filter: blur(4px); }
+.gl-hint.locked { background: rgba(30, 90, 50, 0.72); }
+.viewer-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 36px 16px 30px; text-align: center; border: 1px dashed var(--border-strong); border-radius: 10px; background: var(--surface-2); }
+.viewer-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.side { width: 268px; flex: none; display: flex; flex-direction: column; gap: 12px; }
+.side-card { padding: 14px; }
+.mat-list { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
+.mat-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.mat-color { width: 14px; height: 14px; border-radius: 4px; flex: none; border: 1px solid var(--border); }
+.file-list { display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow-y: auto; }
+.file-row { display: flex; align-items: center; gap: 7px; padding: 5px 6px; border: none; border-radius: 7px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; text-align: left; }
+.file-row:hover { background: var(--surface-3); }
+.lib-title { margin: 18px 0 8px; }
 .toolbar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; flex-wrap: wrap; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
 .bp { overflow: hidden; display: flex; flex-direction: column; transition: box-shadow var(--dur) var(--ease), transform var(--dur) var(--ease); }
@@ -159,4 +750,5 @@ onMounted(async () => {
 .pager { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 16px 0; }
 .note { margin-top: 14px; padding: 14px 16px; }
 .note-list { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; line-height: 1.7; }
+@media (max-width: 1100px) { .viewer-grid { flex-direction: column; } .side { width: 100%; flex-direction: row; flex-wrap: wrap; } .side-card { flex: 1; min-width: 240px; } }
 </style>

@@ -48,6 +48,14 @@ static const VersionEntry VERSIONS[] = {
     { MC_1_21_1,  "1.21.1"   },
     { MC_1_21_3,  "1.21.3"   },
     { MC_1_21_WD, "1.21.4"   },  // Winter Drop，对应 1.21.4+
+    { MC_1_21_5,  "1.21.5"   },
+    { MC_1_21_6,  "1.21.6"   },
+    { MC_1_21_9,  "1.21.9"   },
+    { MC_1_21_11, "1.21.11"  },
+    { MC_26_1,    "26.1"     },
+    { MC_26_2,    "26.2"     },
+    { MC_26_3,    "26.3"     },
+    { MC_26_4,    "26.4"     },
 };
 
 #define VERSION_COUNT ((int)(sizeof(VERSIONS) / sizeof(VERSIONS[0])))

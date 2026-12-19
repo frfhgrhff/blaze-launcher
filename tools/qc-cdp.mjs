@@ -95,6 +95,17 @@ try {
     const x = Number(rest[0]), y = Number(rest[1]);
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     console.log('moved ' + x + ',' + y);
+  } else if (cmd === 'key' || cmd === 'keydown' || cmd === 'keyup') {
+    const dir = cmd === 'keydown' ? 'down' : cmd === 'keyup' ? 'up' : rest[0];
+    const code = cmd === 'key' ? rest[1] : rest[0];
+    const key = code === 'Space' ? ' ' : code.startsWith('Key') ? code.slice(3).toLowerCase() : code;
+    const vk = code === 'Space' ? 32 : code.startsWith('Key') ? code.charCodeAt(3) : code.startsWith('Shift') ? 16 : 0;
+    await send('Input.dispatchKeyEvent', { type: dir === 'down' ? 'rawKeyDown' : 'keyUp', code, key, windowsVirtualKeyCode: vk });
+    console.log('key ' + dir + ' ' + code);
+  } else if (cmd === 'wheel') {
+    const x = Number(rest[0]), y = Number(rest[1]), dy = Number(rest[2] || -120);
+    await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: dy });
+    console.log('wheel ' + dy + ' at ' + x + ',' + y);
   } else if (cmd === 'logs') {
     console.log(JSON.stringify(logs, null, 2));
   } else if (cmd === 'console') {

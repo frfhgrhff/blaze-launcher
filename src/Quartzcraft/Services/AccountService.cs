@@ -183,7 +183,15 @@ public sealed class AccountService
             "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode",
             new FormUrlEncodedContent(form), ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
-        if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"获取设备码失败：{ExtractError(body) ?? body[..Math.Min(200, body.Length)]}");
+        if (!resp.IsSuccessStatusCode)
+        {
+            var err = ExtractError(body) ?? body[..Math.Min(200, body.Length)];
+            if (body.Contains("unauthorized_client") || body.Contains("invalid_client"))
+                err = "客户端 ID 无效，或这个 Azure 应用没有开启「个人 Microsoft 帐户」(consumers) 登录（" + err + "）";
+            else if (body.Contains("invalid_request"))
+                err = "设备码请求被拒绝：请检查客户端 ID 是否是「移动和桌面应用」类型（" + err + "）";
+            throw new InvalidOperationException($"获取设备码失败：{err}");
+        }
 
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
@@ -261,7 +269,16 @@ public sealed class AccountService
             new StringContent(xstsBody, Encoding.UTF8, "application/json"), ct);
         var xstsText = await xstsResp.Content.ReadAsStringAsync(ct);
         if (!xstsResp.IsSuccessStatusCode)
-            throw new InvalidOperationException("XSTS 授权失败：该微软账号可能没有 Xbox 档案，或年龄限制不允许登录 Minecraft。");
+        {
+            // 借鉴 PCL2 的 Xbox 错误码提示（XErr 字段）
+            string hint;
+            if (xstsText.Contains("2148916233")) hint = "该微软账号还没有 Xbox 账户，请先到 xbox.com 注册（或登录一次 Xbox 应用）后再试";
+            else if (xstsText.Contains("2148916238")) hint = "该账号年龄不足 13 岁（或出生日期未填写），请到 account.live.com 修改出生日期后再试";
+            else if (xstsText.Contains("2148916235")) hint = "当前网络所在的国家或地区无法登录 Xbox Live，请更换网络 / 节点后再试";
+            else if (xstsText.Contains("2148916227")) hint = "该微软账号已被 Xbox Live 封禁，无法登录";
+            else hint = $"该账号可能没有 Xbox 档案，或年龄限制不允许登录 Minecraft（HTTP {(int)xstsResp.StatusCode}）";
+            throw new InvalidOperationException("XSTS 授权失败：" + hint);
+        }
         using var xstsDoc = JsonDocument.Parse(xstsText);
         var xstsToken = xstsDoc.RootElement.GetProperty("Token").GetString()!;
         var xuid = xstsDoc.RootElement.TryGetProperty("DisplayClaims", out var dc) && dc.GetProperty("xui")[0].TryGetProperty("xid", out var xidEl) ? xidEl.GetString() : null;
@@ -270,7 +287,18 @@ public sealed class AccountService
         using var mcResp = await DownloadService.Http.PostAsync("https://api.minecraftservices.com/authentication/login_with_xbox",
             new StringContent(Json.Serialize(new { identityToken = $"XBL3.0 x={uhs};{xstsToken}" }), Encoding.UTF8, "application/json"), ct);
         var mcText = await mcResp.Content.ReadAsStringAsync(ct);
-        if (!mcResp.IsSuccessStatusCode) throw new InvalidOperationException("Minecraft 登录失败：请确认该账号已拥有 Minecraft Java 版。");
+        if (!mcResp.IsSuccessStatusCode)
+        {
+            // 同样参考 PCL2：429 太频繁 / 403 当前 IP 异常 / 503 服务问题 / 其他再按「没有 Java 版」提示
+            var st = (int)mcResp.StatusCode;
+            string reason;
+            if (st == 429) reason = "登录尝试太过频繁，请等几分钟后再试";
+            else if (st == 403) reason = "当前 IP 的登录尝试异常；如果用了 VPN 或加速器，请关掉或换节点后再试";
+            else if (st == 503) reason = "Mojang 服务器暂时不可用，请稍后再试";
+            else if (mcText.Contains("ACCOUNT_SUSPENDED")) reason = "该账号已被封禁，无法登录";
+            else reason = "请确认该账号已拥有 Minecraft Java 版（HTTP " + st + "）";
+            throw new InvalidOperationException("Minecraft 登录失败：" + reason);
+        }
         using var mcDoc = JsonDocument.Parse(mcText);
         var mcToken = mcDoc.RootElement.GetProperty("access_token").GetString()!;
         var expiresIn = mcDoc.RootElement.TryGetProperty("expires_in", out var ei) ? ei.GetInt64() : 86400;

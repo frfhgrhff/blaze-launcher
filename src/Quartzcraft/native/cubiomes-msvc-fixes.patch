@@ -1,0 +1,259 @@
+warning: in the working copy of 'rng.h', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'terrainnoise.c', LF will be replaced by CRLF the next time Git touches it
+diff --git a/carver.c b/carver.c
+index 30b1656..5082cde 100644
+--- a/carver.c
++++ b/carver.c
+@@ -184,7 +184,7 @@ static void carveCanyonInner(const CanyonCarverConfig *ccc, int mc, uint64_t *rn
+ void carveCanyon(uint64_t seed, int mc, int chunkX, int chunkZ, const CanyonCarverConfig *ccc, int canyonCarverType, int biomes[17][17], Pos3List* poses) {
+     const int worldHeight = mc > MC_1_17_1 ? 384 : 256;
+     int slots = BITNSLOTS(256 * worldHeight);
+-    char carvingMask[slots];
++    char carvingMask[BITNSLOTS(256 * 384)];
+     memset(carvingMask, 0, slots);
+ 
+     for (int relChunkX = -8; relChunkX <= 8; ++relChunkX) {
+@@ -259,7 +259,7 @@ static void carveCanyonInner(const CanyonCarverConfig *ccc, int mc, uint64_t *rn
+         worldMinY = 0;
+         worldHeight = 256;
+     }
+-    float widthFactors[worldHeight];
++    float widthFactors[384];
+     initWidthFactors(rnd, worldHeight, widthFactors, ccc);
+     float f = 0.0F;
+     float g = 0.0F;
+@@ -304,7 +304,7 @@ void carveCave(uint64_t seed, int mc, int chunkX, int chunkZ, const CaveCarverCo
+         worldHeight = ccc->dim == DIM_OVERWORLD ? 256 : 128;
+     }
+     int slots = BITNSLOTS(256 * worldHeight);
+-    char carvingMask[slots];
++    char carvingMask[BITNSLOTS(256 * 384)];
+     memset(carvingMask, 0, slots);
+ 
+     for (int relChunkX = -8; relChunkX <= 8; ++relChunkX) {
+diff --git a/features/abandoned_camp.c b/features/abandoned_camp.c
+index fd0a81b..76f5398 100644
+--- a/features/abandoned_camp.c
++++ b/features/abandoned_camp.c
+@@ -574,7 +574,7 @@ int getAbandonedCampPieces(Piece *list, StructureSaltConfig ssconf, StructureVar
+     uint64_t rng = chunkGenerateRnd(seed, chunkX, chunkZ);
+     rng = (rng * 205749139540585ULL + 277363943098ULL) & MASK48; // skip nextInt(4) and nextInt(10)
+     int campCount = 3 * 15 + 4;
+-    int positions[campCount];
++    int positions[49];
+     for (int i = 0; i < campCount; i++) {
+         positions[i] = i;
+     }
+diff --git a/features/ore.c b/features/ore.c
+index 543c0e6..fd21cad 100644
+--- a/features/ore.c
++++ b/features/ore.c
+@@ -809,7 +809,7 @@ void generateOrePositions(const Generator *g, const SurfaceNoise *sn, const OreC
+ static void generateVeinPart264(const OreConfig *config, RandomSource *rnd, double x0, double x1, double z0, double z1, double y0, double y1, int xStart, int zStart, int sizeXZ, Pos3List *pos3s) {
+     int size = config->size;
+     if (size == 0) return;
+-    double data[size * 4];
++    double *data = (double *) malloc((size_t) (size * 4) * sizeof(double));
+     double maxRadius = 0.0;
+ 
+     for (int i = 0; i < size; i++) {
+@@ -859,8 +859,8 @@ static void generateVeinPart264(const OreConfig *config, RandomSource *rnd, doub
+     int highestAllowedY = config->dim == DIM_OVERWORLD ? 319 : 255;
+     int gridMaxX = xStart + sizeXZ - 1;
+     int gridMaxZ = zStart + sizeXZ - 1;
+-    int columnMinY[sizeXZ * sizeXZ];
+-    int columnMaxY[sizeXZ * sizeXZ];
++    int *columnMinY = (int *) malloc((size_t) (sizeXZ * sizeXZ) * sizeof(int));
++    int *columnMaxY = (int *) malloc((size_t) (sizeXZ * sizeXZ) * sizeof(int));
+     for (int i = 0; i < sizeXZ * sizeXZ; i++) {
+         columnMinY[i] = INT_MAX;
+         columnMaxY[i] = INT_MIN;
+@@ -947,6 +947,7 @@ static void generateVeinPart264(const OreConfig *config, RandomSource *rnd, doub
+             }
+         }
+     }
++    free(data); free(columnMinY); free(columnMaxY);
+ }
+ 
+ void generateVeinPart(int mc, const OreConfig *config, RandomSource *rnd, double offsetXPos, double offsetXNeg, double offsetZPos, double offsetZNeg, double offsetYPos, double offsetYNeg, int startX, int startY, int startZ, int oreSize, int radius, Pos3List* pos3s)
+@@ -959,10 +960,10 @@ void generateVeinPart(int mc, const OreConfig *config, RandomSource *rnd, double
+     const int minBuildHeight = mc <= MC_1_17 ? 0 : -64;
+     const int maxBuildHeight = mc <= MC_1_17 ? 256 : 320;
+     int slots = BITNSLOTS(oreSize * radius * oreSize);
+-    char bitSet[slots];
++    char *bitSet = (char *) malloc((size_t) slots);
+     memset(bitSet, 0, slots);
+     int size = config->size;
+-    double store[4 * size];
++    double *store = (double *) malloc((size_t) (4 * size) * sizeof(double));
+ 
+     for (int i = 0; i < size; ++i) {
+         float percent = (float)i / (float)size;
+@@ -1048,4 +1049,5 @@ void generateVeinPart(int mc, const OreConfig *config, RandomSource *rnd, double
+             }
+         }
+     }
++    free(bitSet); free(store);
+ }
+diff --git a/finders.c b/finders.c
+index 8958ccf..746c50b 100644
+--- a/finders.c
++++ b/finders.c
+@@ -2416,7 +2416,7 @@ int isViableEndCityTerrain(const Generator *g, const SurfaceNoise *sn,
+ 
+     // include noise cell below Y=60 for legacy generation
+     const int y0 = 15 - legacy, y1 = 18, yn = y1 - y0 + 1;
+-    double ncol[nx][nz][yn];
++    double ncol[8][8][8];
+     int i, j;
+     for (i = 0; i < nx; i++) {
+         for (j = 0; j < nz; j++) {
+@@ -2463,16 +2463,16 @@ int isViableNetherFossilTerrain(int cx, int cz, StructureVariant *sv, BlendedNoi
+     const int colYMax = 16;
+     const int colCount = colYMax - colYMin + 1;
+ 
+-    double ds00[colCount];
+-    double ds01[colCount];
+-    double ds10[colCount];
+-    double ds11[colCount];
++    double ds00[32];
++    double ds01[32];
++    double ds10[32];
++    double ds11[32];
+     sampleNetherNoiseColumn(base3dNoise, cellX, cellZ, colYMin, colYMax, ds00);
+     sampleNetherNoiseColumn(base3dNoise, cellX, cellZ + 1, colYMin, colYMax, ds01);
+     sampleNetherNoiseColumn(base3dNoise, cellX + 1, cellZ, colYMin, colYMax, ds10);
+     sampleNetherNoiseColumn(base3dNoise, cellX + 1, cellZ + 1, colYMin, colYMax, ds11);
+ 
+-    uint8_t blocks[(colYMax - colYMin) * cellHeight];
++    uint8_t blocks[512];
+     generateColumn(blocks, ds00, ds01, ds10, ds11, colYMin, colYMax, cellHeight, (x & 3) / 4.0, (z & 3) / 4.0, interpFunc, 0, 0);
+ 
+     int offset = colYMin * cellHeight;
+@@ -3188,26 +3188,26 @@ int getStructurePieces(Piece *list, int n, int stype, StructureSaltConfig ssconf
+     case Ocean_Ruin: return getOceanRuinLoot(list, n, ssconf, sv, mc, seed, posX, posZ);
+     case Shipwreck: {
+         static const struct { const char *name; const int sx, sy, sz; const int chestCount; const char *lootTables[3]; const Pos chestPoses[3]; } sw_info[] = {
+-        {"shipwreck/with_mast", 9, 21, 28, 3, {"chests/shipwreck_supply", "chests/shipwreck_map", "chests/shipwreck_treasure"}, {(Pos) {4, 9}, (Pos) {5, 18}, (Pos) {6, 24}}},
+-        {"shipwreck/upsidedown_full", 9, 9, 28, 3, {"chests/shipwreck_treasure", "chests/shipwreck_map", "chests/shipwreck_supply"}, {(Pos) {2, 24}, (Pos) {3, 17}, (Pos) {4, 8}}},
+-        {"shipwreck/upsidedown_fronthalf", 9, 9, 22, 2, {"chests/shipwreck_map", "chests/shipwreck_supply"}, {(Pos) {3, 17}, (Pos) {4, 8}}},
+-        {"shipwreck/upsidedown_backhalf", 9, 9, 16, 2, {"chests/shipwreck_treasure", "chests/shipwreck_map"}, {(Pos) {2, 12}, (Pos) {3, 5}}},
+-        {"shipwreck/sideways_full", 9, 9, 28, 3, {"chests/shipwreck_treasure", "chests/shipwreck_supply", "chests/shipwreck_map"}, {(Pos) {3, 24}, (Pos) {5, 8}, (Pos) {6, 19}}},
+-        {"shipwreck/sideways_fronthalf", 9, 9, 24, 1, {"chests/shipwreck_supply"}, {(Pos) {5, 8}}},
+-        {"shipwreck/sideways_backhalf", 9, 9, 17, 2, {"chests/shipwreck_treasure", "chests/shipwreck_map"}, {(Pos) {3, 13}, (Pos) {6, 8}}},
+-        {"shipwreck/rightsideup_full", 9, 9, 28, 3, {"chests/shipwreck_supply", "chests/shipwreck_map", "chests/shipwreck_treasure"}, {(Pos) {4, 8}, (Pos) {5, 18}, (Pos) {6, 24}}},
+-        {"shipwreck/rightsideup_fronthalf", 9, 9, 24, 1, {"chests/shipwreck_supply"}, {(Pos) {4, 8}}},
+-        {"shipwreck/rightsideup_backhalf", 9, 9, 16, 2, {"chests/shipwreck_map", "chests/shipwreck_treasure"}, {(Pos) {5, 6}, (Pos) {6, 12}}},
+-        {"shipwreck/with_mast_degraded", 9, 21, 28, 3, {"chests/shipwreck_supply", "chests/shipwreck_map", "chests/shipwreck_treasure"}, {(Pos) {4, 9}, (Pos) {5, 18}, (Pos) {6, 24}}},
+-        {"shipwreck/upsidedown_full_degraded", 9, 9, 28, 3, {"chests/shipwreck_treasure", "chests/shipwreck_map", "chests/shipwreck_supply"}, {(Pos) {2, 24}, (Pos) {3, 17}, (Pos) {4, 8}}},
+-        {"shipwreck/upsidedown_fronthalf_degraded", 9, 9, 22, 2, {"chests/shipwreck_map", "chests/shipwreck_supply"}, {(Pos) {3, 17}, (Pos) {4, 8}}},
+-        {"shipwreck/upsidedown_backhalf_degraded", 9, 9, 16, 2, {"chests/shipwreck_treasure", "chests/shipwreck_map"}, {(Pos) {2, 12}, (Pos) {3, 5}}},
+-        {"shipwreck/sideways_full_degraded", 9, 9, 28, 3, {"chests/shipwreck_treasure", "chests/shipwreck_supply", "chests/shipwreck_map"}, {(Pos) {3, 24}, (Pos) {5, 8}, (Pos) {6, 19}}},
+-        {"shipwreck/sideways_fronthalf_degraded", 9, 9, 24, 1, {"chests/shipwreck_supply"}, {(Pos) {5, 8}}},
+-        {"shipwreck/sideways_backhalf_degraded", 9, 9, 17, 2, {"chests/shipwreck_treasure", "chests/shipwreck_map"}, {(Pos) {3, 13}, (Pos) {6, 8}}},
+-        {"shipwreck/rightsideup_full_degraded", 9, 9, 28, 3, {"chests/shipwreck_supply", "chests/shipwreck_map", "chests/shipwreck_treasure"}, {(Pos) {4, 8}, (Pos) {5, 18}, (Pos) {6, 24}}},
+-        {"shipwreck/rightsideup_fronthalf_degraded", 9, 9, 24, 1, {"chests/shipwreck_supply"}, {(Pos) {4, 8}}},
+-        {"shipwreck/rightsideup_backhalf_degraded", 9, 9, 16, 2, {"chests/shipwreck_map", "chests/shipwreck_treasure"}, {(Pos) {5, 6}, (Pos) {6, 12}}}
++        {"shipwreck/with_mast", 9, 21, 28, 3, {"chests/shipwreck_supply", "chests/shipwreck_map", "chests/shipwreck_treasure"}, {{4, 9}, {5, 18}, {6, 24}}},
++        {"shipwreck/upsidedown_full", 9, 9, 28, 3, {"chests/shipwreck_treasure", "chests/shipwreck_map", "chests/shipwreck_supply"}, {{2, 24}, {3, 17}, {4, 8}}},
++        {"shipwreck/upsidedown_fronthalf", 9, 9, 22, 2, {"chests/shipwreck_map", "chests/shipwreck_supply"}, {{3, 17}, {4, 8}}},
++        {"shipwreck/upsidedown_backhalf", 9, 9, 16, 2, {"chests/shipwreck_treasure", "chests/shipwreck_map"}, {{2, 12}, {3, 5}}},
++        {"shipwreck/sideways_full", 9, 9, 28, 3, {"chests/shipwreck_treasure", "chests/shipwreck_supply", "chests/shipwreck_map"}, {{3, 24}, {5, 8}, {6, 19}}},
++        {"shipwreck/sideways_fronthalf", 9, 9, 24, 1, {"chests/shipwreck_supply"}, {{5, 8}}},
++        {"shipwreck/sideways_backhalf", 9, 9, 17, 2, {"chests/shipwreck_treasure", "chests/shipwreck_map"}, {{3, 13}, {6, 8}}},
++        {"shipwreck/rightsideup_full", 9, 9, 28, 3, {"chests/shipwreck_supply", "chests/shipwreck_map", "chests/shipwreck_treasure"}, {{4, 8}, {5, 18}, {6, 24}}},
++        {"shipwreck/rightsideup_fronthalf", 9, 9, 24, 1, {"chests/shipwreck_supply"}, {{4, 8}}},
++        {"shipwreck/rightsideup_backhalf", 9, 9, 16, 2, {"chests/shipwreck_map", "chests/shipwreck_treasure"}, {{5, 6}, {6, 12}}},
++        {"shipwreck/with_mast_degraded", 9, 21, 28, 3, {"chests/shipwreck_supply", "chests/shipwreck_map", "chests/shipwreck_treasure"}, {{4, 9}, {5, 18}, {6, 24}}},
++        {"shipwreck/upsidedown_full_degraded", 9, 9, 28, 3, {"chests/shipwreck_treasure", "chests/shipwreck_map", "chests/shipwreck_supply"}, {{2, 24}, {3, 17}, {4, 8}}},
++        {"shipwreck/upsidedown_fronthalf_degraded", 9, 9, 22, 2, {"chests/shipwreck_map", "chests/shipwreck_supply"}, {{3, 17}, {4, 8}}},
++        {"shipwreck/upsidedown_backhalf_degraded", 9, 9, 16, 2, {"chests/shipwreck_treasure", "chests/shipwreck_map"}, {{2, 12}, {3, 5}}},
++        {"shipwreck/sideways_full_degraded", 9, 9, 28, 3, {"chests/shipwreck_treasure", "chests/shipwreck_supply", "chests/shipwreck_map"}, {{3, 24}, {5, 8}, {6, 19}}},
++        {"shipwreck/sideways_fronthalf_degraded", 9, 9, 24, 1, {"chests/shipwreck_supply"}, {{5, 8}}},
++        {"shipwreck/sideways_backhalf_degraded", 9, 9, 17, 2, {"chests/shipwreck_treasure", "chests/shipwreck_map"}, {{3, 13}, {6, 8}}},
++        {"shipwreck/rightsideup_full_degraded", 9, 9, 28, 3, {"chests/shipwreck_supply", "chests/shipwreck_map", "chests/shipwreck_treasure"}, {{4, 8}, {5, 18}, {6, 24}}},
++        {"shipwreck/rightsideup_fronthalf_degraded", 9, 9, 24, 1, {"chests/shipwreck_supply"}, {{4, 8}}},
++        {"shipwreck/rightsideup_backhalf_degraded", 9, 9, 16, 2, {"chests/shipwreck_map", "chests/shipwreck_treasure"}, {{5, 6}, {6, 12}}}
+         };
+ 
+         Piece* p = list;
+diff --git a/rng.h b/rng.h
+index 480bc6b..9e28fd6 100644
+--- a/rng.h
++++ b/rng.h
+@@ -1,3 +1,11 @@
++#ifdef _MSC_VER
++#include <intrin.h>
++#define __builtin_popcountll(x) ((int)__popcnt64((unsigned __int64)(x)))
++static __forceinline int qc_clz64(unsigned __int64 x) { unsigned long i; return _BitScanReverse64(&i, x) ? 63 - (int)i : 64; }
++#define __builtin_clzll(x) qc_clz64((unsigned __int64)(x))
++static __forceinline int qc_ctz64(unsigned __int64 x) { unsigned long i; return _BitScanForward64(&i, x) ? (int)i : 64; }
++#define __builtin_ctzll(x) qc_ctz64((unsigned __int64)(x))
++#endif
+ #ifndef RNG_H_
+ #define RNG_H_
+ 
+diff --git a/terrainnoise.c b/terrainnoise.c
+index 5d5cab8..5f88ad2 100644
+--- a/terrainnoise.c
++++ b/terrainnoise.c
+@@ -718,7 +718,7 @@ void generateRegion(const TerrainNoise *params, int chunkX, int chunkZ, int chun
+     }
+ 
+     int height = (colYMax - colYMin) * cellHeight;
+-    uint8_t (*blocks2)[height] = (uint8_t (*)[height]) blocks;
++    #define blocks2(i2) ((uint8_t *) blocks + (size_t)(i2) * (size_t) height)
+ 
+     const int chunkCellsW = floordiv(chunkW << 4, cellWidth) + 1;
+     const int chunkCellsH = floordiv(chunkH << 4, cellWidth) + 1;
+@@ -729,14 +729,16 @@ void generateRegion(const TerrainNoise *params, int chunkX, int chunkZ, int chun
+     const int worldMinY = params->g.mc >= MC_1_18 && params->g.dim == DIM_OVERWORLD ? -64 : 0;
+ 
+     const int cells = chunkCellsW * chunkCellsH;
+-    double (*ds)[colYMax - colYMin + 1] = malloc(cells * sizeof(*ds));
++    const int dsCols = colYMax - colYMin + 1;
++    double *dsFlat = (double *) malloc((size_t) cells * (size_t) dsCols * sizeof(double));
++    #define ds(i2) (dsFlat + (size_t)(i2) * (size_t) dsCols)
+ 
+     for (int relCellX = 0; relCellX < chunkCellsW; ++relCellX) {
+         const int cellX = minCellX + relCellX;
+         for (int relCellZ = 0; relCellZ < chunkCellsH; ++relCellZ) {
+             const int cellZ = minCellZ + relCellZ;
+             const int idx = relCellX * chunkCellsH + relCellZ;
+-            sampleNoiseColumn(params, cellX, cellZ, colYMin, colYMax, ds[idx]);
++            sampleNoiseColumn(params, cellX, cellZ, colYMin, colYMax, ds(idx));
+         }
+     }
+ 
+@@ -745,17 +747,17 @@ void generateRegion(const TerrainNoise *params, int chunkX, int chunkZ, int chun
+         for (int relCellZ = 0; relCellZ < chunkCellsH - 1; ++relCellZ) {
+             const int relBlockZ = relCellZ * cellWidth;
+ 
+-            const double *ds00 = ds[(relCellX + 0) * chunkCellsH + (relCellZ + 0)];
+-            const double *ds01 = ds[(relCellX + 0) * chunkCellsH + (relCellZ + 1)];
+-            const double *ds10 = ds[(relCellX + 1) * chunkCellsH + (relCellZ + 0)];
+-            const double *ds11 = ds[(relCellX + 1) * chunkCellsH + (relCellZ + 1)];
++            const double *ds00 = ds((relCellX + 0) * chunkCellsH + (relCellZ + 0));
++            const double *ds01 = ds((relCellX + 0) * chunkCellsH + (relCellZ + 1));
++            const double *ds10 = ds((relCellX + 1) * chunkCellsH + (relCellZ + 0));
++            const double *ds11 = ds((relCellX + 1) * chunkCellsH + (relCellZ + 1));
+ 
+             for (int relX = 0; relX < cellWidth; ++relX) {
+                 const double percentX = relX / (double) cellWidth;
+                 for (int relZ = 0; relZ < cellWidth; ++relZ) {
+                     const double percentZ = relZ / (double) cellWidth;
+                     const int idx = (relBlockX + relX) * blockH + (relBlockZ + relZ);
+-                    const int y = generateColumn(blocks ? blocks2[idx] : NULL, ds00, ds01, ds10, ds11, colYMin, colYMax, cellHeight, percentX, percentZ, interpFunc, worldMinY, flag);
++                    const int y = generateColumn(blocks ? blocks2(idx) : NULL, ds00, ds01, ds10, ds11, colYMin, colYMax, cellHeight, percentX, percentZ, interpFunc, worldMinY, flag);
+                     if (ys) {
+                         ys[idx] = y;
+                     }
+@@ -763,7 +765,7 @@ void generateRegion(const TerrainNoise *params, int chunkX, int chunkZ, int chun
+             }
+         }
+     }
+-    free(ds);
++    free(dsFlat);
+ }
+ 
+ double sampleNetherFinalDensity(const BlendedNoise* base3dNoise, int x, int y, int z) {

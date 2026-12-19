@@ -94,11 +94,36 @@ public sealed partial class WebBridge
         return mask;
     }
 
+    /// <summary>字符串种子 → 稳定 64 位哈希（string.GetHashCode 每个进程随机，重启后同一种子会变）。</summary>
+    private static long StableSeed(string text)
+    {
+        unchecked
+        {
+            var h = 1469598103934665603UL;
+            foreach (var ch in text ?? "") { h ^= ch; h *= 1099511628211UL; }
+            return (long)h;
+        }
+    }
+
+    /// <summary>按群系给 3D 示意图估个地表高度（真实高度 cubiomes 这个精简导出没有提供）。</summary>
+    private static byte EstimateHeight(int id, int dim)
+    {
+        if (dim != 0) return 64;
+        return id switch
+        {
+            0 => 42, 24 => 34, 10 => 40, 44 => 55, 45 => 55, 46 => 50, 47 => 52, 48 => 48, 49 => 44, 50 => 40,
+            1 => 68, 129 => 69, 2 => 68, 17 => 80, 3 => 105, 12 => 66, 13 => 118, 34 => 116, 20 => 96,
+            4 => 78, 27 => 78, 28 => 92, 29 => 80, 5 => 86, 19 => 98, 30 => 78, 31 => 96, 32 => 92, 33 => 100,
+            21 => 82, 22 => 96, 23 => 80, 35 => 74, 36 => 92, 6 => 64, 37 => 88, 38 => 96, 39 => 104, 14 => 80, 15 => 64,
+            16 => 64, 25 => 66, 26 => 64, 7 => 62, 11 => 62, 127 => 30,
+            _ => 70,
+        };
+    }
     private async Task<object?> SeedMapRenderAsync(JsonElement p)
     {
         var mc = Int(p, "mc", 0);
         var seedText = Str(p, "seed", "0");
-        if (!long.TryParse(seedText, out var seed)) seed = seedText.GetHashCode();
+        if (!long.TryParse(seedText, out var seed)) seed = StableSeed(seedText);
         var dim = Int(p, "dim", 0);
         var scale = Math.Max(1, Int(p, "scale", 16));
         var cells = Math.Clamp(Int(p, "cells", 256), 32, 512);
@@ -106,10 +131,10 @@ public sealed partial class WebBridge
         var centerZ = Int(p, "centerZ", 0);
         var large = Bool(p, "largeBiomes");
         var showStructures = Bool(p, "showStructures", true);
-        var typeFilter = -1;
+        ulong? customMask = null;   // 前端勾选的结构集合（非空时按它过滤，不再用默认集）
         if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("types", out var typesEl) && typesEl.ValueKind == JsonValueKind.Array)
         {
-            // types: null 表示「用默认集」；数组表示只显示这些类型（前端复选框）
+            // types: 数组表示只显示这些类型（前端复选框）
             var list = new List<int>();
             foreach (var t in typesEl.EnumerateArray()) if (t.TryGetInt32(out var tv)) list.Add(tv);
             if (list.Count == 0) showStructures = false;
@@ -117,7 +142,7 @@ public sealed partial class WebBridge
             {
                 ulong mask = 0;
                 for (var t = 1; t < 32; t++) if (!list.Contains(t)) mask |= 1UL << t;
-                typeFilter = unchecked((int)mask);
+                customMask = mask;
             }
         }
 
@@ -140,12 +165,15 @@ public sealed partial class WebBridge
                 argb[i] = unchecked((int)(0xFF000000u | ((uint)palette[o] << 16) | ((uint)palette[o + 1] << 8) | palette[o + 2]));
             }
             var png = PngWriter.Encode(argb, cells, cells);
+            // 3D 示意地形用的高度网格（按群系估算，非真实 NBT 高度）：每个格子一个字节，单位是方块
+            var heights = new byte[grid.Length];
+            for (var i = 0; i < grid.Length; i++) heights[i] = EstimateHeight(grid[i], dim);
 
             List<object> structs = new();
             (int X, int Z)? spawn = null;
             if (showStructures)
             {
-                var mask = typeFilter >= 0 ? unchecked((ulong)(uint)typeFilter) : BlockedMaskFor(span);
+                var mask = customMask ?? BlockedMaskFor(span);
                 var hits = SeedMapNative.Structures(mc, seed, dim, left, top, span, span, mask, 4000);
                 structs = hits.Select(h => (object)new
                 {
@@ -160,6 +188,7 @@ public sealed partial class WebBridge
             {
                 ok = true,
                 dataUrl = "data:image/png;base64," + Convert.ToBase64String(png),
+                heights = Convert.ToBase64String(heights),
                 left,
                 top,
                 span,

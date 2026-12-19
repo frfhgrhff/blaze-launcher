@@ -116,6 +116,10 @@ public sealed partial class WebBridge : IDisposable
             ["install.catalog"] = async _ => await InstallCatalogAsync(),
             ["install.run"] = async p => await InstallRunAsync(p),
             ["install.import"] = async _ => await InstallImportAsync(),
+            ["projection.pick"] = async _ => await ProjectionPickAsync(),
+            ["projection.load"] = async p => await ProjectionLoadAsync(p),
+            ["projection.files"] = async p => ProjectionFiles(p),
+            ["projection.textures"] = async p => await ProjectionTexturesAsync(p),
         };
     }
 

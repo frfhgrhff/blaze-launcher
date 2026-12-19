@@ -25,6 +25,16 @@
 - 需要系统安装 **WebView2 Runtime**（Win11 自带；Win10 可从微软官网装 Evergreen Runtime）。非 Windows 平台仍走旧界面。
 - 前端构建：`cd web/app && npm install && npm run build`（输出到 `src/Quartzcraft/WebUI/`）。
 
+### 5.0.1
+
+- 种子地图：cubiomes 升级为 xpple fork（Axolotl 启动器同款），支持 1.21.5 / 1.21.6 / 1.21.9 / 1.21.11 / 26.1～26.4。
+- 种子地图 2D：滚轮以鼠标位置为中心缩放（1:1 ~ 1:256）；点击居中保留。
+- 种子地图 3D 漫游：WebGL2 高度场（颜色用群系配色，高度为按群系估算的示意值）；WASD 移动、空格上升、Shift 下降、点击画面鼠标转视角、Esc 释放、滚轮调速。
+- 修复结构复选框过滤无效（掩码被当成负数回退成默认集）。
+- 投影：3D 预览 + WASD / 空格 / Shift 漫游，使用官方方块贴图（沿用旧界面的 BlockTextures：本地客户端 jar → 官方资源镜像缓存，取不到时退回近似色），支持 Y 层范围；可打开 .litematic / .schem / .nbt / .schematic 或直接点实例 schematics 目录里的文件。
+- 蓝图站 API：参数 `pageSize` 改为 `limit`（2026-12 起旧参数返回 400）；作者改读 `author.displayName`。
+- CurseForge 快速通道：不再向镜像传 `gameVersion` / `modLoaderType`（会 15 秒断开），拿到结果后本地按 `latestFilesIndexes` 过滤版本/加载器；镜像可用时冷请求约 3.7 秒、缓存命中 0.3 秒（Modrinth 约 0.8 秒）。
+- 正版登录：与 PCL2 的设备码流程逐段对照一致（devicecode → XBL `d=` token → XSTS → `login_with_xbox`）；补充 XSTS 错误码、429/403/503 与无效客户端 ID 的中文提示。仍需自备 Azure 客户端 ID，本轮没有真实账号可实测。
 ---
 
 ## 快速开始

@@ -82,7 +82,16 @@ public sealed class WebShellWindow : Window
             Log.Info("WebShell", $"初始化 WebView2：前端目录 {_webRoot}，用户数据 {userData}");
 
             Log.Info("WebShell", "hwnd=" + hwnd + " userData=" + userData);
-            var env = await CoreWebView2Environment.CreateAsync(null, userData, null);
+            // 开发钩子：数据目录下放一个 devtools.args 文件（例如 --remote-debugging-port=9222）就会附加给 WebView2 浏览器进程
+            string? extraArgs = null;
+            try
+            {
+                var argsFile = Path.Combine(Paths.DataDir, "devtools.args");
+                if (File.Exists(argsFile)) extraArgs = File.ReadAllText(argsFile).Trim();
+            }
+            catch { }
+            var options = string.IsNullOrEmpty(extraArgs) ? null : new CoreWebView2EnvironmentOptions(extraArgs);
+            var env = await CoreWebView2Environment.CreateAsync(null, userData, options);
             Log.Info("WebShell", "WebView2 环境已创建，browser=" + env.BrowserVersionString);
             try
             {
