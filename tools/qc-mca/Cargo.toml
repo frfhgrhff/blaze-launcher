@@ -1,0 +1,15 @@
+[package]
+name = "qc-mca"
+version = "1.0.0"
+edition = "2021"
+description = "Breeze Launcher 区域文件检查工具：读 .mca 文件头，统计 / 校验区块数量、位置与扇区占用（不依赖任何第三方库）"
+license = "MIT"
+
+[[bin]]
+name = "qc-mca"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
