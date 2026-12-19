@@ -147,6 +147,9 @@ public sealed partial class WebBridge : IDisposable
             ["editor.list"] = async p => EditorList(p),
             ["editor.read"] = async p => EditorRead(p),
             ["editor.save"] = async p => EditorSave(p),
+            ["assistant.info"] = async _ => AssistantInfo(),
+            ["assistant.send"] = async p => await AssistantSendAsync(p),
+            ["assistant.clear"] = async _ => AssistantClear(),
         };
     }
 
@@ -395,6 +398,10 @@ public sealed partial class WebBridge : IDisposable
                         case "microsoftClientId": s.MicrosoftClientId = prop.Value.GetString() ?? ""; break;
                         case "showAccountRail": s.ShowAccountRail = prop.Value.GetBoolean(); break;
                         case "customUpdateSource": s.CustomUpdateSource = prop.Value.GetString() ?? ""; break;
+                        case "assistantProvider": s.AssistantProvider = prop.Value.GetString() ?? s.AssistantProvider; break;
+                        case "assistantApiKey": s.AssistantApiKey = prop.Value.GetString(); break;
+                        case "assistantModel": s.AssistantModel = prop.Value.GetString(); break;
+                        case "assistantBaseUrl": s.AssistantBaseUrl = prop.Value.GetString(); break;
                     }
                 }
                 catch (Exception ex) { Log.Warn("WebBridge", $"设置 {prop.Name} 失败：{ex.Message}"); }

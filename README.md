@@ -56,6 +56,12 @@
   - **假人 BOT**：通过 RCON 连接服务端（主机 / 端口 / 密码），用 Carpet 的 `/player` 指令生成、踢出假人，查看在线玩家，发送自定义指令；指令日志。
   - **文件编辑器**：列出当前实例目录里的配置 / 文本文件（`options.txt`、`config/*.json5`、`.toml`、`.properties` 等约 20 种扩展名），过滤、读取、编辑、Ctrl+S 保存（UTF-8 无 BOM 写盘），有未保存提示。
 - 旧版界面里的完整 FileEditor（语法高亮、编译运行）和 Breeze 助手仍在「更多 → 其它模块」。
+### 5.0.5
+
+- **Breeze 助手迁到新版界面**：对话气泡、多行输入（Enter 发送 / Shift+Enter 换行）、快速提问、清空对话、错误提示；对话记录与旧界面共用 `Breeze 助手` 的 `assistant/sessions.json` 会话。复用 `AssistantService.ChatAsync`（非流式）。
+- **设置新增「Breeze 助手」分组**：模型提供方下拉（8 个提供方，标注是否需要 Key）、API Key、模型、接口地址，保存后立即生效；状态显示是否就绪。桥接的 `settings.update` 白名单加入 `assistantProvider / assistantApiKey / assistantModel / assistantBaseUrl`。
+- 说明：新版的助手是纯对话，不执行本地动作（启动游戏 / 安装等本地指令仍在旧界面 AssistantPage）；旧界面 AssistantActions 未迁移。
+- 至此 17 个模块都有新版 WebView 页面；「更多 → 其它模块」只剩「旧版完整界面」作为回退入口。
 ---
 
 ## 快速开始

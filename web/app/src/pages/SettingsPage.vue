@@ -97,6 +97,33 @@
         </div>
       </section>
 
+      <!-- Breeze 助手 -->
+      <section class="card group">
+        <div class="group-title"><Icon name="sparkles" :size="16" /> Breeze 助手</div>
+        <div class="set-row">
+          <div class="grow"><div class="set-name">模型提供方</div><div class="tiny muted">{{ aiHint }}</div></div>
+          <select :value="s.assistantProvider" class="select" style="width: 190px" @change="setProvider(($event.target as HTMLSelectElement).value)">
+            <option v-for="p in ai?.providers || []" :key="p.key" :value="p.key">{{ p.name }}{{ p.needsKey ? '（需 Key）' : '' }}</option>
+          </select>
+        </div>
+        <div class="set-row">
+          <div class="grow"><div class="set-name">API Key</div><div class="tiny muted">只保存在本机设置里；不需要 Key 的提供方可以留空。</div></div>
+          <input v-model="s.assistantApiKey" type="password" class="input mono" style="width: 320px; max-width: 42vw" placeholder="sk-..." @change="saveAssistant" />
+        </div>
+        <div class="set-row">
+          <div class="grow"><div class="set-name">模型</div><div class="tiny muted">留空使用提供方的默认模型。</div></div>
+          <input v-model="s.assistantModel" class="input mono" style="width: 320px; max-width: 42vw" :placeholder="ai?.model || '默认'" @change="saveAssistant" />
+        </div>
+        <div class="set-row">
+          <div class="grow"><div class="set-name">接口地址（可选）</div><div class="tiny muted">自建 / 中转的 OpenAI 兼容接口地址，留空用默认。</div></div>
+          <input v-model="s.assistantBaseUrl" class="input mono" style="width: 320px; max-width: 42vw" placeholder="https://…/v1" @change="saveAssistant" />
+        </div>
+        <div class="set-row">
+          <div class="grow"><div class="set-name">状态</div><div class="tiny muted">{{ ai?.configured ? ('已就绪：' + ai.providerName + (ai.model ? ' · ' + ai.model : '')) : '未配置好（缺少 API Key 或提供方不可用）' }}</div></div>
+          <button class="btn sm" @click="navigate('assistant')"><Icon name="sparkles" :size="13" /> 打开 Breeze 助手</button>
+        </div>
+      </section>
+
       <!-- 关于 -->
       <section class="card group">
         <div class="group-title"><Icon name="info" :size="16" /> 关于</div>
@@ -113,20 +140,32 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import Icon from '../components/Icon.vue';
 import { invoke } from '../bridge';
-import { state, toast, applyTheme, updateSettings } from '../store';
+import { state, toast, applyTheme, updateSettings, navigate } from '../store';
 
 const s = ref<any>(null);
 const accents = ['#3b82f6', '#22a06b', '#8b5cf6', '#e07a3f', '#d94a6a', '#0ea5b7'];
+
+const ai = ref<any>(null);
+const aiHint = computed(() => ai.value?.hint || '选择对话使用的模型提供方');
+async function loadAi() { try { ai.value = await invoke<any>('assistant.info'); } catch { /* ignore */ } }
 
 async function reload() {
   try {
     s.value = await invoke('settings.get');
     if (s.value?.theme) applyTheme(s.value.theme);
+    await loadAi();
   } catch (e: any) { toast(e.message, 'error'); }
 }
+
+async function saveAssistant() {
+  if (!s.value) return;
+  await patch({ assistantProvider: s.value.assistantProvider, assistantApiKey: s.value.assistantApiKey || '', assistantModel: s.value.assistantModel || '', assistantBaseUrl: s.value.assistantBaseUrl || '' });
+  await loadAi();
+}
+async function setProvider(k: string) { s.value.assistantProvider = k; await saveAssistant(); }
 
 async function patch(p: Record<string, any>) {
   try {
