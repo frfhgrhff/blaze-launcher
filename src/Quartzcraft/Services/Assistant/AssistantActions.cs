@@ -193,6 +193,20 @@ public sealed class AssistantActions
         }
 
         // ---- 推荐内存
+        if ((t.Contains("内存") || t.Contains("分配")) && Regex.IsMatch(t, @"(改成|设为|设置为|调到|改到|换成)\s*(\d{3,5})"))
+        {
+            var mm = Regex.Match(t, @"(?:改成|设为|设置为|调到|改到|换成)\s*(\d{3,5})");
+            if (int.TryParse(mm.Groups[1].Value, out var mb))
+            {
+                mb = Math.Clamp(mb, 256, 65536);
+                var old = _app.Settings.MaxMemoryMb;
+                _app.Settings.MaxMemoryMb = mb;
+                _app.Settings.Save();
+                return AssistantActionResult.Done($"已把最大内存从 {old} MB 改成 {mb} MB（设置 → 启动 → 最大内存）。下次启动游戏生效。");
+            }
+        }
+
+        // ---- 推荐内存
         if (t.Contains("内存") || t.Contains("分配"))
         {
             var instance = _app.Instances.Instances.FirstOrDefault();

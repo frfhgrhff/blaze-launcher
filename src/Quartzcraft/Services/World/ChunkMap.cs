@@ -20,7 +20,7 @@ namespace Quartzcraft.Services.World;
 /// </summary>
 public sealed class ChunkMap
 {
-    private const string CacheMagic = "QCC2";
+    private const string CacheMagic = "QCC3";   // QCC3：摘要里多了实体数量 / 方块实体数量
 
     /// <summary>一次复制最多读进内存的原始 NBT 字节数，防止误选超大区域把内存吃光。</summary>
     private const long MaxClipboardBytes = 512L * 1024 * 1024;
@@ -39,6 +39,7 @@ public sealed class ChunkMap
     private readonly Dictionary<(int X, int Z), RegionFile> _regions = new();
     private readonly Dictionary<(int X, int Z), ChunkSnapshot> _chunks = new();
     private readonly List<Dictionary<string, byte[]?>> _undo = new();
+    private readonly Dictionary<(int X, int Z), ChunkTools.Facts> _facts = new();
 
     /// <summary>解析失败 / 不支持而被跳过的区块数（界面照实提示，别假装全读到了）。</summary>
     public int SkippedChunks { get; private set; }
@@ -104,6 +105,7 @@ public sealed class ChunkMap
 
     public void Scan(Action<int, int>? progress = null)
     {
+        _facts.Clear();
         _chunks.Clear();
         _regions.Clear();
         SkippedChunks = 0;
@@ -383,9 +385,17 @@ public sealed class ChunkMap
     /// 粘贴：以目标区块为左上角，把剪贴板里的区块写回去。
     /// 整列剪贴板整块覆盖；部分 Y 段剪贴板只替换目标区块对应 section，其余方块不动。
     /// </summary>
-    public EditResult Paste(ChunkClipboard clipboard, int targetChunkX, int targetChunkZ)
+    public EditResult Paste(ChunkClipboard clipboard, int targetChunkX, int targetChunkZ, string transform = "none")
     {
         if (!clipboard.Ok) return new EditResult(0, 0, clipboard.Error ?? "剪贴板是空的");
+
+        // 旋转 / 镜像：先把剪贴板里的区块 NBT 变换好（不修改内存里的原始剪贴板，每次粘贴可选用不同变换）
+        var mode = (transform ?? "none").Trim().ToLowerInvariant();
+        if (mode.Length > 0 && mode != "none")
+        {
+            try { clipboard = ChunkNbt.TransformClipboard(clipboard, mode); }
+            catch (Exception ex) { return new EditResult(0, 0, "粘贴变换失败：" + ex.Message); }
+        }
 
         var slots = new List<((int X, int Z) Target, (int DX, int DZ) Relative)>();
         var regionKeys = new HashSet<(int X, int Z)>();
@@ -445,6 +455,89 @@ public sealed class ChunkMap
 
     private List<(int X, int Z)> Existing(IReadOnlyCollection<(int X, int Z)> chunks) =>
         chunks.Distinct().Where(c => _chunks.ContainsKey(c)).ToList();
+
+    // ------------------------------------------------------------------ 原始 NBT 读写（筛选 / 字段修改用）
+
+    /// <summary>读取指定区块的原始 NBT（未压缩）；不存在或读取失败返回 null。</summary>
+    public byte[]? ReadNbt(int chunkX, int chunkZ)
+    {
+        var key = (chunkX >> 5, chunkZ >> 5);
+        if (!_regions.TryGetValue(key, out var region)) return null;
+        var index = RegionFile.IndexOf(chunkX, chunkZ);
+        // 负坐标的区块可能属于还没有加载进 _regions 的区域文件（只在扫描时打开存在的）
+        if (!region.HasChunk(index)) return null;
+        return region.ReadNbt(index);
+    }
+
+    /// <summary>区块统计信息（带缓存；Scan / 任何写操作后缓存失效）。</summary>
+    public ChunkTools.Facts? FactsOf((int X, int Z) chunk)
+    {
+        if (_facts.TryGetValue(chunk, out var f)) return f;
+        var nbt = ReadNbt(chunk.X, chunk.Z);
+        if (nbt is null) return null;
+        try
+        {
+            f = ChunkTools.Extract(nbt);
+            _facts[chunk] = f;
+            return f;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 对选中区块逐一应用 NBT 变换并写回：写前备份、出错回滚、可撤销（与其它编辑共用同一套保护）。
+    /// transform 返回 null 表示这个区块不需要改动。返回的 EditResult.Removed 是实际改动的区块数。
+    /// </summary>
+    public EditResult Transform(IReadOnlyCollection<(int X, int Z)> chunks,
+        Func<int, int, byte[]?, byte[]?> transform)
+    {
+        var targets = Existing(chunks);
+        if (targets.Count == 0) return new EditResult(0, 0, "选区里没有已生成的区块");
+
+        var byRegion = GroupByRegion(targets);
+        foreach (var key in byRegion.Keys)
+        {
+            if (!_regions.ContainsKey(key))
+                return new EditResult(0, 0, "对应区域文件不在内存里，请先刷新");
+        }
+
+        var snapshot = PrepareWrite(byRegion.Keys, out var backupDir, out var error);
+        if (snapshot is null) return new EditResult(0, 0, error);
+
+        var refreshed = new List<(int X, int Z)>();
+        var stamp = UnixNow();
+        try
+        {
+            foreach (var (key, list) in byRegion)
+            {
+                var region = _regions[key];
+                foreach (var chunk in list)
+                {
+                    var index = RegionFile.IndexOf(chunk.X, chunk.Z);
+                    if (!region.HasChunk(index)) continue;
+                    var nbt = region.ReadNbt(index);
+                    if (nbt is null) { SkippedChunks++; continue; }
+                    var updated = transform(chunk.X, chunk.Z, nbt);
+                    if (updated is null) continue;
+                    region.PutNbt(index, updated, stamp);
+                    refreshed.Add(chunk);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            RestoreSnapshot(snapshot);
+            try { Scan(); } catch { }
+            return new EditResult(0, 0, "字段修改失败，已回滚：" + ex.Message, backupDir);
+        }
+
+        if (refreshed.Count == 0) return new EditResult(0, 0, null, backupDir);
+        var result = CommitEdit(byRegion.Keys, snapshot, backupDir, new List<(int X, int Z)>(), refreshed);
+        return result with { Removed = refreshed.Count };
+    }
 
     private Dictionary<(int X, int Z), List<(int X, int Z)>> GroupByRegion(
         IReadOnlyCollection<(int X, int Z)> chunks)
@@ -601,6 +694,7 @@ public sealed class ChunkMap
         }
 
         _undo.Add(snapshot);
+        _facts.Clear();   // 字段修改 / 方块替换后统计信息不再可信
         foreach (var chunk in removed) _chunks.Remove(chunk);
         foreach (var chunk in refreshed) RefreshChunk(chunk);
 

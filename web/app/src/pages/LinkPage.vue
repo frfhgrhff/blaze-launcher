@@ -22,6 +22,7 @@
         <label class="ctrl" style="margin-top: 10px"><span class="tiny muted">游戏名（显示给同一房间的朋友）</span><input v-model="player" class="input" maxlength="20" placeholder="例如 Steve" /></label>
         <div class="row" style="gap: 8px; margin-top: 10px; flex-wrap: wrap">
           <button v-if="!st.installed" class="btn primary" :disabled="busy" @click="act('install')"><Icon name="download" :size="14" /> 下载联机组件</button>
+          <button v-if="!st.installed" class="btn" :disabled="busy" @click="act('import')" title="自动下载太慢或被网络卡住时：手动下载官方发行包（.tar.gz / .zip）后在这里导入"><Icon name="folder" :size="14" /> 导入本地包…</button>
           <button v-if="st.installed" class="btn primary" :disabled="busy || st.running" @click="act('start')"><Icon name="play" :size="14" /> 启动联机组件</button>
           <button v-if="st.running" class="btn ghost" :disabled="busy" @click="act('stop')"><Icon name="stop" :size="13" /> 关闭联机组件</button>
         </div>
@@ -39,7 +40,7 @@
         <div class="row" style="margin-top: 10px">
           <button class="btn primary" :disabled="busy || !st.running" @click="act('join')"><Icon name="link" :size="14" /> 加入房间</button>
         </div>
-        <div class="tiny muted" style="margin-top: 10px; line-height: 1.7">先启动联机组件，再创建或加入房间。同一房间的玩家在游戏里通过「多人游戏 → 局域网」互相看到。</div>
+        <div class="tiny muted" style="margin-top: 10px; line-height: 1.7">先启动联机组件，再创建或加入房间。同一房间的玩家在游戏里通过「多人游戏 → 局域网」互相看到。自动下载失败（GitHub 镜像太慢 / 被网络拦截）时，可以到项目主页 <span class="mono">github.com/burningtnt/Terracotta</span> 下载与系统匹配的发行包，再用左边的「导入本地包…」安装。</div>
       </div>
     </div>
 
@@ -82,7 +83,8 @@ async function act(action: string) {
   if (busy.value) return;
   busy.value = true;
   try {
-    const res = await invoke<any>('link.action', { action, player: player.value, room: room.value, code: roomCode.value });
+    // 下载 / 导入 / 启动联机组件可能需要几分钟：不要用默认的 120 秒超时把它截断
+    const res = await invoke<any>('link.action', { action, player: player.value, room: room.value, code: roomCode.value }, 900000);
     appendLogs(res?.logs || []);
     if (res?.ok) { if (res.message) toast(res.message, 'ok'); }
     else toast(res?.error || '操作失败', 'error', 5000);

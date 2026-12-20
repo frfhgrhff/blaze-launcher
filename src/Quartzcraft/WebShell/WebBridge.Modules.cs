@@ -232,6 +232,22 @@ public sealed partial class WebBridge
                         if (!ok0) return new { ok = false, error = "下载联机组件失败（可能是网络问题），稍后再试", logs = log.ToArray() };
                     }
                     return new { ok = true, message = "联机组件已就绪", logs = log.ToArray() };
+                case "import":
+                {
+                    // 手动导入本地发行包（.tar.gz / .zip）：自动下载被网络卡住时的兜底
+                    var file = Str(p, "path");
+                    if (string.IsNullOrWhiteSpace(file))
+                        file = await FilePicker.PickFileAsync(_window, "选择 Terracotta 发行包（.tar.gz / .zip）", "Terracotta 发行包", "gz", "tgz", "zip");
+                    if (string.IsNullOrWhiteSpace(file)) return new { ok = false, cancelled = true, logs = log.ToArray() };
+                    var okImport = await Task.Run(() => tc.InstallFromAsync(file, sink));
+                    return new
+                    {
+                        ok = okImport,
+                        error = okImport ? "" : "导入失败：不是可识别的 Terracotta 发行包",
+                        message = okImport ? "联机组件已从本地文件安装" : "",
+                        logs = log.ToArray(),
+                    };
+                }
                 case "start":
                     var player = Str(p, "player");
                     if (string.IsNullOrWhiteSpace(player)) return new { ok = false, error = "请先填写游戏名", logs = log.ToArray() };

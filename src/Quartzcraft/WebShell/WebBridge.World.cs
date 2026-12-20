@@ -134,6 +134,81 @@ public sealed partial class WebBridge
         };
     }
 
+    /// <summary>海洋 / 河流类群系：水面统一压到海平面（62），海底高度不让水面鼓起来。</summary>
+    private static bool IsWaterBiome(int id) => id is 0 or 7 or 10 or 11 or 24 or 44 or 45 or 46 or 47 or 48 or 49 or 50;
+
+    /// <summary>
+    /// cubiomes 噪声高度场 → cells×cells 的方块高度（byte 0..255）。
+    /// mapApproxHeight 的输出点是 1:4 网格（每点代表 4×4 方块）；scale≥4 时输出网格每格正好 4/16/64/256 方块，
+    /// 一个输出格采样一次；scale=1 时采样 1:4 网格再按 4×4 展开。做一遍轻度 3×3 平滑让网格起伏自然。
+    /// </summary>
+    private static byte[]? NoiseHeightGrid(int mc, long seed, int dim, bool large, int left, int top, int cells, int scale, int[] biomes)
+    {
+        float[]? raw;
+        int qW, x4, z4, qStep;
+        if (scale >= 4)
+        {
+            qStep = scale / 4;                  // 每个输出格跨越的 quart 数（1/4/16/64）
+            qW = cells;
+            var off = qStep >= 2 ? qStep / 2 : 0;   // 采样格中心
+            x4 = FloorDiv(left, 4) + off;
+            z4 = FloorDiv(top, 4) + off;
+            raw = SeedMapNative.ApproxHeights(mc, seed, dim, large, x4, z4, qW, qW);
+            if (raw is null) return null;
+        }
+        else
+        {
+            // scale == 1：一个输出格 = 1 方块，无法在 1:4 网格上逐格取点；先取 1:4 高度再展开到每 4 格
+            qStep = 1;
+            qW = (cells + 3) / 4;
+            x4 = FloorDiv(left, 4);
+            z4 = FloorDiv(top, 4);
+            raw = SeedMapNative.ApproxHeights(mc, seed, dim, large, x4, z4, qW, qW);
+            if (raw is null) return null;
+        }
+
+        var heights = new byte[cells * cells];
+        for (var z = 0; z < cells; z++)
+        {
+            var qz = Math.Min(qW - 1, z / qStep);
+            for (var x = 0; x < cells; x++)
+            {
+                var qx = Math.Min(qW - 1, x / qStep);
+                var y = raw[qz * qW + qx];
+                if (!float.IsFinite(y)) y = 64;
+                var h = (int)MathF.Round(y);
+                h = Math.Clamp(h, 0, 255);
+                var idx = z * cells + x;
+                if (dim == 0 && IsWaterBiome(biomes[idx]) && h < 62) h = 62;
+                heights[idx] = (byte)h;
+            }
+        }
+
+        // 轻度平滑（只一遍，中心权重 2）：去掉栅格感但不抹平山脉
+        var sm = new byte[heights.Length];
+        for (var z = 0; z < cells; z++)
+        {
+            for (var x = 0; x < cells; x++)
+            {
+                int sum = 0, cnt = 0;
+                for (var dz = -1; dz <= 1; dz++)
+                for (var dx = -1; dx <= 1; dx++)
+                {
+                    var nx = x + dx; var nz = z + dz;
+                    if (nx < 0 || nz < 0 || nx >= cells || nz >= cells) continue;
+                    var w = dx == 0 && dz == 0 ? 2 : 1;
+                    sum += heights[nz * cells + nx] * w; cnt += w;
+                }
+                var v = (byte)(sum / Math.Max(1, cnt));
+                var idx = z * cells + x;
+                if (dim == 0 && IsWaterBiome(biomes[idx]) && v < 62) v = 62;   // 平滑后水面仍保持在海平面
+                sm[idx] = v;
+            }
+        }
+        return sm;
+    }
+
+    private static int FloorDiv(int v, int d) => v >= 0 ? v / d : -((-v + d - 1) / d);
     private async Task<object?> SeedMapRenderAsync(JsonElement p)
     {
         var mc = Int(p, "mc", 0);
@@ -182,32 +257,43 @@ public sealed partial class WebBridge
                 argb[i] = unchecked((int)(0xFF000000u | ((uint)palette[o] << 16) | ((uint)palette[o + 1] << 8) | palette[o + 2]));
             }
             var png = PngWriter.Encode(argb, cells, cells);
-            // 3D 示意地形用的高度网格（按群系估算，非真实 NBT 高度）：每个格子一个字节，单位是方块
-            var heights = new byte[grid.Length];
-            for (var i = 0; i < grid.Length; i++) heights[i] = EstimateHeight(grid[i], dim);
-            // 按群系逐格取高度会形成方块状断崖：做两遍 3x3 均值平滑，让 3D 起伏自然一些（仍是示意高度）
-            if (dim == 0)
+            // 3D 高度网格：主世界 / 末地优先用 cubiomes 的地表噪声高度（mapApproxHeight，近似真实地形：
+            // 山脉、河谷、海岸线都来自密度噪声本身）；算不出来（下界 / 原生库失败）再退回按群系估算。
+            byte[]? heights = null;
+            var fromNoise = false;
+            try
             {
-                for (var pass = 0; pass < 2; pass++)
+                if (dim == 0 || dim == 1) { heights = NoiseHeightGrid(mc, seed, dim, large, left, top, cells, scale, grid); fromNoise = heights is not null; }
+            }
+            catch (Exception ex) { Log.Warn("SeedMap", "噪声高度场失败，回退到群系估算：" + ex.Message); }
+            if (heights is null)
+            {
+                heights = new byte[grid.Length];
+                for (var i = 0; i < grid.Length; i++) heights[i] = EstimateHeight(grid[i], dim);
+                // 按群系逐格取高度会形成方块状断崖：做两遍 3x3 均值平滑，让 3D 起伏自然一些（仍是示意高度）
+                if (dim == 0)
                 {
-                    var sm = new byte[heights.Length];
-                    for (var z = 0; z < cells; z++)
+                    for (var pass = 0; pass < 2; pass++)
                     {
-                        for (var x = 0; x < cells; x++)
+                        var sm = new byte[heights.Length];
+                        for (var z = 0; z < cells; z++)
                         {
-                            int sum = 0, cnt = 0;
-                            for (var dz = -1; dz <= 1; dz++)
-                            for (var dx = -1; dx <= 1; dx++)
+                            for (var x = 0; x < cells; x++)
                             {
-                                var nx = x + dx; var nz = z + dz;
-                                if (nx < 0 || nz < 0 || nx >= cells || nz >= cells) continue;
-                                var w = dx == 0 && dz == 0 ? 2 : 1;
-                                sum += heights[nz * cells + nx] * w; cnt += w;
+                                int sum = 0, cnt = 0;
+                                for (var dz = -1; dz <= 1; dz++)
+                                for (var dx = -1; dx <= 1; dx++)
+                                {
+                                    var nx = x + dx; var nz = z + dz;
+                                    if (nx < 0 || nz < 0 || nx >= cells || nz >= cells) continue;
+                                    var w = dx == 0 && dz == 0 ? 2 : 1;
+                                    sum += heights[nz * cells + nx] * w; cnt += w;
+                                }
+                                sm[z * cells + x] = (byte)(sum / Math.Max(1, cnt));
                             }
-                            sm[z * cells + x] = (byte)(sum / Math.Max(1, cnt));
                         }
+                        heights = sm;
                     }
-                    heights = sm;
                 }
             }
 
@@ -231,6 +317,8 @@ public sealed partial class WebBridge
                 ok = true,
                 dataUrl = "data:image/png;base64," + Convert.ToBase64String(png),
                 heights = Convert.ToBase64String(heights),
+                heightsApprox = fromNoise,   // true：噪声高度（近似真实地形）；false：按群系估算的退路
+                heightStep = scale >= 4 ? scale : 4,   // 一个高度采样的水平跨度（方块）
                 left,
                 top,
                 span,
@@ -311,6 +399,11 @@ public sealed partial class WebBridge
         status = c.Status,
         inhabited = c.InhabitedTime,
         surface = c.SurfaceBlock,
+        // 叠加层 / 谓词用的附加指标（MCA Selector 的地图叠加层同款数据）
+        lastUpdate = c.LastUpdate,
+        dataVersion = c.DataVersion,
+        entities = c.EntityCount,
+        blockEntities = c.BlockEntityCount,
     }).ToArray();
 
     private object ChunksPayload(ChunkMap map, string? note = null)
@@ -412,9 +505,11 @@ public sealed partial class WebBridge
                     var tx = Int(p, "targetX", int.MinValue);
                     var tz = Int(p, "targetZ", int.MinValue);
                     if (tx == int.MinValue || tz == int.MinValue) return new { ok = false, error = "缺少粘贴目标坐标" };
-                    var res = await Task.Run(() => map.Paste(_clipboard, tx, tz));
+                    var transform = Str(p, "transform", "none");
+                    var res = await Task.Run(() => map.Paste(_clipboard, tx, tz, transform));
                     if (!res.Ok) return new { ok = false, error = res.Error ?? "粘贴失败" };
-                    return new { ok = true, message = $"已粘贴 {_clipboard.Count} 个区块到 ({tx}, {tz})", chunks = ChunkArray(map) };
+                    var tLabel = ChunkNbt.TransformLabel(transform);
+                    return new { ok = true, message = $"已粘贴 {_clipboard.Count} 个区块到 ({tx}, {tz})" + (transform != "none" ? $"（{tLabel}）" : ""), chunks = ChunkArray(map) };
                 }
                 case "regen":
                 {

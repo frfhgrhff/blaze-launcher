@@ -3,7 +3,7 @@
     <div class="head">
       <div>
         <div class="page-title">服务器</div>
-        <div class="page-sub">本地 Minecraft 服务端：新建、启动 / 停止、控制台指令。服务端文件放在游戏目录下，旧界面里的 RCON / 属性编辑等仍可在旧界面使用</div>
+        <div class="page-sub">本地 Minecraft 服务端：新建、启动 / 停止、控制台指令、server.properties 与 RCON 设置。服务端文件放在游戏目录下（实例目录的 server 文件夹）</div>
       </div>
       <button class="btn" :disabled="loading" @click="reload"><Icon name="refresh" :size="14" /> 刷新</button>
     </div>
@@ -69,6 +69,30 @@
         <button class="btn primary" @click="sendCommand"><Icon name="arrowRight" :size="14" /> 发送</button>
       </div>
     </div>
+
+    <div v-if="selected" class="card props-card">
+      <div class="row" style="gap: 8px; margin-bottom: 8px">
+        <div class="section-title grow"><Icon name="sliders" :size="15" /> server.properties · {{ selectedName }}</div>
+        <span v-if="propsDirty" class="chip warn">未保存</span>
+        <button class="btn sm ghost" @click="loadProps"><Icon name="refresh" :size="13" /> 重新读取</button>
+        <button class="btn sm primary" :disabled="!propsLoaded || propsSaving || isSelectedRunning" @click="saveProps"><Icon :name="propsSaving ? 'refresh' : 'check'" :size="13" :class="{ spin: propsSaving }" /> 保存配置</button>
+      </div>
+      <div class="tiny muted" style="margin-bottom: 8px">服务器配置文件的原始文本（保留注释与顺序）。改动在下次启动服务端时生效；服务端运行中不能保存。</div>
+      <textarea v-model="propsText" class="input mono props-area" spellcheck="false" wrap="off" :disabled="!propsLoaded || propsSaving" placeholder="server.properties 内容…" @input="propsDirty = true"></textarea>
+
+      <div class="section-title" style="margin-top: 14px"><Icon name="key" :size="15" /> 常用设置 · RCON（假人 BOT 用）</div>
+      <div class="row wrap" style="gap: 10px; margin-top: 8px; align-items: flex-end">
+        <label class="ctrl"><span class="tiny muted">游戏端口 server-port</span><input v-model="qPort" class="input num" style="width: 88px" /></label>
+        <label class="ctrl"><span class="tiny muted">MOTD</span><input v-model="qMotd" class="input" style="width: 200px" /></label>
+        <label class="ctrl"><span class="tiny muted">最大玩家</span><input v-model="qMaxPlayers" type="number" class="input num" style="width: 76px" /></label>
+        <label class="row" style="gap: 4px; cursor: pointer"><input type="checkbox" v-model="qOnline" /> <span class="tiny">正版验证 online-mode</span></label>
+        <label class="row" style="gap: 4px; cursor: pointer"><input type="checkbox" v-model="qRcon" /> <span class="tiny">启用 RCON（enable-rcon）</span></label>
+        <label class="ctrl"><span class="tiny muted">RCON 端口</span><input v-model="qRconPort" type="number" class="input num" style="width: 86px" :disabled="!qRcon" /></label>
+        <label class="ctrl"><span class="tiny muted">RCON 密码</span><input v-model="qRconPass" type="password" class="input mono" style="width: 150px" :disabled="!qRcon" placeholder="设置一个密码" /></label>
+        <button class="btn sm primary" :disabled="!propsLoaded || propsSaving || isSelectedRunning" @click="applyQuick"><Icon name="check" :size="13" /> 写入并保存</button>
+      </div>
+      <div class="tiny muted" style="margin-top: 8px; line-height: 1.65">RCON 默认端口 25575；启用后可在「更多 → 假人 BOT」里用同一端口和密码连接，再用 Carpet 的 /player 指令生成假人。改动保存后需要重启服务端才生效。</div>
+    </div>
   </div>
 </template>
 
@@ -92,6 +116,106 @@ const loading = ref(true);
 const creating = ref(false);
 const createLog = ref('');
 let poll = 0;
+
+const propsLoaded = ref(false);
+const propsSaving = ref(false);
+const propsDirty = ref(false);
+const propsText = ref('');
+const qPort = ref('25565');
+const qMotd = ref('');
+const qMaxPlayers = ref(20);
+const qOnline = ref(true);
+const qRcon = ref(false);
+const qRconPort = ref(25575);
+const qRconPass = ref('');
+const isSelectedRunning = computed(() => servers.value.find((x: any) => x.dir === selected.value)?.running === true);
+
+function propValue(text: string, key: string): string | null {
+  for (const raw of text.replace(/\r/g, '').split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('!')) continue;
+    const i = line.indexOf('=');
+    if (i > 0 && line.slice(0, i).trim() === key) return line.slice(i + 1).trim();
+  }
+  return null;
+}
+function syncQuickFromText() {
+  const t = propsText.value || '';
+  qPort.value = propValue(t, 'server-port') ?? '25565';
+  qMotd.value = propValue(t, 'motd') ?? 'A Minecraft Server';
+  qMaxPlayers.value = Number(propValue(t, 'max-players') ?? 20) || 20;
+  qOnline.value = (propValue(t, 'online-mode') ?? 'true').toLowerCase() !== 'false';
+  qRcon.value = (propValue(t, 'enable-rcon') ?? 'false').toLowerCase() === 'true';
+  qRconPort.value = Number(propValue(t, 'rcon.port') ?? 25575) || 25575;
+  qRconPass.value = propValue(t, 'rcon.password') ?? '';
+}
+async function loadProps() {
+  if (!selected.value) { propsLoaded.value = false; return; }
+  try {
+    const res = await invoke<any>('server.properties.get', { dir: selected.value });
+    if (!res?.ok) { propsLoaded.value = false; toast(res?.error || '读取 server.properties 失败', 'error'); return; }
+    propsText.value = res.text || '';
+    syncQuickFromText();
+    propsDirty.value = false;
+    propsLoaded.value = true;
+  } catch (e: any) { propsLoaded.value = false; toast(e.message, 'error'); }
+}
+function withProp(text: string, key: string, value: string): string {
+  const lines = text.replace(/\r/g, '').split('\n');
+  let found = false;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t || t.startsWith('#') || t.startsWith('!')) continue;
+    const eq = t.indexOf('=');
+    if (eq > 0 && t.slice(0, eq).trim() === key) { lines[i] = key + '=' + value; found = true; }
+  }
+  if (!found) {
+    if (lines.length && lines[lines.length - 1] === '') lines.splice(lines.length - 1, 0, key + '=' + value);
+    else lines.push(key + '=' + value);
+  }
+  let out = lines.join('\n');
+  if (!out.endsWith('\n')) out += '\n';
+  return out;
+}
+async function saveProps() {
+  if (!selected.value || propsSaving.value) return;
+  if (isSelectedRunning.value) { toast('服务端正在运行，先停止再保存配置', 'info'); return; }
+  propsSaving.value = true;
+  try {
+    const res = await invoke<any>('server.properties.save', { dir: selected.value, text: propsText.value });
+    if (res?.ok) {
+      propsDirty.value = false; toast(res.message || '已保存', 'ok', 4000);
+      if (res.info?.text !== undefined) { propsText.value = res.info.text; syncQuickFromText(); }
+      await reload();
+    } else toast(res?.error || '保存失败', 'error', 5000);
+  } catch (e: any) { toast(e.message, 'error', 5000); }
+  finally { propsSaving.value = false; }
+}
+async function applyQuick() {
+  if (!selected.value || propsSaving.value) return;
+  if (isSelectedRunning.value) { toast('服务端正在运行，先停止再改配置', 'info'); return; }
+  const port = Number(qPort.value), rport = Number(qRconPort.value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) { toast('游戏端口无效（1~65535）', 'error'); return; }
+  if (qRcon.value && (!Number.isInteger(rport) || rport < 1 || rport > 65535)) { toast('RCON 端口无效（1~65535）', 'error'); return; }
+  if (qRcon.value && !qRconPass.value.trim()) { toast('启用 RCON 需要设置密码', 'error'); return; }
+  if (qRcon.value && qRconPass.value.includes('\n')) { toast('RCON 密码不能包含换行', 'error'); return; }
+  let text = propsText.value || '';
+  text = withProp(text, 'server-port', String(port));
+  text = withProp(text, 'motd', (qMotd.value || '').replace(/\r?\n/g, '\\n'));
+  text = withProp(text, 'max-players', String(Number(qMaxPlayers.value) || 20));
+  text = withProp(text, 'online-mode', qOnline.value ? 'true' : 'false');
+  text = withProp(text, 'enable-rcon', qRcon.value ? 'true' : 'false');
+  if (qRcon.value) {
+    text = withProp(text, 'rcon.port', String(rport));
+    text = withProp(text, 'rcon.password', qRconPass.value);
+  } else {
+    // 关闭 RCON 时保留已写的密码不清空，只切开关
+    if (propValue(text, 'rcon.port') === null) text = withProp(text, 'rcon.port', String(rport || 25575));
+    if (propValue(text, 'rcon.password') === null) text = withProp(text, 'rcon.password', qRconPass.value || '');
+  }
+  propsText.value = text; syncQuickFromText();
+  await saveProps();
+}
 
 const selectedName = computed(() => { const s = servers.value.find((x: any) => x.dir === selected.value); return s ? `${s.instance} · ${s.type} ${s.mcVersion}` : ''; });
 const consoleText = computed(() => consoleLines.value.slice(-160).join('\n'));
@@ -134,7 +258,9 @@ async function remove(s: any) {
 }
 async function select(s: any) {
   selected.value = s.dir;
+  propsLoaded.value = false; propsDirty.value = false;
   await refreshConsole();
+  await loadProps();
 }
 async function refreshConsole() {
   if (!selected.value) return;
@@ -174,4 +300,6 @@ onUnmounted(() => window.clearInterval(poll));
 .srv-name { font-size: 13.5px; font-weight: 600; }
 .console { margin-top: 12px; padding: 14px 16px; }
 .console-box { margin: 0; padding: 10px 12px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); height: 240px; overflow: auto; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; color: var(--text-2); }
+.props-card { margin-top: 12px; padding: 14px 16px; margin-bottom: 20px; }
+.props-area { display: block; width: 100%; height: 220px; resize: vertical; font-size: 12px; line-height: 1.55; white-space: pre; overflow: auto; tab-size: 4; }
 </style>

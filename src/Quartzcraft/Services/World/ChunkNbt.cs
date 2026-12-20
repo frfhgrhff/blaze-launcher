@@ -12,7 +12,7 @@ namespace Quartzcraft.Services.World;
 /// 复制 / 剪切时把范围外的 section 从 NBT 里摘掉，粘贴时再和目区块的 section 合并，
 /// 这样「只改 Y 段」这件事在数据层是真的生效，不是界面上做个样子。
 /// </summary>
-public static class ChunkNbt
+public static partial class ChunkNbt
 {
     /// <summary>1.18+ 主世界的默认高度范围；超出这个范围就认为用户选的是「整列」。</summary>
     public const int WorldMinY = -64;
@@ -107,6 +107,13 @@ public static class ChunkNbt
         var source = NbtIO.ReadBytes(sourceNbt);
         var sourceBody = Body(source);
 
+        // 粘贴到别的坐标时，源区块的实体 / 方块实体坐标要跟着平移（原先只改 xPos/zPos，
+        // 实体还留在原世界的坐标上，粘贴远处区块后它们会消失 / 跑回原处）。
+        var (srcX, srcZ) = ChunkPosOf(source, sourceBody);
+        var deltaX = (chunkX - srcX) * 16.0;
+        var deltaZ = (chunkZ - srcZ) * 16.0;
+        if (deltaX != 0 || deltaZ != 0) ShiftAbsolute(source, sourceBody, deltaX, deltaZ);
+
         var root = destinationNbt is null ? source.Clone() : NbtIO.ReadBytes(destinationNbt);
         var body = Body(root);
 
@@ -152,6 +159,8 @@ public static class ChunkNbt
     {
         var root = NbtIO.ReadBytes(nbt);
         var body = Body(root);
+        var (oldX, oldZ) = ChunkPosOf(root, body);
+        ShiftAbsolute(root, body, (chunkX - oldX) * 16.0, (chunkZ - oldZ) * 16.0);
         SetPosition(root, body, chunkX, chunkZ);
         return NbtIO.Serialize(root, gzip: false);
     }

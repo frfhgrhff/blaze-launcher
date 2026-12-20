@@ -34,6 +34,10 @@ public sealed class ChunkSnapshot
 
     public int DataVersion { get; init; }
 
+    /// <summary>区块里的实体数量 / 方块实体数量（地图叠加层与筛选会用到）。</summary>
+    public int EntityCount { get; init; }
+    public int BlockEntityCount { get; init; }
+
     /// <summary>地图上标记「已改动」用的位。</summary>
     public bool IsFull => Status.Length == 0 || Status is "full" or "minecraft:full";
     public bool Inhabited => InhabitedTime > 0;
@@ -56,6 +60,8 @@ public sealed class ChunkSnapshot
         var inhabited = body.TryGetLong("InhabitedTime", out var it) ? it : 0;
         var lastUpdate = body.TryGetLong("LastUpdate", out var lu) ? lu : 0;
         var dataVersion = root.TryGetInt("DataVersion", out var dv) ? dv : 0;
+        var entityCount = (root["entities"] as NbtList ?? body["entities"] as NbtList ?? body["Entities"] as NbtList)?.Items.Count ?? 0;
+        var blockEntityCount = (root["block_entities"] as NbtList ?? body["block_entities"] as NbtList ?? body["TileEntities"] as NbtList)?.Items.Count ?? 0;
 
         var sections = ReadSections(root, body);
         var heights = ReadHeightmap(root, body);
@@ -109,6 +115,8 @@ public sealed class ChunkSnapshot
             SurfaceArgb = color,
             SurfaceBlock = topBlock,
             DataVersion = dataVersion,
+            EntityCount = entityCount,
+            BlockEntityCount = blockEntityCount,
         };
     }
 

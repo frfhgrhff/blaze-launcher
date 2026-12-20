@@ -113,7 +113,7 @@
           <span>范围 {{ result?.span || '—' }} × {{ result?.span || '—' }} 方块 · 左上角 ({{ result?.left ?? '—' }}, {{ result?.top ?? '—' }})</span>
           <span class="grow"></span>
           <span v-if="view === '2d'">点击地图可把该处设为视图中心</span>
-          <span v-else>3D 高度是按群系估算的示意地形（非真实高度图）</span>
+          <span v-else>{{ result?.heightsApprox ? '3D 高度来自 cubiomes 地表密度噪声（近似真实地形，非逐方块生成）' : '3D 高度是按群系估算的示意地形' }}</span>
         </div>
       </div>
 
@@ -541,8 +541,8 @@ function buildMesh() {
         else if (snow) kind = 5;
         else if (rr > 150 && gg < 125 && rr > gg + 55 && bb < 105) kind = 10;
         else if (rr > 170 && gg > 120 && bb < 150) kind = 3;
-        else if (e >= 106) kind = 2;
-        else if (e >= 97) kind = 6;
+        else if (e >= 120) kind = 2;      // 噪声高度就是近似真实高度：120 格以上多为裸岩
+        else if (e >= 110) kind = 6;      // 110~120 格：山脊碎石
         else kind = 0;
         const tile = kind * 2;
         tiles[i * 2] = (tile % SM_COLS); tiles[i * 2 + 1] = Math.floor(tile / SM_COLS);

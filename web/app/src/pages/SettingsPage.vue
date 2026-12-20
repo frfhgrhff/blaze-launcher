@@ -119,8 +119,13 @@
           <input v-model="s.assistantBaseUrl" class="input mono" style="width: 320px; max-width: 42vw" placeholder="https://…/v1" @change="saveAssistant" />
         </div>
         <div class="set-row">
-          <div class="grow"><div class="set-name">状态</div><div class="tiny muted">{{ ai?.configured ? ('已就绪：' + ai.providerName + (ai.model ? ' · ' + ai.model : '')) : '未配置好（缺少 API Key 或提供方不可用）' }}</div></div>
-          <button class="btn sm" @click="navigate('assistant')"><Icon name="sparkles" :size="13" /> 打开 Breeze 助手</button>
+          <div class="grow">
+            <div class="set-name">状态</div>
+            <div class="tiny muted">{{ ai?.configured ? ('已就绪：' + ai.providerName + (ai.model ? ' · ' + ai.model : '')) : (ai?.localMode ? '本地指令模式：不调用大模型（所有本地动作都可用）' : '未配置好（缺少 API Key 或提供方不可用）') }}</div>
+            <div v-if="aiTest" class="tiny" :style="{ marginTop: '4px', color: aiTest.ok ? 'var(--ok)' : 'var(--warn)', whiteSpace: 'pre-wrap' }">{{ aiTest.message }}</div>
+          </div>
+          <button class="btn sm" :disabled="testing || !ai?.configured" @click="testAi"><Icon name="refresh" :size="13" :class="{ spin: testing }" /> {{ testing ? '测试中…' : '测试连接' }}</button>
+          <button class="btn sm primary" @click="navigate('assistant')"><Icon name="sparkles" :size="13" /> 打开 Breeze 助手</button>
         </div>
       </section>
 
@@ -149,8 +154,20 @@ const s = ref<any>(null);
 const accents = ['#3b82f6', '#22a06b', '#8b5cf6', '#e07a3f', '#d94a6a', '#0ea5b7'];
 
 const ai = ref<any>(null);
+const aiTest = ref<any>(null);
+const testing = ref(false);
 const aiHint = computed(() => ai.value?.hint || '选择对话使用的模型提供方');
 async function loadAi() { try { ai.value = await invoke<any>('assistant.info'); } catch { /* ignore */ } }
+async function testAi() {
+  if (testing.value) return;
+  testing.value = true; aiTest.value = { ok: true, message: '正在发送一条测试消息…' };
+  try {
+    const res = await invoke<any>('assistant.test', {}, 120000);
+    aiTest.value = { ok: !!res?.ok, message: res?.message || '' };
+    toast(res?.ok ? '连接正常' : '连接失败', res?.ok ? 'ok' : 'error', 3000);
+  } catch (e: any) { aiTest.value = { ok: false, message: e.message }; toast(e.message, 'error'); }
+  finally { testing.value = false; }
+}
 
 async function reload() {
   try {

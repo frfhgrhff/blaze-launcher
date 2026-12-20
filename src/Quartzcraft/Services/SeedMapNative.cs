@@ -46,6 +46,10 @@ public static class SeedMapNative
     private static extern int NativeStructures(int mc, ulong seed, int dim,
         int bx, int bz, int bw, int bh, ulong blockedMask, int[] output, int maxOut);
 
+    [DllImport(Lib, EntryPoint = "bsm_approx_heights")]
+    private static extern int NativeApproxHeights(int mc, ulong seed, int dim, int largeBiomes,
+        int x4, int z4, int w, int h, [Out] float[] output);
+
     // ------------------------------------------------------------------ 可用性
 
     /// <summary>原生库是否加载成功。首次访问时探测。</summary>
@@ -223,6 +227,31 @@ public static class SeedMapNative
     }
 
     /// <summary>世界出生点；算不出来返回 null。</summary>
+    /// <summary>
+    /// 基于 cubiomes 地表密度噪声的近似高度场（mapApproxHeight）：输入左上角的 1:4 坐标（x4,z4）与采样宽高，
+    /// 返回按行优先、方块单位的 float 高度（每点 4×4 方块）。主世界 / 末地可用；下界没有高度场，返回 null。
+    /// 这不是逐方块的世界生成，但山峰 / 河谷 / 海沟都是真实地形噪声算出来的，不是按群系查表。
+    /// </summary>
+    public static float[]? ApproxHeights(int mc, long seed, int dim, bool largeBiomes,
+        int x4, int z4, int w, int h)
+    {
+        if (!Available || w <= 0 || h <= 0 || w > 512 || h > 512) return null;
+        if (dim != 0 && dim != 1) return null;
+        try
+        {
+            var buf = new float[w * h];
+            var err = NativeApproxHeights(mc, unchecked((ulong)seed), dim, largeBiomes ? 1 : 0, x4, z4, w, h, buf);
+            if (err == 0) return buf;
+            Error = "bsm_approx_heights 返回错误 " + err;
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Error = ex.Message;
+            return null;
+        }
+    }
+
     public static (int X, int Z)? Spawn(int mc, long seed, bool largeBiomes)
     {
         if (!Available) return null;

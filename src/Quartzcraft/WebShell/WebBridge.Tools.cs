@@ -200,11 +200,23 @@ public sealed partial class WebBridge
         ".args", ".sh", ".bat", ".cmd", ".ps1", ".js", ".ts", ".md", ".xml", ".lua", ".mcfunction", ".env", ".log",
     };
     private const long MaxEditableBytes = 1024 * 1024;
+    private static readonly HashSet<string> ProjectEditableExt = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".cs", ".xaml", ".axaml", ".csproj", ".sln", ".slnx", ".props", ".targets", ".resx", ".razor", ".cshtml",
+        ".html", ".htm", ".css", ".scss", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".py", ".java",
+        ".sql", ".json", ".json5", ".xml", ".config", ".md", ".txt", ".toml", ".yml", ".yaml", ".properties",
+        ".editorconfig", ".gitignore", ".sh", ".bat", ".cmd", ".ps1", ".lua", ".mcfunction",
+    };
+    private readonly Dictionary<string, string> _editorProjects = new(StringComparer.OrdinalIgnoreCase);
 
     private string? EditorRoot(string instanceName)
     {
         try
         {
+            // project:N：通过「打开项目文件夹…」登记的任意目录（只有用户亲手选过的目录才能用）
+            if (!string.IsNullOrEmpty(instanceName) && instanceName.StartsWith("project:", StringComparison.OrdinalIgnoreCase) &&
+                _editorProjects.TryGetValue(instanceName, out var projectRoot))
+                return Directory.Exists(projectRoot) ? Path.GetFullPath(projectRoot) : null;
             var inst = RequireInstance(instanceName);
             var root = Path.GetFullPath(inst.ContentRoot);
             return Directory.Exists(root) ? root : null;
@@ -212,11 +224,17 @@ public sealed partial class WebBridge
         catch { return null; }
     }
 
-    private object EditorList(JsonElement p)
+    private object EditorList(JsonElement p) => EditorListPayload(Str(p, "instance"));
+
+    private object EditorListPayload(string token)
     {
-        var root = EditorRoot(Str(p, "instance"));
-        if (root is null) return new { ok = false, error = "这个实例的目录不存在", files = Array.Empty<object>() };
+        var root = EditorRoot(token);
+        if (root is null) return new { ok = false, error = "这个实例 / 项目的目录不存在", files = Array.Empty<object>(), projects = Array.Empty<string>() };
+        var projectMode = !string.IsNullOrEmpty(token) && token.StartsWith("project:", StringComparison.OrdinalIgnoreCase);
+        var extSet = projectMode ? ProjectEditableExt : EditableExt;
+        var maxDepth = projectMode ? 5 : 2;
         var files = new List<object>();
+        var projects = new List<string>();
         void Scan(string dir, int depth)
         {
             try
@@ -224,23 +242,42 @@ public sealed partial class WebBridge
                 foreach (var f in Directory.EnumerateFiles(dir))
                 {
                     var ext = Path.GetExtension(f);
-                    if (!EditableExt.Contains(ext)) continue;
+                    var fileName = Path.GetFileName(f);
+                    if (!extSet.Contains(ext) && !(projectMode && ext.Length == 0 && fileName.Equals("Dockerfile", StringComparison.OrdinalIgnoreCase))) continue;
                     var fi = new FileInfo(f);
                     if (fi.Length > MaxEditableBytes) continue;
-                    files.Add(new { path = Path.GetRelativePath(root, f).Replace('\\', '/'), size = fi.Length, modified = fi.LastWriteTime });
+                    var rel = Path.GetRelativePath(root, f).Replace('\\', '/');
+                    files.Add(new { path = rel, size = fi.Length, modified = fi.LastWriteTime });
+                    if (ext.Equals(".csproj", StringComparison.OrdinalIgnoreCase)) projects.Add(rel);
                 }
-                if (depth >= 2) return;
+                if (depth >= maxDepth) return;
                 foreach (var d in Directory.EnumerateDirectories(dir))
                 {
                     var name = Path.GetFileName(d);
-                    if (name.Equals("saves", StringComparison.OrdinalIgnoreCase) || name.Equals("logs", StringComparison.OrdinalIgnoreCase) || name.Equals("libraries", StringComparison.OrdinalIgnoreCase) || name.Equals("versions", StringComparison.OrdinalIgnoreCase) || name.Equals("assets", StringComparison.OrdinalIgnoreCase) || name.Equals("mods", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (projectMode)
+                    {
+                        if (name.Equals("bin", StringComparison.OrdinalIgnoreCase) || name.Equals("obj", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals(".git", StringComparison.OrdinalIgnoreCase) || name.Equals(".vs", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("node_modules", StringComparison.OrdinalIgnoreCase) || name.Equals("packages", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("dist", StringComparison.OrdinalIgnoreCase) || name.Equals("out", StringComparison.OrdinalIgnoreCase) ||
+                            name.Equals("TestResults", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                    }
+                    else if (name.Equals("saves", StringComparison.OrdinalIgnoreCase) || name.Equals("logs", StringComparison.OrdinalIgnoreCase) || name.Equals("libraries", StringComparison.OrdinalIgnoreCase) || name.Equals("versions", StringComparison.OrdinalIgnoreCase) || name.Equals("assets", StringComparison.OrdinalIgnoreCase) || name.Equals("mods", StringComparison.OrdinalIgnoreCase)) continue;
                     Scan(d, depth + 1);
                 }
             }
             catch { }
         }
         Scan(root, 0);
-        return new { ok = true, root, files = files.OrderBy(x => ((dynamic)x).path).Take(600).ToArray() };
+        return new
+        {
+            ok = true,
+            root,
+            projectMode,
+            projects = projects.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray(),
+            files = files.OrderBy(x => ((dynamic)x).path).Take(1500).ToArray(),
+        };
     }
 
     private string? EditorResolve(string root, string rel)
@@ -258,9 +295,9 @@ public sealed partial class WebBridge
     private object EditorRead(JsonElement p)
     {
         var root = EditorRoot(Str(p, "instance"));
-        if (root is null) return new { ok = false, error = "实例目录不存在" };
+        if (root is null) return new { ok = false, error = "实例 / 项目目录不存在" };
         var full = EditorResolve(root, Str(p, "path"));
-        if (full is null) return new { ok = false, error = "路径无效（只能编辑实例目录里的文件）" };
+        if (full is null) return new { ok = false, error = "路径无效（只能编辑所选目录里的文件）" };
         if (!File.Exists(full)) return new { ok = false, error = "文件不存在" };
         try
         {
@@ -274,9 +311,9 @@ public sealed partial class WebBridge
     private object EditorSave(JsonElement p)
     {
         var root = EditorRoot(Str(p, "instance"));
-        if (root is null) return new { ok = false, error = "实例目录不存在" };
+        if (root is null) return new { ok = false, error = "实例 / 项目目录不存在" };
         var full = EditorResolve(root, Str(p, "path"));
-        if (full is null) return new { ok = false, error = "路径无效（只能编辑实例目录里的文件）" };
+        if (full is null) return new { ok = false, error = "路径无效（只能编辑所选目录里的文件）" };
         try
         {
             var text = Str(p, "text");

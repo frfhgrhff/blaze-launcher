@@ -91,6 +91,38 @@
   - 登录码复制失败时回退到 `execCommand`（之前误发一个后端不存在的 `clipboard` action）；等待复制完成再提示；
   - 安装事件：重新进入安装页时通过 `install.started` 恢复安装中状态；导入版本失败时给出提示；
   - 实例卡片「当前」标记在设为当前后同步更新；`Modal` 的 Esc 监听去重；文案与现状对齐。
+### 5.1.0
+
+**真实感高度图 · 区块编辑对标 MCA Selector · 助手动手 · 旧界面专属能力补齐 · 真实端到端验证**
+
+- **种子地图 3D：噪声高度场（不再是按群系查表）**
+  - `cubiomes.dll` 新增导出 `bsm_approx_heights`，调用 cubiomes 的 `mapApproxHeight`：对主世界 1.18+ 的地表密度噪声 + 生物群系深度/尺度参数求地表高度，末地用 `mapEndSurfaceHeight`，1.18 之前用旧的群系深度核。山脉、河谷、海岸线由真实地形噪声算出（实测同一区域高度 36–145 格、按群系估算时只有 52–68）。
+  - 海洋 / 河流群系的水面压到海平面 62；输出 `heightsApprox=true` 与 `heightStep`；下界（无高度场）与原生库失败仍回退到按群系估算。材质阈值随真实高度调整（≥120 裸岩、110–120 沙砾）。
+  - 说明：这是「近似真实地形高度」（PCL-Living-Fork 缺少客户端 / Java 时的回退地形也是同一算法），不是逐方块世界生成；渲染一次 256×256 约 0.7–0.9 秒。
+- **区块编辑：MCA Selector 2.8 风格工具（参考本机安装的 MCA Selector 功能设计，C# / Vue 自写）**
+  - **筛选区块**：11 类条件 —— 含有方块 / 结构（短名、前缀、通配符）/ 群系、生成状态、栖息时间、最后更新、数据版本、实体数量、方块实体数量、坐标范围、圆形范围；AND / OR；可选「只在当前选区内找」；结果可「选中匹配 / 追加到选区 / 从选区移除 / 删除匹配区块（走重新生成，仍有备份与撤销）」。筛选统计带缓存，2023 区块首次 ~0.3 s、之后几毫秒。
+  - **修改字段**（14 项）：替换方块（按方块 id）、删除实体、删除方块实体、删除结构数据（starts + References，前缀/通配符/全部）、删除 Y 段 section、设置群系、设置生成状态、修复状态（empty→full）、设置栖息时间 / 最后更新 / 数据版本、阻止追溯生成（below_zero_retrogen + full）、强制混合（blending_data + 清高度图 / isLightOn）、清除高度图（由游戏重算）。全部走 `ChunkMap.Transform`：写前备份、异常回滚、整份 region 可撤销；实测设置 InhabitedTime→写入→撤销恢复、dirt→diamond_block 替换后被调色板筛选命中→撤销后恢复。
+  - **剪贴板旋转 / 镜像粘贴**：原样、顺时针 90° / 180° / 270°、水平镜像、垂直镜像。section 的 `block_states.data` 按 16×16 平面重排，实体连续坐标与方块实体坐标做对应变换；丢弃光照 / 高度图由游戏重算；只支持 1.16+ 现代 section 格式（旧格式会明确报错）。修复普通粘贴只改 chunk 的 xPos/zPos、不移动实体 / 方块实体坐标的问题（`WithPosition` / `Merge` 现在会按区块差平移位置）。
+  - **地图叠加层**：地表方块 / 栖息时间 / 最后更新 / 实体数量 / 方块实体数量 / 数据版本 / 生成状态 / 仅选区高亮，带热力色条与图例；`ChunkSnapshot` 摘要版本升级 QCC3（新增实体 / 方块实体计数）。
+  - **选区工具**：全选、反选、清空、导出 CSV、导入 CSV（只选中当前存档里存在的坐标）。
+  - `--chunk-selftest` 扩展：调色板 nibble 校验 rot90/180/270、mirrorX/Z 的方块落点、实体与方块实体坐标、WithPosition 平移、筛选匹配、各类字段修改与 merging。实测通过（exit 0）。
+- **Breeze 助手：新版界面也能「动手」**
+  - `assistant.send` 现在先走旧页面同一套 `AssistantActions`：补前置 / 装模组 / 装版本、检查并安装 Java、启动 / 结束游戏、推荐内存、把内存改成 N、清理缓存、打开目录、换皮肤，全部真实执行；返回 `handled`、动作消息写入会话（role=action + badge），并推送导航事件。未命中时再按提供方走大模型；`local` 提供方为纯本地指令模式。
+  - 新增 **LLM7（免费、无需 Key）** 提供方并设为默认（`https://api.llm7.io/v1`，默认模型 `gpt-oss:20b`）；Pollinations 默认模型从无效的 `openai` 改为 `openai-fast`；设置页新增「测试连接」；`invoke` 支持自定义超时（助手动作 10 分钟）。
+  - 错误提示：解析提供方 JSON 错误，把 402 / FREE_LIMIT（免费额度：45 秒 1 条，还剩 N 秒）、400 模型无效、401/403、404、5xx 转成中文；网络异常展开 InnerException（TLS 握手、域名解析、连接超时、连接被拒绝）说明原因与建议。不再把裸 SSL 文本或整段 JSON 甩给用户。
+  - **诚实说明**：免费匿名大模型的可用性取决于提供方。本轮实测 Pollinations Classic 匿名唯一模型（`openai-fast` / 别名 `openai`）服务端报 400 `Invalid model or alias: "openai/gpt-6-luna:classic"`；LLM7 首次 curl 请求成功（返回 "Hi!"），随后同一网络每日免费额度用尽（429，要求约 24 小时后重试）。因此「匿名免费即开箱即聊」在当前网络未能稳定完成，已用尽可用的无凭据途径；界面如实展示提供方的额度 / 错误说明，本地指令模式不受影响，填自己的 Key（OpenRouter / Groq / Gemini / LLM7 等）或本地 Ollama 即可对话。
+- **旧界面专属能力补到新版**
+  - **服务器属性 / RCON**：服务器页新增 `server.properties` 原文编辑（保留注释与顺序，运行中禁止保存、下次启动生效）和快捷设置（server-port、MOTD、max-players、online-mode、enable-rcon、rcon.port、rcon.password），一键写入并保存。实测对真实 1.21.11 服务端写入 RCON 配置后启动成功、RCON 连上。
+  - **基岩版存档互转**：基岩版页新增 Java→基岩 / 基岩→Java 两个按钮，完整展示 `SaveConverter.Disclaimer`（只迁移种子与生成设置，建筑 / 红石 / 容器 / 实体不保留，源存档不改），输出到新目录并可打开。双向实测成功（注意：当前实现两边输出都是骨架目录，种子 0）。
+  - **文件编辑器**：加入语法高亮（C# / JSON / XML·XAML·MSBuild / JS·TS / Java / Python / SQL / Shell / CSS / TOML / YAML / properties / HTML·Vue，超 20 万字符自动关闭），用透明 textarea + 高亮层实现并同步滚动，Tab 插入 4 空格；新增「打开项目文件夹…」（任意项目目录，最多 5 层，跳过 bin/obj/.git 等）、项目 `.csproj` 选择与「编译 (dotnet build) / 发布 (dotnet publish -c Release)」按钮及输出窗口（10 分钟超时）。实测临时项目编译与发布成功并产出 exe。
+  - 其余旧按钮 / 文案同步更新（「更多」只剩「旧版完整界面」回退入口）。
+- **真实端到端验证（本轮实测，不是只看编译）**
+  - **Fabric 首次 remap 开游戏**：新建只含 version json + jar 的测试实例 `QC-Remap-Test`（隔离缓存为空），启动日志出现 `Fabric 首次 remap：已挂载可写性兼容代理`，Fabric Loader 0.19.3 完成 remap 并生成 32 MB `client-intermediary.jar`，游戏日志到 `Setting user`、资源重载、`Sound engine started`、各类纹理图集创建；`tasks.list.gameRunning=true`；`instances.stop` 后 Java 进程退出、状态恢复。测试实例与缓存随后已清理。
+  - **Modrinth 实际安装**：隔离测试实例上搜索 sodium → 安装 `AANobbMI` → 磁盘出现 `sodium-fabric-0.8.15+mc1.21.11.jar`（1.87 MB），约 18 秒；测试实例随后清理。
+  - **服务端创建 / 启动 / 停止**：`server.create` vanilla 1.21.11 下载 55 MB `server.jar` 15.5 秒；`server.properties` 写入 RCON 配置；同意 EULA；`server.action start` 后控制台出现 `Done (8.511s)!` 与 `RCON running on 0.0.0.0:25575`；假人 BOT 页的 RCON 客户端连上并 `list` 返回 `There are 0 of a max of 5 players online:`；控制台 `say` 指令生效；`stop` 后退出码 0、状态停止。
+  - **联机（Terracotta）**：在应用内尝试自动下载 v0.4.2 发行包，`gh-proxy.com` 镜像 45 秒停滞保护触发失败（已换源仍失败）；为网络太慢 / 被拦截的场景新增「导入本地包…」（`link.action import`，`.tar.gz/.zip`），并把前端下载 / 启动超时从 120 秒提到 15 分钟。用 curl 直连 `release-assets.githubusercontent.com` 以 ~27 KB/s 用 5 分钟取到 8,135,914 字节的官方包后，经新版的导入动作安装成功（`installed=true`），`start` 成功启动 Terracotta v0.4.2 并显示「待机中」；`create` 进入「正在扫描本机游戏端口（需先在游戏里『对局域网开放』）」，因为测试时没有在游戏里打开局域网世界，**没有产生房间码，加入房间 / 多人联机的真实端到端未完成**。
+  - **正版登录**：`login.microsoftonline.com/consumers/oauth2/v2.0/devicecode` 与 Xbox Live / XSTS / Minecraft Services 端点均可达（空 POST 返回 400/401，符合预期）；但真实登录需要用户自己的 Azure 客户端 ID（`unauthorized_client` 对未注册 ID）并需要账号所有者在浏览器交互输入设备码，本次无法代替完成。**未做真实登录**。
+- 仍存边界：3D 高度是噪声近似而非逐方块世界生成；免费匿名大模型额度 / 服务端状态不受控制；Terracotta 发行包因镜像不可用未实测联机；`Rust ≥5%` 未动。
 ---
 
 ## 快速开始

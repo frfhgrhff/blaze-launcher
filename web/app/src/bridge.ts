@@ -23,7 +23,7 @@ export function hasBridge(): boolean {
   return typeof (window as any).chrome?.webview?.postMessage === 'function';
 }
 
-export function invoke<T = any>(action: string, payload: any = {}): Promise<T> {
+export function invoke<T = any>(action: string, payload: any = {}, timeoutMs = 120000): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const id = String(++seq);
     pending.set(id, { resolve, reject });
@@ -39,7 +39,7 @@ export function invoke<T = any>(action: string, payload: any = {}): Promise<T> {
     }
     const timer = window.setTimeout(() => {
       if (pending.delete(id)) reject(new Error('请求超时：' + action));
-    }, 120000);
+    }, timeoutMs);
     const entry = pending.get(id);
     if (entry) entry.timer = timer;
   });

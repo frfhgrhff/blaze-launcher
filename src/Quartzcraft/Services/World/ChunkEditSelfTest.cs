@@ -126,8 +126,14 @@ public static class ChunkEditSelfTest
             Require(undoError is null, "撤销失败：" + undoError);
             Console.WriteLine("9) 撤销：恢复上一份 region 字节");
 
+            // ================================================================
+            // MCA Selector 风格工具：筛选统计、字段修改、旋转 / 镜像粘贴的坐标与方块重排
+            // ================================================================
+            RunToolsChecks();
+            Console.WriteLine("10) 字段修改 / 筛选统计 / 旋转镜像粘贴 自检通过");
+
             Console.WriteLine();
-            Console.WriteLine("自检通过：复制 / 粘贴 / Y 段 / 重新生成 / 备份 / 撤销全部落盘生效。");
+            Console.WriteLine("自检通过：复制 / 粘贴 / Y 段 / 重新生成 / 备份 / 撤销 / 字段修改 / 旋转镜像全部落盘生效。");
             Console.WriteLine("临时存档保留在：" + world);
             return 0;
         }
@@ -143,6 +149,166 @@ public static class ChunkEditSelfTest
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static void RunToolsChecks()
+    {
+        // ---- 造一个带调色板数据的区块 (2,3)：格 (1,2)=stone(1)、格 (5,7)=dirt(2)，其余 air(0)
+        var root = new NbtCompound();
+        root.SetInt("DataVersion", 3955);
+        root.SetInt("xPos", 2);
+        root.SetInt("zPos", 3);
+        root.SetString("Status", "minecraft:full");
+        root.SetLong("InhabitedTime", 0);
+        var sections = new NbtList { Name = "sections", ItemType = NbtType.Compound };
+        root.Children["sections"] = sections;
+        var section = new NbtCompound();
+        section.SetByte("Y", unchecked((byte)(sbyte)(-4)));
+        var palette = new NbtList { Name = "palette", ItemType = NbtType.Compound };
+        foreach (var name in new[] { "minecraft:air", "minecraft:stone", "minecraft:dirt" })
+        {
+            var e = new NbtCompound();
+            e.SetString("Name", name);
+            palette.Items.Add(e);
+        }
+        var states = new NbtCompound { Name = "block_states" };
+        states.Children["palette"] = palette;
+        var packed = new long[4096 * 4 / 64];
+        SetNibble(packed, 2 * 16 + 1, 1);   // (x=1, z=2) → stone
+        SetNibble(packed, 7 * 16 + 5, 2);   // (x=5, z=7) → dirt
+        states.Children["data"] = new NbtLongArray { Name = "data", Value = packed };
+        section.Children["block_states"] = states;
+        sections.Items.Add(section);
+
+        var entities = new NbtList { Name = "entities", ItemType = NbtType.Compound };
+        var ent = new NbtCompound();
+        ent.SetString("id", "minecraft:armor_stand");
+        var pos = new NbtList { Name = "Pos", ItemType = NbtType.Double };
+        pos.Items.Add(new NbtDouble { Value = 2 * 16 + 8.5 });
+        pos.Items.Add(new NbtDouble { Value = 64 });
+        pos.Items.Add(new NbtDouble { Value = 3 * 16 + 4.25 });
+        ent.Children["Pos"] = pos;
+        entities.Items.Add(ent);
+        root.Children["entities"] = entities;
+
+        var bes = new NbtList { Name = "block_entities", ItemType = NbtType.Compound };
+        var be = new NbtCompound();
+        be.SetString("id", "minecraft:chest");
+        be.SetInt("x", 2 * 16 + 1);
+        be.SetInt("y", 64);
+        be.SetInt("z", 3 * 16 + 2);
+        bes.Items.Add(be);
+        root.Children["block_entities"] = bes;
+
+        var structures = new NbtCompound { Name = "structures" };
+        var starts = new NbtCompound { Name = "starts" };
+        starts.Children["minecraft:village_plains"] = new NbtCompound { Name = "minecraft:village_plains" };
+        var refs = new NbtCompound { Name = "References" };
+        refs.Children["minecraft:village_plains"] = new NbtLongArray { Name = "minecraft:village_plains", Value = new long[] { 1 } };
+        structures.Children["starts"] = starts;
+        structures.Children["References"] = refs;
+        root.Children["structures"] = structures;
+
+        var raw = NbtIO.Serialize(root, gzip: false);
+
+        // ---- 统计 + 筛选
+        var facts = ChunkTools.Extract(raw);
+        Require(facts.EntityCount == 1 && facts.BlockEntityCount == 1, "统计：实体 / 方块实体数量不对");
+        Require(facts.Blocks.Contains("minecraft:stone") && facts.Blocks.Contains("minecraft:air") && facts.Blocks.Contains("minecraft:dirt"), "统计：调色板方块缺失");
+        Require(facts.Structures.Contains("minecraft:village_plains"), "统计：结构未识别");
+        Require(ChunkTools.Match(facts, 2, 3, "block", "contains", "stone"), "筛选：contain stone 应为真");
+        Require(!ChunkTools.Match(facts, 2, 3, "block", "contains", "gold_block"), "筛选：contain gold 应为假");
+        Require(!ChunkTools.Match(facts, 2, 3, "block", "!contains", "stone"), "筛选：!contain stone 应为假");
+        Require(ChunkTools.Match(facts, 2, 3, "structure", "contains", "village"), "筛选：短名 village 应命中");
+        Require(ChunkTools.Match(facts, 2, 3, "coords", "=", "2,2,3,3"), "筛选：坐标范围应命中");
+        Require(ChunkTools.Match(facts, 2, 3, "radius", "=", "0,0,5"), "筛选：半径应命中");
+        Require(ChunkTools.Match(facts, 2, 3, "entities", ">=", "1") && !ChunkTools.Match(facts, 2, 3, "entities", ">=", "2"), "筛选：实体数量比较不对");
+        Require(ChunkTools.Match(facts, 2, 3, "status", "=", "full"), "筛选：状态应命中");
+
+        // ---- 字段修改（纯 NBT 层）
+        var r1 = NbtIO.ReadBytes(raw);
+        Require(ChunkTools.SetLongField(r1, "InhabitedTime", 77), "设置 InhabitedTime 应报告变化");
+        Require(ChunkTools.Extract(NbtIO.Serialize(r1, gzip: false)).InhabitedTime == 77, "InhabitedTime 未写入");
+        Require(ChunkTools.SetStatus(r1, "minecraft:empty"), "设置 Status 应报告变化");
+        Require(ChunkTools.FixStatus(r1), "FixStatus 应把 empty 修成 full");
+        Require(r1.TryGetString("Status", out var fixedStatus) && fixedStatus == "minecraft:full", "FixStatus 结果不对");
+        Require(ChunkTools.DeleteStructures(r1, new[] { "minecraft:village" }) > 0, "删除结构应命中 village_plains");
+        Require(ChunkTools.Extract(NbtIO.Serialize(r1, gzip: false)).Structures.Count == 0, "结构数据未删除");
+        Require(ChunkTools.DeleteEntities(r1), "删除实体应报告变化");
+        Require(ChunkTools.DeleteBlockEntities(r1), "删除方块实体应报告变化");
+        Require(ChunkTools.ForceBlend(r1), "ForceBlend 应成功");
+        Require(r1["blending_data"] is NbtCompound bd && ChunkTools.TagInt(bd["min_section"]) == -4 && ChunkTools.TagInt(bd["max_section"]) == -4, "blending_data 范围不对");
+        var r2 = NbtIO.ReadBytes(raw);
+        Require(ChunkTools.ReplaceBlocks(r2, "minecraft:stone", "minecraft:gold_block") == 1, "ReplaceBlocks 应替换 1 个调色板条目");
+        var facts2 = ChunkTools.Extract(NbtIO.Serialize(r2, gzip: false));
+        Require(facts2.Blocks.Contains("minecraft:gold_block") && !facts2.Blocks.Contains("minecraft:stone"), "替换方块结果不对");
+        Require(ChunkTools.DeleteSections(r2, -64, -49) == 1, "DeleteSections 应删掉 Y=-4 这个 section");
+
+        // ---- 旋转 90°（顺时针）：(x,z) → (15-z, x)，连续坐标 (x,z) → (16-z, x)
+        byte[] Rot(string mode) => ChunkNbt.ApplyClipboardTransform(raw, mode, 0, 0);
+
+        static NbtLongArray DataOf(byte[] nbt)
+        {
+            var rt = NbtIO.ReadBytes(nbt);
+            var sec = (rt["sections"] as NbtList)!.Items[0] as NbtCompound;
+            return (NbtLongArray)((NbtCompound)sec!["block_states"]!)["data"]!;
+        }
+        static double[] EntityPos(byte[] nbt)
+        {
+            var rt = NbtIO.ReadBytes(nbt);
+            var p = (NbtList)((NbtCompound)((NbtList)rt["entities"]!).Items[0]!)["Pos"]!;
+            return p.Items.Select(t => t is NbtDouble d ? d.Value : 0).ToArray();
+        }
+
+        var r90 = Rot("rot90");
+        var d90 = DataOf(r90);
+        Require(GetNibble(d90.Value, 1 * 16 + 13) == 1, "rot90：stone (1,2) 应到 (13,1)");
+        Require(GetNibble(d90.Value, 5 * 16 + 8) == 2, "rot90：dirt (5,7) 应到 (8,5)");
+        Require(GetNibble(d90.Value, 2 * 16 + 1) == 0, "rot90：原位置应变成 air");
+        var p90 = EntityPos(r90);
+        Require(Math.Abs(p90[0] - 11.75) < 1e-6 && Math.Abs(p90[2] - 8.5) < 1e-6, $"rot90：实体坐标应为 (11.75, 8.5)，实际 ({p90[0]}, {p90[2]})");
+        var be90 = (NbtCompound)((NbtList)NbtIO.ReadBytes(r90)["block_entities"]!).Items[0]!;
+        Require(be90.TryGetInt("x", out var bx90) && bx90 == 13 && be90.TryGetInt("z", out var bz90) && bz90 == 1, "rot90：方块实体应到 (13,1)");
+        Require(NbtIO.ReadBytes(r90).TryGetInt("xPos", out var rx90) && rx90 == 0, "rot90：虚拟 xPos 应为 0");
+
+        var r180 = Rot("rot180");
+        var d180 = DataOf(r180);
+        Require(GetNibble(d180.Value, 13 * 16 + 14) == 1, "rot180：stone (1,2) 应到 (14,13)");
+        Require(GetNibble(d180.Value, 8 * 16 + 10) == 2, "rot180：dirt (5,7) 应到 (10,8)");
+        var r270 = Rot("rot270");
+        var d270 = DataOf(r270);
+        Require(GetNibble(d270.Value, 14 * 16 + 2) == 1, "rot270：stone (1,2) 应到 (2,14)");
+        Require(GetNibble(d270.Value, 10 * 16 + 7) == 2, "rot270：dirt (5,7) 应到 (7,10)");
+
+        var mx = Rot("mirrorX");
+        Require(GetNibble(DataOf(mx).Value, 2 * 16 + 14) == 1, "mirrorX：stone (1,2) 应到 (14,2)");
+        var mz = Rot("mirrorZ");
+        Require(GetNibble(DataOf(mz).Value, 13 * 16 + 1) == 1, "mirrorZ：stone (1,2) 应到 (1,13)");
+
+        // ---- 平移粘贴：WithPosition 后实体的绝对坐标要跟着区块偏移（(0,0) → (10,20) 偏移 160,320）
+        var moved = NbtIO.ReadBytes(ChunkNbt.WithPosition(r90, 10, 20));
+        var pm = EntityPos(NbtIO.Serialize(moved, gzip: false));
+        Require(Math.Abs(pm[0] - (160 + 11.75)) < 1e-6 && Math.Abs(pm[2] - (320 + 8.5)) < 1e-6,
+            $"WithPosition：实体应随区块平移到 ({160 + 11.75}, {320 + 8.5})，实际 ({pm[0]}, {pm[2]})");
+        Require(moved.TryGetInt("xPos", out var mxp) && mxp == 10, "WithPosition：xPos 未更新");
+    }
+
+    private static void SetNibble(long[] data, int index, int value)
+    {
+        var perLong = 16;
+        var li = index / perLong;
+        var off = (index % perLong) * 4;
+        var cur = (ulong)data[li];
+        cur = (cur & ~(0xFUL << off)) | ((ulong)(value & 0xF) << off);
+        data[li] = unchecked((long)cur);
+    }
+
+    private static int GetNibble(long[] data, int index)
+    {
+        var perLong = 16;
+        var li = index / perLong;
+        var off = (index % perLong) * 4;
+        return (int)(((ulong)data[li] >> off) & 0xF);
     }
 
     private static string Short(string? path)

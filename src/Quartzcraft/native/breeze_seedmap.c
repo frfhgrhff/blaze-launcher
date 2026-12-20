@@ -336,3 +336,37 @@ BSM_EXPORT int bsm_selfcheck(void)
         if (buf[i] < 0 || buf[i] > 255) return 10;
     return 0;
 }
+
+// ------------------------------------------------------------------ 噪声地形高度（1:4）
+//
+// 说明：这不是「按群系查表」的示意高度，而是 cubiomes 的 mapApproxHeight：
+// 直接对 1.18+ 的地表密度噪声（surface noise + 生物群系深度 / 尺度参数）求地表高度，
+// 1.18 之前用群系深度核 + 旧地表噪声，末地用 mapEndSurfaceHeight。
+// 输出的是「近似的真实地形高度」（方块单位），山峰 / 河谷 / 海洋都会真实反映；
+// 下界没有高度场（返回 127，调用方自行处理）。
+// 它仍然是近似值（不是逐方块的世界生成），但和 PCL-Living-Fork 缺少客户端时的
+// 回退地形是同一套算法。
+
+#define BSM_MAX_HEIGHT_GRID 512
+
+BSM_EXPORT int bsm_approx_heights(int mc, unsigned long long seed, int dim, int largeBiomes,
+                                  int x4, int z4, int w, int h, float *out)
+{
+    if (!out || w <= 0 || h <= 0 || w > BSM_MAX_HEIGHT_GRID || h > BSM_MAX_HEIGHT_GRID) return 2;
+    if (x4 < -7500000 || z4 < -7500000 || x4 > 7500000 || z4 > 7500000) return 3;
+    if (dim == DIM_NETHER) return 127;
+
+    Generator g;
+    setupGenerator(&g, mc, largeBiomes ? LARGE_BIOMES : 0);
+    applySeed(&g, dim, (uint64_t)seed);
+
+    SurfaceNoise *sn = (SurfaceNoise *)calloc(1, sizeof(SurfaceNoise));
+    if (!sn) return 5;
+    initSurfaceNoise(sn, dim, (uint64_t)seed, mc);
+    int err = mapApproxHeight(out, NULL, &g, sn, x4, z4, w, h);
+    free(sn);
+    return err;
+}
+
+/// 某个维度是否有噪声高度场：主世界 / 末地 = 1，下界 = 0。
+BSM_EXPORT int bsm_heights_supported(int dim) { return dim == DIM_OVERWORLD || dim == DIM_END; }

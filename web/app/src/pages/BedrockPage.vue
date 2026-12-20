@@ -39,12 +39,24 @@
         </div>
       </div>
 
-      <div class="card res">
-        <div class="section-title"><Icon name="sliders" :size="15" /> 存档互转</div>
-        <div class="tiny muted" style="margin: 6px 0 4px; line-height: 1.7">Java 存档 ↔ 基岩版存档的转换（旧界面的 SaveConverter）还没有搬到新版界面，需要时可以先在旧界面里完成。</div>
-        <button class="btn sm" @click="openLegacy"><Icon name="external" :size="13" /> 用旧界面打开基岩版（含存档互转）</button>
-      </div>
     </template>
+
+    <div class="card res">
+      <div class="section-title"><Icon name="sliders" :size="15" /> 存档互转（只迁移种子与生成设置）</div>
+      <div class="tiny" style="margin: 6px 0 10px; line-height: 1.75; color: var(--warn)">{{ disclaimer }}</div>
+      <div class="tiny muted" style="margin-bottom: 10px; line-height: 1.7">会依次让你选「源存档文件夹」和「输出位置」：转换结果写进输出位置下的新目录，绝不覆盖源存档。不依赖本机是否安装了基岩版。</div>
+      <div class="row wrap" style="gap: 8px">
+        <button class="btn sm primary" :disabled="converting" @click="convert('toBedrock')"><Icon :name="converting ? 'refresh' : 'chevron-right'" :size="13" :class="{ spin: converting }" /> Java 存档 → 基岩版</button>
+        <button class="btn sm" :disabled="converting" @click="convert('toJava')"><Icon name="chevron-right" :size="13" /> 基岩版存档 → Java</button>
+      </div>
+      <div v-if="convertResult" class="card convert-result" :style="{ borderColor: convertResult.ok ? 'var(--ok)' : 'var(--danger)', color: convertResult.ok ? 'var(--ok)' : 'var(--danger)' }">
+        <div style="white-space: pre-wrap; line-height: 1.7">{{ convertResult.message || convertResult.error }}</div>
+        <div v-if="convertResult.outputDir" class="row wrap" style="gap: 8px; margin-top: 8px">
+          <span class="tiny mono" style="color: var(--text-2); word-break: break-all; user-select: text">{{ convertResult.outputDir }}</span>
+          <button class="btn sm" @click="openFolder(convertResult.outputDir)"><Icon name="folder" :size="13" /> 打开输出文件夹</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -57,6 +69,24 @@ import { toast } from '../store';
 const loading = ref(true);
 const error = ref('');
 const installs = ref<any[]>([]);
+const converting = ref(false);
+const convertResult = ref<any>(null);
+const disclaimer = ref('Java 与基岩版存档格式完全不同，没有官方无损转换。\n本功能只迁移「世界种子 + 生成设置 + 基础元数据」，导入后由游戏重新生成地形；建筑、红石、容器、实体会丢失。\n原始存档不会被修改，转换结果写入新目录。');
+
+async function convert(direction: 'toBedrock' | 'toJava') {
+  if (converting.value) return;
+  converting.value = true; convertResult.value = null;
+  try {
+    const res = await invoke<any>('bedrock.convert', { direction }, 600000);
+    if (res?.cancelled) return;
+    if (res?.disclaimer) disclaimer.value = res.disclaimer;
+    convertResult.value = res;
+    if (res?.ok) toast('转换完成', 'ok');
+    else toast(res?.error || res?.message || '转换失败', 'error', 6000);
+  } catch (e: any) { convertResult.value = { ok: false, error: e.message }; toast(e.message, 'error', 5000); }
+  finally { converting.value = false; }
+}
+function openFolder(path: string) { if (path) invoke('app.openFolder', { path }).catch(() => {}); }
 
 async function reload() {
   loading.value = true; error.value = '';
@@ -87,5 +117,6 @@ onMounted(reload);
 .ico { width: 38px; height: 38px; border-radius: 11px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none; }
 .name { font-size: 14px; font-weight: 600; }
 .res { padding: 14px 16px; margin-top: 12px; }
+.convert-result { padding: 12px 14px; margin-top: 12px; background: var(--surface-2); }
 .mono { font-family: var(--mono); }
 </style>

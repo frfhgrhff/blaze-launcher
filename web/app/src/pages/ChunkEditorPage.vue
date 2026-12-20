@@ -55,6 +55,11 @@
       <div class="card map-card">
         <div class="map-toolbar">
           <span class="tiny muted">已加载 <b class="num">{{ chunks.length }}</b> 个区块</span>
+          <span class="tiny muted">叠加层</span>
+          <select v-model="overlay" class="select ov-select" title="地图着色方式（参考 MCA Selector 的叠加层）" @change="draw">
+            <option v-for="o in overlayOptions" :key="o.key" :value="o.key">{{ o.label }}</option>
+          </select>
+          <span v-if="overlay !== 'surface' && overlay !== 'status'" class="ov-legend tiny muted" :title="overlayLegendTitle"><span class="ov-bar"></span>低 → 高</span>
           <span class="tiny muted">缩放</span>
           <button class="btn sm" @click="zoomBy(1.25)"><Icon name="plus" :size="13" /></button>
           <button class="btn sm" @click="zoomBy(0.8)"><Icon name="minus" :size="13" /></button>
@@ -93,6 +98,77 @@
             <button class="btn sm" :disabled="!selection.size || busy" @click="op('cut')"><Icon name="scissors" :size="13" /> 剪切</button>
             <button class="btn sm" :disabled="!clipboard || busy" @click="op('paste')"><Icon name="clipboard" :size="13" /> 粘贴到选区中心</button>
           </div>
+          <div class="row" style="margin-top: 10px; gap: 6px; align-items: center">
+            <span class="tiny muted">粘贴时</span>
+            <select v-model="pasteTransform" class="select" style="height: 28px; font-size: 12px; flex: 1" title="旋转 / 镜像后粘贴（MCA Selector 同款能力）">
+              <option v-for="t in transformOptions" :key="t.key" :value="t.key">{{ t.label }}</option>
+            </select>
+          </div>
+          <div class="tiny muted" style="margin-top: 6px; line-height: 1.6">右键区块 →「粘贴到此处」也按这里的旋转 / 镜像方式粘贴。旋转支持 1.16+ 区块格式；方块朝向属性不旋转，光照由游戏重算。</div>
+        </div>
+
+        <div class="card side-card">
+          <div class="section-title"><Icon name="layers" :size="15" /> 选区</div>
+          <div class="row wrap" style="margin-top: 10px; gap: 6px">
+            <button class="btn sm" :disabled="!chunks.length || busy" @click="selectAll">全选</button>
+            <button class="btn sm" :disabled="!chunks.length || busy" @click="invertSelection">反选</button>
+            <button class="btn sm" :disabled="!selection.size" @click="clearSelection">清空</button>
+            <button class="btn sm" :disabled="!selection.size" @click="exportSelection" title="把选区坐标导出为 CSV（每行 x,z），可用于备份 / 在别处复用"><Icon name="download" :size="13" /> 导出 CSV</button>
+            <button class="btn sm" @click="importSelection" title="从 CSV 读取坐标并选中当前存档里存在的区块"><Icon name="folder" :size="13" /> 导入 CSV</button>
+          </div>
+          <div class="tiny muted" style="margin-top: 8px">已选 <b class="num">{{ selection.size }}</b> 个 · 图上共 {{ chunks.length }} 个。<span v-if="clipboard">剪贴板 {{ clipboard.count }} 个（{{ clipboard.sizeX }}×{{ clipboard.sizeZ }}）。</span></div>
+        </div>
+
+        <div class="card side-card">
+          <div class="section-title"><Icon name="search" :size="15" /> 筛选区块 <span class="tiny muted" style="font-weight: 400">（MCA Selector 条件筛选）</span></div>
+          <div class="tiny muted" style="margin: 6px 0 8px; line-height: 1.65">按条件找出匹配的区块：可选出来批量操作 / 删除（删除后下次进游戏按种子重新生成）。</div>
+          <div v-for="(c, i) in criteria" :key="i" class="crit-row">
+            <select v-model="c.type" class="select crit-type" @change="onCritTypeChange(c)">
+              <option v-for="t in critTypes" :key="t.type" :value="t.type">{{ t.label }}</option>
+            </select>
+            <select v-if="critOps(c.type).length > 1" v-model="c.op" class="select crit-op">
+              <option v-for="o in critOps(c.type)" :key="o.v" :value="o.v">{{ o.label }}</option>
+            </select>
+            <input v-model="c.value" class="input crit-val" :placeholder="critPlaceholder(c.type)" @keyup.enter="filterSelect('replace')" />
+            <button class="icon-btn" title="删除这条条件" @click="criteria.splice(i, 1)"><Icon name="x" :size="14" /></button>
+          </div>
+          <div v-if="!criteria.length" class="tiny muted" style="padding: 4px 0 8px">还没有条件，点下面的「+ 添加条件」。</div>
+          <div class="row wrap" style="gap: 6px; margin-top: 8px; align-items: center">
+            <button class="btn sm" @click="addCrit()"><Icon name="plus" :size="13" /> 添加条件</button>
+            <select v-model="filterMatch" class="select" style="height: 28px; font-size: 12px" title="多条条件之间的关系">
+              <option value="all">全部满足 (AND)</option>
+              <option value="any">任一满足 (OR)</option>
+            </select>
+            <label class="tiny muted row" style="gap: 4px; cursor: pointer"><input type="checkbox" v-model="filterScopeSelection" /> 只在当前选区内找</label>
+          </div>
+          <div class="row wrap" style="gap: 6px; margin-top: 8px">
+            <button class="btn sm primary" :disabled="filtering || busy || !criteria.length" @click="filterSelect('replace')"><Icon :name="filtering ? 'refresh' : 'search'" :size="13" :class="{ spin: filtering }" /> 选中匹配</button>
+            <button class="btn sm" :disabled="filtering || busy || !criteria.length" @click="filterSelect('add')">追加到选区</button>
+            <button class="btn sm" :disabled="filtering || busy || !criteria.length" @click="filterSelect('subtract')">从选区移除</button>
+            <button class="btn sm danger" :disabled="filtering || busy || !criteria.length || !chunks.length" @click="filterSelect('delete')"><Icon name="trash" :size="13" /> 删除匹配区块</button>
+          </div>
+          <div v-if="filterResult" class="tiny" style="margin-top: 8px; color: var(--text-2)">{{ filterResult }}</div>
+        </div>
+
+        <div class="card side-card">
+          <div class="section-title"><Icon name="sliders" :size="15" /> 修改字段 <span class="tiny muted" style="font-weight: 400">（MCA Selector「更改字段」）</span></div>
+          <div class="tiny muted" style="margin: 6px 0 8px; line-height: 1.65">对选中的 <b class="num">{{ selection.size }}</b> 个区块应用，写前自动备份、可撤销。只改区块 NBT，不碰区块以外的数据。</div>
+          <div class="crit-row">
+            <select v-model="tfField" class="select crit-type" style="flex: 2">
+              <option v-for="f in tfFields" :key="f.key" :value="f.key">{{ f.label }}</option>
+            </select>
+          </div>
+          <div v-if="tfField === 'replaceBlocks'" class="crit-row">
+            <input v-model="tfFrom" class="input crit-val" placeholder="被替换：minecraft:dirt" />
+            <input v-model="tfTo" class="input crit-val" placeholder="替换成：minecraft:stone" />
+          </div>
+          <div v-else-if="tfField === 'setBiome'" class="crit-row"><input v-model="tfValue" class="input crit-val" placeholder="群系 id：minecraft:plains" /></div>
+          <div v-else-if="tfField === 'setStatus'" class="crit-row"><input v-model="tfValue" class="input crit-val" placeholder="状态：full 或 minecraft:full" /></div>
+          <div v-else-if="tfField === 'deleteStructures'" class="crit-row"><input v-model="tfValue" class="input crit-val" placeholder="结构 id 或通配符：minecraft:village_* / 留空＝全部结构数据" /></div>
+          <div v-else-if="['inhabitedTime','lastUpdate','dataVersion'].includes(tfField)" class="crit-row"><input v-model="tfValue" class="input crit-val" :placeholder="tfHint(tfField)" /></div>
+          <div v-else-if="tfField === 'deleteSections'" class="tiny muted" style="margin-top: 2px">按工具栏上的 Y 范围 {{ yMin }} ~ {{ yMax }} 删除包含在内的 section（直接移除，不是替换成空气）。</div>
+          <div v-else class="tiny muted" style="line-height: 1.6">{{ tfHint(tfField) }}</div>
+          <button class="btn sm primary" style="margin-top: 8px" :disabled="!selection.size || busy" @click="applyTransform"><Icon :name="busy ? 'refresh' : 'check'" :size="13" :class="{ spin: busy }" /> 应用到选中的 {{ selection.size }} 个区块</button>
         </div>
 
         <div class="card side-card">
@@ -158,6 +234,169 @@ const lastMessage = ref('');
 const clipboard = ref<any>(null);
 const selection = reactive(new Set<string>());
 const hoverChunk = ref<any>(null);
+
+// ---------------- 叠加层（MCA Selector 风格：按指标给区块着色） ----------------
+
+const overlayOptions = [
+  { key: 'surface', label: '地表方块' },
+  { key: 'inhabited', label: '栖息时间' },
+  { key: 'lastUpdate', label: '最后更新' },
+  { key: 'entities', label: '实体数量' },
+  { key: 'blockEntities', label: '方块实体数量' },
+  { key: 'dataVersion', label: '数据版本' },
+  { key: 'status', label: '生成状态' },
+  { key: 'selection', label: '仅选区高亮' },
+];
+const overlay = ref('surface');
+const overlayStats = computed(() => {
+  let maxInh = 1, maxLU = 1, maxEnt = 1, maxBE = 1, minDV = Infinity, maxDV = -Infinity;
+  for (const c of chunks.value) {
+    if ((c.inhabited || 0) > maxInh) maxInh = c.inhabited;
+    if ((c.lastUpdate || 0) > maxLU) maxLU = c.lastUpdate;
+    if ((c.entities || 0) > maxEnt) maxEnt = c.entities;
+    if ((c.blockEntities || 0) > maxBE) maxBE = c.blockEntities;
+    const dv = c.dataVersion || 0;
+    if (dv < minDV) minDV = dv;
+    if (dv > maxDV) maxDV = dv;
+  }
+  if (!isFinite(minDV)) { minDV = 0; maxDV = 0; }
+  return { maxInh, maxLU, maxEnt, maxBE, minDV, maxDV };
+});
+const overlayLegendTitle = computed(() => {
+  const s = overlayStats.value;
+  if (overlay.value === 'inhabited') return `栖息时间（tick）：0 ~ ${s.maxInh}`;
+  if (overlay.value === 'lastUpdate') return `最后更新（游戏刻）：0 ~ ${s.maxLU}`;
+  if (overlay.value === 'entities') return `实体数量：0 ~ ${s.maxEnt}`;
+  if (overlay.value === 'blockEntities') return `方块实体数量：0 ~ ${s.maxBE}`;
+  if (overlay.value === 'dataVersion') return `数据版本：${s.minDV} ~ ${s.maxDV}`;
+  return '';
+});
+function heat(t: number): string {
+  t = Math.max(0, Math.min(1, t));
+  const stops = [[43, 74, 160], [40, 160, 170], [90, 180, 90], [230, 200, 60], [210, 70, 50]];
+  const pos = t * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(pos));
+  const f = pos - i;
+  const r = Math.round(stops[i][0] + (stops[i + 1][0] - stops[i][0]) * f);
+  const g = Math.round(stops[i][1] + (stops[i + 1][1] - stops[i][1]) * f);
+  const b = Math.round(stops[i][2] + (stops[i + 1][2] - stops[i][2]) * f);
+  return `rgb(${r},${g},${b})`;
+}
+function logNorm(v: number, max: number) { return max <= 0 ? 0 : Math.log10(1 + Math.max(0, v)) / Math.log10(1 + max); }
+function overlayColor(c: any): string {
+  const mode = overlay.value;
+  if (mode === 'selection') return selection.has(key(c.x, c.z)) ? '#3b82f6' : '#c9d1db';
+  if (mode === 'inhabited') return heat(logNorm(c.inhabited || 0, overlayStats.value.maxInh));
+  if (mode === 'lastUpdate') return heat(logNorm(c.lastUpdate || 0, overlayStats.value.maxLU));
+  if (mode === 'entities') return heat(logNorm(c.entities || 0, overlayStats.value.maxEnt));
+  if (mode === 'blockEntities') return heat(logNorm(c.blockEntities || 0, overlayStats.value.maxBE));
+  if (mode === 'dataVersion') {
+    const s = overlayStats.value;
+    return s.maxDV <= s.minDV ? heat(0.6) : heat((((c.dataVersion || 0) - s.minDV) / (s.maxDV - s.minDV)));
+  }
+  if (mode === 'status') {
+    const st = (c.status || '').replace('minecraft:', '');
+    if (st === 'full') return 'rgb(84,160,110)';
+    if (st === 'empty') return 'rgb(150,150,150)';
+    if (st === 'structure_starts') return 'rgb(214,160,70)';
+    return 'rgb(110,140,190)';
+  }
+  const argb = (c.color >>> 0);
+  return `rgb(${(argb >> 16) & 255},${(argb >> 8) & 255},${argb & 255})`;
+}
+
+// ---------------- 筛选 / 字段修改 / 选区工具 ----------------
+
+type Crit = { type: string; op: string; value: string };
+const criteria = ref<Crit[]>([]);
+const filterMatch = ref<'all' | 'any'>('all');
+const filterScopeSelection = ref(false);
+const filtering = ref(false);
+const filterResult = ref('');
+const critTypes = [
+  { type: 'block', label: '含有方块' },
+  { type: 'structure', label: '含有结构' },
+  { type: 'biome', label: '含有群系' },
+  { type: 'status', label: '生成状态' },
+  { type: 'inhabited', label: '栖息时间 (tick)' },
+  { type: 'lastUpdate', label: '最后更新 (tick)' },
+  { type: 'dataVersion', label: '数据版本' },
+  { type: 'entities', label: '实体数量' },
+  { type: 'blockEntities', label: '方块实体数量' },
+  { type: 'coords', label: '坐标范围 X1,X2,Z1,Z2' },
+  { type: 'radius', label: '圆形范围 中心X,中心Z,半径' },
+];
+const NUMERIC_CRIT = ['inhabited', 'lastUpdate', 'dataVersion', 'entities', 'blockEntities'];
+function critOps(type: string): { v: string; label: string }[] {
+  if (type === 'coords' || type === 'radius') return [{ v: '=', label: '在范围内' }];
+  if (NUMERIC_CRIT.includes(type)) return [{ v: '>=', label: '≥' }, { v: '<=', label: '≤' }, { v: '>', label: '>' }, { v: '<', label: '<' }, { v: '=', label: '=' }, { v: '!=', label: '≠' }];
+  if (type === 'status') return [{ v: '=', label: '等于' }, { v: '!=', label: '不等于' }, { v: 'contains', label: '包含' }];
+  return [{ v: 'contains', label: '含有' }, { v: '!contains', label: '不含' }];
+}
+function critPlaceholder(type: string): string {
+  switch (type) {
+    case 'block': return 'minecraft:diamond_block / stone / oak_log';
+    case 'structure': return 'village / fortress / 或完整 id';
+    case 'biome': return 'minecraft:plains';
+    case 'status': return 'full / structure_starts / light';
+    case 'inhabited': return '例如 1000';
+    case 'lastUpdate': return '例如 100000';
+    case 'dataVersion': return '例如 3955';
+    case 'entities': return '例如 5';
+    case 'blockEntities': return '例如 20';
+    case 'coords': return '-10,10,-10,10（区块坐标 minX,maxX,minZ,maxZ）';
+    case 'radius': return '0,0,20（中心区块 X,中心区块 Z,半径(区块)）';
+    default: return '值';
+  }
+}
+function defaultOp(type: string) { return NUMERIC_CRIT.includes(type) ? '>=' : (type === 'status' ? '=' : (type === 'coords' || type === 'radius' ? '=' : 'contains')); }
+function addCrit(type = 'block') { criteria.value.push({ type, op: defaultOp(type), value: '' }); }
+function onCritTypeChange(c: Crit) { c.op = defaultOp(c.type); c.value = ''; }
+
+const tfField = ref('replaceBlocks');
+const tfValue = ref('');
+const tfFrom = ref('');
+const tfTo = ref('');
+const tfFields = [
+  { key: 'replaceBlocks', label: '替换方块（按方块 id）' },
+  { key: 'deleteEntities', label: '删除实体' },
+  { key: 'deleteBlockEntities', label: '删除方块实体（箱子/熔炉/告示牌等数据）' },
+  { key: 'deleteStructures', label: '删除结构数据（starts + References）' },
+  { key: 'deleteSections', label: '删除 Y 段 section' },
+  { key: 'setBiome', label: '设置群系' },
+  { key: 'setStatus', label: '设置生成状态' },
+  { key: 'fixStatus', label: '修复状态（empty → full）' },
+  { key: 'inhabitedTime', label: '设置栖息时间 (tick)' },
+  { key: 'lastUpdate', label: '设置最后更新时间 (tick)' },
+  { key: 'dataVersion', label: '设置数据版本' },
+  { key: 'preventRetrogen', label: '阻止追溯生成（preventRetrogen）' },
+  { key: 'forceBlend', label: '强制混合（ForceBlend）' },
+  { key: 'fixHeightmaps', label: '清除高度图（由游戏重新计算）' },
+];
+function tfHint(key: string): string {
+  switch (key) {
+    case 'inhabitedTime': return '栖息时间（tick 整数），例如 0 或 72000';
+    case 'lastUpdate': return '最后更新（游戏刻，长整数），例如 0';
+    case 'dataVersion': return '数据版本号（整数），例如 3955（1.21.1）';
+    case 'deleteEntities': return '清空区块里的 entities 列表（不会动箱子等方块实体——那是下面单独一项）。';
+    case 'deleteBlockEntities': return '清空 block_entities / TileEntities（箱子、熔炉、告示牌等方块实体的数据）。';
+    case 'deleteStructures': return '删除区块结构数据；支持通配符 * 和前缀（minecraft:village → 所有村庄变体），留空删除全部。';
+    case 'fixStatus': return 'Status 为 empty 但已有 section 的区块改成 full。';
+    case 'preventRetrogen': return '去掉 below_zero_retrogen 并把 Status 置为 full（防止旧区块被重新生成）。';
+    case 'forceBlend': return '写 blending_data(min_section,max_section) 并清除高度图 / isLightOn（对齐 MCA 1.18 实现；1.21.5+ 已不使用 blending_data，可能无效）。';
+    case 'fixHeightmaps': return '删除 Heightmaps 让游戏下次加载时按方块重新计算（与 MCA 重新计算高度图的最终效果一致）。';
+    default: return '';
+  }
+}
+const pasteTransform = ref('none');
+const transformOptions = [
+  { key: 'none', label: '原样粘贴' },
+  { key: 'rot90', label: '顺时针旋转 90°' },
+  { key: 'rot180', label: '旋转 180°' },
+  { key: 'rot270', label: '顺时针旋转 270°' },
+  { key: 'mirrorX', label: '水平镜像（左右翻转）' },
+  { key: 'mirrorZ', label: '垂直镜像（上下翻转）' },
+];
 
 const canvas = ref<HTMLCanvasElement | null>(null);
 const wrap = ref<HTMLElement | null>(null);
@@ -261,9 +500,7 @@ function draw() {
     for (let cx = Math.max(minCx, bounds.value.minX); cx <= Math.min(maxCx, bounds.value.maxX); cx++) {
       const c = chunkMap.get(key(cx, cz));
       if (!c) continue;
-      const argb = (c.color >>> 0);
-      const r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
-      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillStyle = overlayColor(c);
       const sx = panX + (cx - bounds.value.minX) * cell;
       const sy = panY + (cz - bounds.value.minZ) * cell;
       ctx.fillRect(sx, sy, Math.ceil(size) + 0.4, Math.ceil(size) + 0.4);
@@ -515,6 +752,7 @@ async function op(kind: string) {
     };
     if (kind === 'paste') {
       payload.targetX = targetX; payload.targetZ = targetZ;
+      payload.transform = pasteTransform.value;   // 旋转 / 镜像后粘贴（原样 = 'none'）
     }
     const res = await invoke<any>('chunk.op', payload);
     if (!res.ok) { toast(res.error || (labelOf(kind) + '失败'), 'error', 5000); lastMessage.value = '✗ ' + (res.error || '失败'); return; }
@@ -536,6 +774,115 @@ async function op(kind: string) {
 function labelOf(kind: string) {
   return kind === 'regen' ? '正在重新生成…' : kind === 'air' ? '正在替换为空气…' : kind === 'copy' ? '正在复制…'
     : kind === 'cut' ? '正在剪切…' : kind === 'paste' ? '正在粘贴…' : '处理中…';
+}
+
+// ---------------- 选区工具 / 筛选 / 字段修改 ----------------
+
+function selectAll() { for (const c of chunks.value) selection.add(key(c.x, c.z)); draw(); }
+function invertSelection() { for (const c of chunks.value) { const k = key(c.x, c.z); if (selection.has(k)) selection.delete(k); else selection.add(k); } draw(); }
+function clearSelection() { selection.clear(); draw(); }
+
+async function exportSelection() {
+  if (!selection.size) return;
+  try {
+    const res = await invoke<any>('chunk.selectionExport', { chunks: selectedChunks() });
+    if (res?.ok) toast(`已导出 ${res.count} 个区块坐标：${res.path}`, 'ok', 5000);
+    else if (!res?.cancelled) toast(res?.error || '导出失败', 'error', 5000);
+  } catch (e: any) { toast(e.message, 'error', 5000); }
+}
+async function importSelection() {
+  try {
+    const res = await invoke<any>('chunk.selectionImport');
+    if (!res?.ok) { if (!res?.cancelled) toast(res?.error || '导入失败', 'error', 5000); return; }
+    selection.clear();
+    let missing = 0;
+    for (const pair of res.chunks || []) {
+      const k = key(pair[0], pair[1]);
+      if (chunkMap.has(k)) selection.add(k); else missing++;
+    }
+    draw();
+    toast(`已从 CSV 载入 ${res.count} 个坐标：当前存档里存在 ${res.count - missing} 个` + (missing ? `，不在当前视野 / 存档里的 ${missing} 个已忽略` : ''), 'ok', 5000);
+  } catch (e: any) { toast(e.message, 'error', 5000); }
+}
+
+async function runFilter(): Promise<number[][] | null> {
+  if (filtering.value) return null;
+  if (!worldName.value) { toast('先加载一个存档', 'info'); return null; }
+  const cs = criteria.value.filter((c) => c.value.trim().length > 0 || c.type === 'deleteStructures');
+  if (!cs.length) { toast('至少填写一条筛选条件的值', 'info'); return null; }
+  filtering.value = true; filterResult.value = '';
+  try {
+    const payload: any = {
+      instance: instanceName.value, world: worldName.value, dim: dim.value,
+      match: filterMatch.value, criteria: cs.map((c) => ({ type: c.type, op: critOps(c.type).length > 1 ? c.op : '=', value: c.value.trim() })),
+    };
+    if (filterScopeSelection.value && selection.size) payload.scope = selectedChunks();
+    const res = await invoke<any>('chunk.filter', payload, 300000);
+    if (!res?.ok) { toast(res?.error || '筛选失败', 'error', 5000); return null; }
+    filterResult.value = `匹配 ${res.count} 个 · 扫描 ${res.scanned} 个 · ${res.elapsedMs} ms` + (res.failed ? ` · 读取失败 ${res.failed} 个` : '');
+    return res.chunks || [];
+  } catch (e: any) { toast(e.message, 'error', 5000); return null; }
+  finally { filtering.value = false; }
+}
+
+async function filterSelect(mode: 'replace' | 'add' | 'subtract' | 'delete') {
+  const hits = await runFilter();
+  if (!hits) return;
+  if (mode === 'delete') {
+    if (!hits.length) { toast('没有匹配的区块可删除', 'info'); return; }
+    if (!window.confirm(`确定删除匹配的 ${hits.length} 个区块吗？\n\n· 区块会从存档里移除，下次进入游戏时按种子重新生成\n· 写前自动备份到存档目录，可以用「撤销」恢复\n· 游戏正在运行时不能删除`)) return;
+    if (busy.value) return;
+    busy.value = true; busyText.value = '正在删除匹配的区块…';
+    try {
+      const res = await invoke<any>('chunk.op', {
+        instance: instanceName.value, world: worldName.value, dim: dim.value, op: 'regen',
+        chunks: hits, yMin: -64, yMax: 319,
+      }, 600000);
+      if (!res?.ok) { toast(res?.error || '删除失败', 'error', 5000); lastMessage.value = '✗ ' + (res?.error || '删除失败'); return; }
+      setChunks(res.chunks);
+      selection.clear();
+      canUndo.value = !!res.canUndo; undoDepth.value = res.undoDepth || 0;
+      toast(res.message || `已删除 ${hits.length} 个区块`, 'ok', 5000);
+      lastMessage.value = res.message || '';
+      draw();
+    } catch (e: any) { toast(e.message, 'error', 5000); }
+    finally { busy.value = false; busyText.value = ''; }
+    return;
+  }
+  if (mode === 'replace') selection.clear();
+  for (const pair of hits) {
+    const k = key(pair[0], pair[1]);
+    if (!chunkMap.has(k)) continue;
+    if (mode === 'subtract') selection.delete(k); else selection.add(k);
+  }
+  draw();
+  toast(`${mode === 'replace' ? '选中' : mode === 'add' ? '追加' : '移除'}了 ${hits.length} 个匹配的区块`, 'ok');
+}
+
+async function applyTransform() {
+  if (busy.value) return;
+  const list = selectedChunks();
+  if (!list.length) { toast('先选中要修改的区块（左键点选 / 框选，或上面的筛选 / 全选）', 'info'); return; }
+  const label = tfFields.find((f) => f.key === tfField.value)?.label || tfField.value;
+  if (!window.confirm(`对选中的 ${list.length} 个区块应用「${label}」？\n\n写前会自动备份，可以用「撤销」恢复。`)) return;
+  busy.value = true; busyText.value = '正在修改字段…';
+  try {
+    const res = await invoke<any>('chunk.transform', {
+      instance: instanceName.value, world: worldName.value, dim: dim.value, chunks: list,
+      field: tfField.value, value: tfValue.value, from: tfFrom.value, to: tfTo.value,
+      yMin: Number(yMin.value) || -64, yMax: Number(yMax.value) || 319,
+    }, 600000);
+    if (!res?.ok) {
+      toast(res?.error || '修改失败', 'error', 5500); lastMessage.value = '✗ ' + (res?.error || '修改失败');
+      return;
+    }
+    lastMessage.value = res.message || '';
+    toast(res.message || '已修改', 'ok', 4500);
+    if (res.chunks) setChunks(res.chunks);
+    canUndo.value = !!res.canUndo; undoDepth.value = res.undoDepth || 0;
+    draw();
+  } catch (e: any) { toast(e.message, 'error', 5500); lastMessage.value = '✗ ' + e.message; }
+  finally { busy.value = false; busyText.value = ''; }
 }
 
 async function undo() {
@@ -590,6 +937,14 @@ onUnmounted(() => {
 .canvas-wrap { position: relative; height: calc(100vh - 330px); min-height: 340px; border-radius: 10px; overflow: hidden; background: var(--surface-2); }
 canvas { display: block; cursor: crosshair; }
 .map-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: color-mix(in srgb, var(--surface-2) 82%, transparent); color: var(--text-2); font-size: 13px; }
+.ov-select { height: 28px; font-size: 12px; padding: 0 8px; }
+.ov-legend { display: inline-flex; align-items: center; gap: 4px; }
+.ov-bar { display: inline-block; width: 46px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgb(43,74,160), rgb(40,160,170), rgb(90,180,90), rgb(230,200,60), rgb(210,70,50)); }
+.crit-row { display: flex; gap: 5px; align-items: center; margin-bottom: 6px; }
+.crit-row .select, .crit-row .input { height: 28px; font-size: 12px; padding: 0 6px; min-width: 0; }
+.crit-type { flex: 1.25; }
+.crit-op { flex: 0 0 74px; width: 74px; }
+.crit-val { flex: 1; min-width: 0; }
 .map-overlay.error { color: var(--danger); }
 .map-foot { display: flex; align-items: center; gap: 10px; padding: 8px 4px 2px; flex-wrap: wrap; }
 .side { width: 290px; flex: none; display: flex; flex-direction: column; gap: 12px; max-height: calc(100vh - 230px); overflow-y: auto; }

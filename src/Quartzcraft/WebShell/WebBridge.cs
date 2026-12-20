@@ -104,6 +104,10 @@ public sealed partial class WebBridge : IDisposable
             ["chunk.clipboard"] = async _ => ChunkClipboardInfo(),
             ["chunk.import"] = async p => await ChunkImportAsync(p),
             ["chunk.imported"] = async _ => new { ok = true, worlds = ImportedWorldsInfo() },
+            ["chunk.filter"] = async p => await ChunkFilterAsync(p),
+            ["chunk.transform"] = async p => await ChunkTransformAsync(p),
+            ["chunk.selectionExport"] = async p => await ChunkSelectionExportAsync(p),
+            ["chunk.selectionImport"] = async p => await ChunkSelectionImportAsync(p),
 
             // 下载 / 任务
             ["download.search"] = async p => await DownloadSearchAsync(p),
@@ -130,6 +134,7 @@ public sealed partial class WebBridge : IDisposable
             ["netease.launch"] = async p => await NetEaseLaunchAsync(p),
             ["bedrock.list"] = async _ => await BedrockListAsync(),
             ["bedrock.launch"] = async p => await BedrockLaunchAsync(p),
+            ["bedrock.convert"] = async p => await BedrockConvertAsync(p),
             ["skin.list"] = async _ => SkinList(),
             ["skin.preview"] = async p => SkinPreview(p),
             ["skin.set"] = async p => SkinSet(p),
@@ -140,6 +145,8 @@ public sealed partial class WebBridge : IDisposable
             ["server.list"] = async _ => ServerList(),
             ["server.create"] = async p => await ServerCreateAsync(p),
             ["server.action"] = async p => await ServerActionAsync(p),
+            ["server.properties.get"] = async p => ServerPropertiesGet(Str(p, "dir")),
+            ["server.properties.save"] = async p => ServerPropertiesSave(p),
             ["bot.status"] = async _ => BotStatus(),
             ["bot.connect"] = async p => await BotConnectAsync(p),
             ["bot.command"] = async p => await BotCommandAsync(p),
@@ -147,9 +154,12 @@ public sealed partial class WebBridge : IDisposable
             ["editor.list"] = async p => EditorList(p),
             ["editor.read"] = async p => EditorRead(p),
             ["editor.save"] = async p => EditorSave(p),
+            ["editor.projectPick"] = async p => await EditorProjectPickAsync(p),
+            ["editor.build"] = async p => await EditorBuildAsync(p),
             ["assistant.info"] = async _ => AssistantInfo(),
             ["assistant.send"] = async p => await AssistantSendAsync(p),
             ["assistant.clear"] = async _ => AssistantClear(),
+            ["assistant.test"] = async _ => await AssistantTestAsync(),
         };
     }
 
