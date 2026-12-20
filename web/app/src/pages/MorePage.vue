@@ -19,9 +19,9 @@
     </div>
 
     <div class="card legacy">
-      <div class="section-title"><Icon name="info" :size="15" /> 其它模块（在旧版界面里打开，功能完整保留）</div>
+      <div class="section-title"><Icon name="info" :size="15" /> 旧版完整界面（回退入口）</div>
       <div class="tiny muted" style="margin-top: 6px; line-height: 1.75">
-        下面这些模块的界面还没有迁移到 WebView，但功能一个都没删——点一下会用旧的 Avalonia 界面单独打开对应页面。
+        上面的工具都已经有新版本页面。更细的旧版功能（例如助手的本地指令、服务器属性详细设置、基岩版存档互转）仍保留在旧的 Avalonia 界面里——点一下会用旧界面打开首页。
       </div>
       <div class="legacy-list">
         <button v-for="m in legacy" :key="m.page" class="legacy-item" @click="openLegacy(m)">
@@ -61,7 +61,7 @@ const tools: { key: PageKey; title: string; desc: string; icon: string }[] = [
   { key: 'assistant', title: 'Breeze 助手', desc: '启动器内置对话助手（需要可用的模型提供方 / API Key，在「设置 → Breeze 助手」里配置）', icon: 'sparkles' },
 ];
 
-// 旧版界面里已有、尚未迁到 WebView 的模块：通过 app.openLegacy 用旧界面单独打开（后端和页面都原样保留）
+// 回退入口：通过 app.openLegacy 用旧的 Avalonia 界面打开首页（旧页面全部原样保留）
 const legacy: { page: string; title: string; desc: string; icon: string }[] = [
   { page: 'home', title: '旧版完整界面', desc: '打开旧版 Avalonia 界面（首页），所有旧功能都在那里', icon: 'home' },
 ];

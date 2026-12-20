@@ -154,8 +154,10 @@ async function importVersion() {
       toast('已导入 ' + (res.displayName || res.name), 'ok');
       if (res.instances) state.info && (state.info.instances = res.instances);
       navigate('instances', res.name);
+    } else if (!res?.cancelled) {
+      toast(res?.error || '导入失败', 'error', 6000);
     }
-  } catch (e: any) { toast(e.message, 'error'); }
+  } catch (e: any) { toast(e.message, 'error', 6000); }
 }
 
 async function runInstall() {
@@ -172,12 +174,18 @@ function openDone() { if (doneName.value) navigate('instances', doneName.value);
 
 let offLog: (() => void) | null = null;
 let offDone: (() => void) | null = null;
+let offStarted: (() => void) | null = null;
 
 onMounted(async () => {
   offLog = onEvent('install.log', (p) => {
     logLines.value.push(p.line);
     if (logLines.value.length > 400) logLines.value.splice(0, logLines.value.length - 400);
     nextTick(() => { if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight; });
+  });
+  offStarted = onEvent('install.started', (p) => {
+    // 在别处启动了安装（或者离开本页再回来）：同步状态，避免重复点击或被提示「已有安装在进行」
+    if (!installing.value) { installing.value = true; installState.value = 'running'; logLines.value = []; doneName.value = ''; }
+    if (p?.name && !name.value.trim()) name.value = p.name;
   });
   offDone = onEvent('install.done', (p) => {
     installing.value = false;
@@ -193,7 +201,7 @@ onMounted(async () => {
   });
   await loadCatalog();
 });
-onUnmounted(() => { offLog?.(); offDone?.(); });
+onUnmounted(() => { offLog?.(); offDone?.(); offStarted?.(); });
 </script>
 
 <style scoped>

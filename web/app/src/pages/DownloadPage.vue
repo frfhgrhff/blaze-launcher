@@ -40,7 +40,7 @@
         <button class="seg-btn" :class="{ on: source === 'curseforge' }" @click="setSource('curseforge')">CurseForge</button>
       </div>
       <span v-if="source === 'curseforge'" class="tiny muted">
-        <Icon name="refresh" :size="12" style="display: inline-block; vertical-align: -2px" /> 快速通道：复用下载服务的 IPv4 优先连接池 + 自动解压 + 结果缓存，搜索速度与 Modrinth 同量级
+        <Icon name="refresh" :size="12" style="display: inline-block; vertical-align: -2px" /> 快速通道：复用下载服务的 IPv4 优先连接池 + 自动解压 + 结果缓存（15 秒超时；镜像不稳时可切回 Modrinth 或在设置里填 CurseForge API Key）
       </span>
       <span v-else-if="kind === 'world'" class="tiny muted">地图只支持 CurseForge</span>
       <span v-if="targetInstance" class="chip accent">筛选：{{ targetInstance.versionId }}<template v-if="targetInstance.loaders?.length"> · {{ targetInstance.loaders[0] }}</template></span>

@@ -7,7 +7,7 @@
  *   · 回包：{ ok, data } 或 { ok:false, error }
  */
 
-type Pending = { resolve: (v: any) => void; reject: (e: any) => void };
+type Pending = { resolve: (v: any) => void; reject: (e: any) => void; timer?: number };
 const pending = new Map<string, Pending>();
 const listeners = new Map<string, Set<(payload: any) => void>>();
 let seq = 0;
@@ -37,9 +37,11 @@ export function invoke<T = any>(action: string, payload: any = {}): Promise<T> {
       reject(e);
       return;
     }
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       if (pending.delete(id)) reject(new Error('请求超时：' + action));
     }, 120000);
+    const entry = pending.get(id);
+    if (entry) entry.timer = timer;
   });
 }
 
@@ -50,6 +52,7 @@ export function invoke<T = any>(action: string, payload: any = {}): Promise<T> {
   const p = pending.get(key);
   if (!p) return;
   pending.delete(key);
+  if (p.timer) window.clearTimeout(p.timer);
   if (result && result.ok) p.resolve(result.data);
   else p.reject(new Error(result?.error || '未知错误'));
 };

@@ -3,7 +3,7 @@
     <div class="head">
       <div>
         <div class="page-title">Breeze 助手</div>
-        <div class="page-sub">启动器内置的对话助手（新版界面为纯对话；本地指令执行仍在旧界面里）</div>
+        <div class="page-sub">启动器内置的对话助手（新版界面为纯对话；本地指令执行仍在「更多 → 旧版完整界面」里）</div>
       </div>
       <div class="row" style="gap: 8px; align-items: center">
         <span class="chip" :class="st.configured ? 'ok' : 'warn'">{{ st.providerName || '—' }}<template v-if="st.configured && st.model"> · {{ st.model }}</template></span>

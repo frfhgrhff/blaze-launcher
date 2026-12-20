@@ -53,7 +53,9 @@ public sealed partial class WebBridge
             if (inst is null) return new { ok = false, error = "先选一个实例" };
             var type = Str(p, "type", "vanilla");
             var mcVersion = Str(p, "mcVersion", inst.VersionId);
+            if (string.IsNullOrWhiteSpace(mcVersion)) mcVersion = inst.VersionId;
             var loaderVersion = Str(p, "loaderVersion", "latest");
+            if (string.IsNullOrWhiteSpace(loaderVersion)) loaderVersion = "latest";
             var memoryMb = Math.Clamp(Int(p, "memoryMb", 2048), 512, 16384);
             var logs = new List<string>();
             Action<string> sink = s => { lock (logs) { logs.Add(s); if (logs.Count > 200) logs.RemoveAt(0); } };

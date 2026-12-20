@@ -67,9 +67,9 @@
             </button>
           </div>
           <span v-if="view === '2d'" class="tiny muted">滚轮缩放（以鼠标位置为中心）· 点击地图把该处移到中心</span>
-          <span v-else class="tiny muted">WASD 移动 · 空格上升 · Shift 下降 · 点击画面后移动鼠标转视角 · Esc 释放鼠标 · 滚轮调速</span>
+          <span v-else class="tiny muted">WASD 移动 · 空格 / E 上升 · Shift / Q 下降 · R 重置视角 · 点击画面后移动鼠标转视角 · Esc 释放鼠标 · 滚轮调速</span>
           <div class="grow"></div>
-          <span v-if="view === '3d'" class="tiny muted num">速度 ×{{ speedMul.toFixed(1) }} · 高度 {{ camHeight }}</span>
+          <span v-if="view === '3d'" class="tiny muted num">速度 ×{{ speedMul.toFixed(1) }}</span>
         </div>
 
         <!-- 2D 俯视 -->
@@ -103,8 +103,9 @@
             <div v-else-if="rendering">正在计算群系…</div>
             <div v-else>{{ glError || '当前环境不支持 WebGL2' }}</div>
           </div>
-          <div v-if="glReady && !pointerLocked" class="gl-hint"><Icon name="mouse-pointer" :size="13" /> 点击画面开始用 WASD 漫游 · 拖动鼠标也可转视角</div>
-          <div v-if="pointerLocked" class="gl-hint locked"><Icon name="check" :size="13" /> 鼠标已锁定 · Esc 释放 · 空格上升 / Shift 下降</div>
+          <div v-if="glReady" class="gl-hud tiny num"><b>{{ facing }}</b> · X {{ camHudX }} · Z {{ camHudZ }} · 高度 {{ camHudY }}</div>
+          <div v-if="glReady && !pointerLocked" class="gl-hint"><Icon name="mouse-pointer" :size="13" /> 点击画面开始漫游 · WASD 移动 · 空格 / E 上升 · Shift / Q 下降 · R 重置视角</div>
+          <div v-if="pointerLocked" class="gl-hint locked"><Icon name="check" :size="13" /> 鼠标已锁定 · Esc 释放 · 空格 / E 上升 · Shift / Q 下降 · R 重置视角</div>
         </div>
 
         <div v-if="versionNote" class="tiny muted" style="padding: 6px 4px 0; color: var(--warn)">{{ versionNote }}</div>
@@ -250,19 +251,24 @@ async function render() {
     else {
       result.value = res;
       img.value = res.dataUrl;
-      // 颜色网格来自 PNG（按群系着色）；3D 顶点的颜色与 2D 完全一致
+      // 颜色网格来自 PNG（按群系着色）。解码完成后（成功或失败）才重建 3D 网格：
+      // 之前这里先 buildMesh 一次、onload 里再 build 一次，第一次拿到的是上一张地图的配色 / 材质判定。
       const im = new Image();
+      const rebuild = () => {
+        if (!mounted || seq !== renderSeq || view.value !== '3d') return;
+        nextTick(() => { ensureGl(); if (gl) uploadSeedTexture(); buildMesh(); resetCamera(); });
+      };
       im.onload = () => {
         try {
           const cv = document.createElement('canvas'); cv.width = res.cells; cv.height = res.cells;
           const c2 = cv.getContext('2d')!; c2.drawImage(im, 0, 0);
           colorsRGBA = c2.getImageData(0, 0, res.cells, res.cells).data;
         } catch { colorsRGBA = null; }
-        if (view.value === '3d') { nextTick(() => { ensureGl(); buildMesh(); resetCamera(); }); }
+        rebuild();
       };
+      im.onerror = () => { colorsRGBA = null; rebuild(); };
       im.src = res.dataUrl;
       centerX.value = res.left + Math.floor(res.span / 2); centerZ.value = res.top + Math.floor(res.span / 2);
-      if (view.value === '3d') nextTick(() => { ensureGl(); buildMesh(); resetCamera(); });
     }
   } catch (e: any) { renderError.value = e.message; }
   finally { rendering.value = false; if (pendingRender) { pendingRender = false; render(); } }
@@ -296,7 +302,8 @@ function onWheel2d(ev: WheelEvent) {
   const r = result.value;
   const scales: number[] = meta.value?.scales || [1, 4, 16, 64, 256];
   if (!r || !stage.value) return;
-  const idx = scales.indexOf(r.scale);
+  // 以当前（可能已排队但尚未渲染的）scale 为基准，快速连续滚轮也能连续缩放多档
+  const idx = scales.indexOf(Number(scale.value));
   if (idx < 0) return;
   const nextIdx = Math.min(scales.length - 1, Math.max(0, idx + (ev.deltaY > 0 ? 1 : -1)));
   if (nextIdx === idx) return;
@@ -324,7 +331,10 @@ const glReady = ref(false);
 const glError = ref('');
 const pointerLocked = ref(false);
 const speedMul = ref(1);
-const camHeight = ref('—');
+const camHudX = ref(0), camHudY = ref(0), camHudZ = ref(0);
+const facing = ref('北');
+// 与 buildMesh 的竖向夸张保持一致（按群系估算高度乘上这个系数画到世界里）
+const EXAG_PER_SCALE = 0.4;
 
 let gl: WebGL2RenderingContext | null = null;
 let prog: WebGLProgram | null = null;
@@ -424,7 +434,7 @@ function ensureGl() {
     const fs = `#version 300 es
       precision highp float;
       in vec3 vCol; in vec3 vNrm; in vec3 vPos; flat in vec2 vTile;
-      uniform vec3 uCam; uniform float uSpan; uniform float uCell; uniform vec2 uGrid; uniform sampler2D uTex; uniform float uUseTex;
+      uniform vec3 uCam; uniform vec3 uFog; uniform float uSpan; uniform float uCell; uniform vec2 uGrid; uniform sampler2D uTex; uniform float uUseTex;
       out vec4 outColor;
       void main() {
         float d = max(dot(normalize(vNrm), normalize(vec3(0.45, 0.85, 0.3))), 0.0);
@@ -439,7 +449,7 @@ function ensureGl() {
         }
         float dist = length(vPos - uCam);
         float fog = clamp((dist - uSpan * 0.30) / (uSpan * 0.95), 0.0, 1.0);
-        vec3 c = mix(base, vec3(0.69, 0.80, 0.92), fog * 0.8);
+        vec3 c = mix(base, uFog, fog * 0.8);
         outColor = vec4(c, 1.0);
       }`;
     const compile = (type: number, src: string) => {
@@ -488,6 +498,9 @@ function decodeB64(s: string): Uint8Array {
 }
 
 let meshSpan = 1;
+let meshCell = 16;          // 建网格时每格代表的方块数（drawGl 的贴图平铺周期）
+let meshOverworld = false;  // 当前网格是否使用了主世界官方贴图
+let meshDim = 0;            // 当前网格所属维度：0 主世界 / -1 下界 / 1 末地（决定天空与雾的颜色）
 function buildMesh() {
   const r = result.value;
   if (!gl || !prog || !r || !r.heights) return;
@@ -496,13 +509,14 @@ function buildMesh() {
   let heights: Uint8Array;
   try { heights = decodeB64(r.heights); } catch { return; }
   if (heights.length < N * N) return;
-  const exag = Math.max(1, scaleV * 0.4);          // 竖向夸张（已调低，配合平滑后的高度更自然）
+  const exag = Math.max(1, scaleV * EXAG_PER_SCALE);   // 竖向夸张（与 resetCamera 用同一个系数）
   const half = (N / 2) * scaleV;
   const pos = new Float32Array(N * N * 3);
   const col = new Float32Array(N * N * 3);
   const nrm = new Float32Array(N * N * 3);
   const tiles = new Float32Array(N * N * 2);
-  const useTex = !!(smAtlas && smGlTex);
+  // 官方贴图只用于主世界；下界 / 末地保留群系配色（那里没有草方块与海洋）
+  const useTex = !!(smAtlas && smGlTex) && dim.value === 0;
   const hAt = (x: number, z: number) => heights[z * N + x] * exag;
   for (let z = 0; z < N; z++) {
     for (let x = 0; x < N; x++) {
@@ -513,16 +527,23 @@ function buildMesh() {
       if (colorsRGBA && colorsRGBA.length >= (i + 1) * 4) {
         col[i * 3] = colorsRGBA[i * 4] / 255; col[i * 3 + 1] = colorsRGBA[i * 4 + 1] / 255; col[i * 3 + 2] = colorsRGBA[i * 4 + 2] / 255;
       } else { col[i * 3] = 0.45; col[i * 3 + 1] = 0.6; col[i * 3 + 2] = 0.35; }
-      if (useTex && colorsRGBA) {
+      if (useTex && colorsRGBA && colorsRGBA.length >= (i + 1) * 4) {
         // 官方贴图图集顺序：0 草方块 1 泥土 2 石头 3 沙子 4 水 5 雪 6 沙砾 7 砂岩 8 橡树叶 9 冰 10 陶瓦 11 菌丝 12 灰化土 13 泥 14 苔藓 15 深板岩
+        // 材质靠「群系颜色 + 估算高度」判断（cubiomes 给了每个格子的群系色，和真实游戏里看地图时一样）：
+        //   蓝色主导 → 水（海洋 / 河流，已压到海平面）    很亮的白 → 雪
+        //   偏红且绿很少 → 恶地陶瓦                        暖黄 → 沙漠沙子
+        //   很高的地方 → 石头 / 沙砾                        其余 → 草方块（用群系色染色）
         const e = heights[i], rr = colorsRGBA[i * 4], gg = colorsRGBA[i * 4 + 1], bb = colorsRGBA[i * 4 + 2];
-        let kind = 0;
-        if (e <= 56) kind = 4;
-        else if (e <= 63) kind = 3;
-        else if (rr > 200 && gg > 205 && bb > 210) kind = 5;
-        else if (rr > 180 && gg > 150 && bb < 150) kind = 3;
-        else if (e >= 100) kind = 2;
-        else if (e >= 92) kind = 6;
+        const water = bb > rr + 28 && bb >= gg + 6 && rr < 150;
+        const snow = rr > 195 && gg > 200 && bb > 205;
+        let kind: number;
+        if (water) kind = 4;
+        else if (snow) kind = 5;
+        else if (rr > 150 && gg < 125 && rr > gg + 55 && bb < 105) kind = 10;
+        else if (rr > 170 && gg > 120 && bb < 150) kind = 3;
+        else if (e >= 106) kind = 2;
+        else if (e >= 97) kind = 6;
+        else kind = 0;
         const tile = kind * 2;
         tiles[i * 2] = (tile % SM_COLS); tiles[i * 2 + 1] = Math.floor(tile / SM_COLS);
         // 草方块顶面 / 水是灰度贴图，用群系颜色染色；其它方块（石头、沙子、雪…）用原色
@@ -553,21 +574,57 @@ function buildMesh() {
   ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, idxBuf); ctx.bufferData(ctx.ELEMENT_ARRAY_BUFFER, idx, ctx.STATIC_DRAW);
   ctx.bindVertexArray(null);
   meshIndexCount = idx.length; meshN = N; meshSpan = N * scaleV;
-  camHeight.value = '—';
+  meshOverworld = useTex; meshCell = scaleV; meshDim = dim.value;
 }
 
-function resetCamera() {
+type CamPose = { x: number; y: number; z: number; yaw: number; pitch: number };
+let fly: { t0: number; dur: number; from: CamPose; to: CamPose } | null = null;
+
+/** 回到初始俯瞰视角：从南侧上空看向地形中心；animate=true 时用 420ms 缓出过渡（PCL-Living-Fork 的 FlyTo 思路）。 */
+function resetCamera(animate = false) {
   if (!result.value) return;
   const span = result.value.span || meshSpan;
-  camX = 0; camZ = span * 0.42; yaw = 0;
-  let maxH = 0;
-  try { const hs = decodeB64(result.value.heights); for (let i = 0; i < hs.length; i += 7) if (hs[i] > maxH) maxH = hs[i]; } catch { /* ignore */ }
-  camY = maxH * Math.max(1, (result.value.scale || 16) * 0.5) + span * 0.12;
-  pitch = -0.38;
+  const scaleV = result.value.scale || 16;
+  const exag = Math.max(1, scaleV * EXAG_PER_SCALE);
+  let maxH = 64, midH = 68;
+  try {
+    const hs = decodeB64(result.value.heights);
+    const N = Math.round(Math.sqrt(hs.length));
+    let m = 0;
+    for (let i = 0; i < hs.length; i += 7) if (hs[i] > m) m = hs[i];
+    maxH = m;
+    if (N > 0 && hs.length >= N * N) midH = hs[Math.floor(N / 2) * N + Math.floor(N / 2)];
+  } catch { /* ignore */ }
+  const to: CamPose = { x: 0, z: span * 0.42, y: maxH * exag + span * 0.10, yaw: 0, pitch: -0.38 };
+  // 让视线落在中心地形上，再向下压 ~11°（借鉴 PCL-Living-Fork 的默认俯瞰角度，让地形占满画面而不是只露底部）
+  to.pitch = Math.max(-1.15, Math.min(-0.25, (Math.atan2(midH * exag - to.y, Math.abs(to.z)) || -0.38) - 0.19));
   speedMul.value = 1;
-  updateCamHud();
+  if (!animate) { camX = to.x; camY = to.y; camZ = to.z; yaw = to.yaw; pitch = to.pitch; fly = null; updateCamHud(); return; }
+  fly = { t0: performance.now(), dur: 420, from: { x: camX, y: camY, z: camZ, yaw, pitch }, to };
 }
-function updateCamHud() { camHeight.value = Math.round(camY).toString(); }
+
+function stepFly(now: number): boolean {
+  if (!fly) return false;
+  const k = Math.min(1, Math.max(0, (now - fly.t0) / fly.dur));
+  const e = 1 - Math.pow(1 - k, 3);
+  camX = fly.from.x + (fly.to.x - fly.from.x) * e;
+  camY = fly.from.y + (fly.to.y - fly.from.y) * e;
+  camZ = fly.from.z + (fly.to.z - fly.from.z) * e;
+  yaw = fly.from.yaw + (fly.to.yaw - fly.from.yaw) * e;
+  pitch = fly.from.pitch + (fly.to.pitch - fly.from.pitch) * e;
+  if (k >= 1) fly = null;
+  return true;
+}
+
+function updateCamHud() {
+  const scaleV = result.value?.scale || 16;
+  camHudX.value = Math.round(camX);
+  camHudZ.value = Math.round(camZ);
+  // 相机高度换算回「方块高度」量级（除以竖向夸张系数），显示为估算高度
+  camHudY.value = Math.round(camY / Math.max(1, scaleV * EXAG_PER_SCALE));
+  const deg = (((yaw * 180) / Math.PI) % 360 + 360) % 360;
+  facing.value = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'][Math.round(deg / 45) % 8];
+}
 
 function startLoop() {
   if (raf) return;
@@ -603,7 +660,14 @@ function typingTarget(t: EventTarget | null): boolean {
 }
 function onKeyDown(e: KeyboardEvent) {
   if (view.value !== '3d' || typingTarget(e.target)) return;
-  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+  if (e.code === 'KeyR' || e.code === 'Home') {
+    // 重置到初始俯瞰视角（带缓出动画）；PCL-Living-Fork 用 N 回正北，这里用更直观的 R / Home
+    resetCamera(true);
+    e.preventDefault();
+    return;
+  }
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyE', 'KeyQ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+    fly = null;   // 用户开始操作就取消自动过渡
     keys.add(e.code);
     e.preventDefault();
   }
@@ -619,9 +683,11 @@ function onGlDown(ev: MouseEvent) {
 function onGlMove(ev: MouseEvent) {
   if (view.value !== '3d') return;
   if (document.pointerLockElement === glcanvas.value) {
+    fly = null;
     yaw += (ev.movementX || 0) * 0.0022;
     pitch = Math.max(-1.45, Math.min(1.45, pitch - (ev.movementY || 0) * 0.0022));
   } else if (dragging) {
+    fly = null;
     yaw += (ev.clientX - lastMouse.x) * 0.004;
     pitch = Math.max(-1.45, Math.min(1.45, pitch - (ev.clientY - lastMouse.y) * 0.004));
     lastMouse = { x: ev.clientX, y: ev.clientY };
@@ -633,7 +699,8 @@ function onWheel3d(ev: WheelEvent) {
   speedMul.value = Math.max(0.25, Math.min(8, speedMul.value * (ev.deltaY < 0 ? 1.15 : 0.87)));
 }
 
-function updateCamera(dt: number) {
+function updateCamera(dt: number, now: number) {
+  if (stepFly(now)) return;
   const span = result.value?.span || meshSpan || 1024;
   const speed = (span / 14) * speedMul.value;
   let f = 0, rgt = 0, up = 0;
@@ -641,8 +708,8 @@ function updateCamera(dt: number) {
   if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
   if (keys.has('KeyD') || keys.has('ArrowRight')) rgt += 1;
   if (keys.has('KeyA') || keys.has('ArrowLeft')) rgt -= 1;
-  if (keys.has('Space')) up += 1;
-  if (keys.has('ShiftLeft') || keys.has('ShiftRight')) up -= 1;
+  if (keys.has('Space') || keys.has('KeyE')) up += 1;
+  if (keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('KeyQ')) up -= 1;
   if (!f && !rgt && !up) return;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
   const fx = sy * cp, fy = sp, fz = -cy * cp;
@@ -675,7 +742,9 @@ function drawGl() {
   if (!gl || !prog || !cv || meshIndexCount === 0) return;
   resizeGl();
   gl.viewport(0, 0, cv.width, cv.height);
-  gl.clearColor(0.69, 0.80, 0.92, 1);
+  // 天空 / 雾颜色按维度区分：主世界白天蓝，下界暗红，末地暗紫（否则下界的山会飘在蓝天里）
+  const sky: [number, number, number] = meshDim === -1 ? [0.11, 0.045, 0.045] : meshDim === 1 ? [0.055, 0.04, 0.11] : [0.69, 0.80, 0.92];
+  gl.clearColor(sky[0], sky[1], sky[2], 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   const aspect = cv.width / Math.max(1, cv.height);
   const span = meshSpan || 1024;
@@ -687,11 +756,12 @@ function drawGl() {
   gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uProj'), false, proj);
   gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uView'), false, viewM);
   gl.uniform3f(gl.getUniformLocation(prog, 'uCam'), camX, camY, camZ);
+  gl.uniform3f(gl.getUniformLocation(prog, 'uFog'), sky[0], sky[1], sky[2]);
   gl.uniform1f(gl.getUniformLocation(prog, 'uSpan'), span);
-  gl.uniform1f(gl.getUniformLocation(prog, 'uCell'), (result.value?.scale || 16));
+  gl.uniform1f(gl.getUniformLocation(prog, 'uCell'), meshCell);
   gl.uniform2f(gl.getUniformLocation(prog, 'uGrid'), SM_COLS, smRows);
   if (smGlTex) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, smGlTex); gl.uniform1i(gl.getUniformLocation(prog, 'uTex'), 0); }
-  gl.uniform1f(gl.getUniformLocation(prog, 'uUseTex'), smGlTex && smAtlas ? 1 : 0);
+  gl.uniform1f(gl.getUniformLocation(prog, 'uUseTex'), meshOverworld && smGlTex && smAtlas ? 1 : 0);
   gl.bindVertexArray(vao);
   gl.drawElements(gl.TRIANGLES, meshIndexCount, gl.UNSIGNED_INT, 0);
   gl.bindVertexArray(null);
@@ -702,9 +772,9 @@ function frame(t: number) {
   raf = requestAnimationFrame(frame);
   const dt = lastT ? Math.min(0.05, (t - lastT) / 1000) : 0;
   lastT = t;
-  updateCamera(dt);
+  updateCamera(dt, t);
   drawGl();
-  if (++hudTick % 12 === 0) updateCamHud();
+  if (++hudTick % 6 === 0) updateCamHud();
 }
 
 function onVersionChange() { render(); }
@@ -716,7 +786,15 @@ onMounted(async () => {
   try {
     meta.value = await invoke('seedmap.meta');
     if (!meta.value.available) { renderError.value = 'cubiomes.dll 不可用：' + (meta.value.error || '未找到原生库'); return; }
-    const instVersion = state.info?.instances?.instances?.find((i: any) => i.name === state.info?.selectedInstance)?.versionId || '';
+    let instVersion = state.info?.instances?.instances?.find((i: any) => i.name === state.info?.selectedInstance)?.versionId || '';
+    try {
+      if (state.info?.selectedInstance) {
+        const d = await invoke<any>('instances.detail', { name: state.info.selectedInstance });
+        // 以实例详情里的版本为准（比依赖嵌套的 info.instances 更稳）
+        if (d?.versionId) instVersion = d.versionId;
+        if (d.worlds?.length) seed.value = String(d.worlds[0].seed);
+      }
+    } catch { /* ignore */ }
     const vs = meta.value.versions || [];
     let match = pickVersion(vs, instVersion);
     if (!instVersion && vs.length) match = vs[vs.length - 1];   // 还没选实例时默认最新版（26.4），不要退回 b1.7
@@ -724,22 +802,20 @@ onMounted(async () => {
     if (instVersion && match && match.name !== instVersion) {
       versionNote.value = `cubiomes 数据最高支持 ${match.name}，已按最接近的 ${match.name} 生成（实例为 ${instVersion}）`;
     }
-    try {
-      if (state.info?.selectedInstance) {
-        const d = await invoke<any>('instances.detail', { name: state.info.selectedInstance });
-        if (d.worlds?.length) seed.value = String(d.worlds[0].seed);
-      }
-    } catch { /* ignore */ }
     scale.value = 16;
     mounted = true;
     selectDefault();
   } catch (e: any) { renderError.value = e.message; }
 });
 onUnmounted(() => {
+  mounted = false;
   stopLoop();
   window.removeEventListener('mousemove', onGlMove);
   window.removeEventListener('mouseup', onGlUp);
   window.clearTimeout(wheelTimer);
+  fly = null;
+  // 主动释放 WebGL 上下文：反复进出种子地图不会一直累积上下文直到浏览器强行丢弃
+  try { gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* ignore */ }
 });
 </script>
 
@@ -772,6 +848,8 @@ onUnmounted(() => {
 .gl-canvas { width: 100%; height: 100%; display: block; }
 .gl-hint { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: rgba(15, 23, 32, 0.62); color: #fff; font-size: 11.5px; white-space: nowrap; pointer-events: none; backdrop-filter: blur(4px); }
 .gl-hint.locked { background: rgba(30, 90, 50, 0.72); }
+.gl-hud { position: absolute; top: 10px; right: 10px; padding: 4px 11px; border-radius: 999px; background: rgba(15, 23, 32, 0.58); color: #fff; pointer-events: none; backdrop-filter: blur(4px); line-height: 1.5; }
+.gl-hud b { font-weight: 700; color: #ffe08a; }
 .side { width: 268px; flex: none; display: flex; flex-direction: column; gap: 12px; max-height: calc(100vh - 220px); overflow-y: auto; }
 .side-card { padding: 14px; }
 .struct-list { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; }

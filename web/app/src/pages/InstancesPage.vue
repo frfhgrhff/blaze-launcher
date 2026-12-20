@@ -272,6 +272,9 @@ async function setCurrent() {
   try {
     await invoke('instances.select', { name: currentName.value });
     state.info && (state.info.selectedInstance = currentName.value);
+    // 列表里的「当前」标记同步更新（否则返回列表还是旧实例被标成当前）
+    for (const x of instances.value) x.selected = x.name === currentName.value;
+    if (state.info?.instances?.instances) for (const x of state.info.instances.instances) x.selected = x.name === currentName.value;
     toast('已设为当前实例', 'ok');
   } catch (e: any) { toast(e.message, 'error'); }
 }

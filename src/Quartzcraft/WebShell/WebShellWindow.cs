@@ -32,6 +32,7 @@ public sealed class WebShellWindow : Window
     private WebBridge? _bridge;
     private DispatcherTimer? _boundsTimer;
     private string? _webRoot;
+    private int _navAttempts;
 
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -82,12 +83,20 @@ public sealed class WebShellWindow : Window
             Log.Info("WebShell", $"初始化 WebView2：前端目录 {_webRoot}，用户数据 {userData}");
 
             Log.Info("WebShell", "hwnd=" + hwnd + " userData=" + userData);
-            // 开发钩子：数据目录下放一个 devtools.args 文件（例如 --remote-debugging-port=9222）就会附加给 WebView2 浏览器进程
+            // 开发钩子：数据目录下放一个 devtools.args 文件（例如 --remote-debugging-port=9222）就会附加给 WebView2 浏览器进程。
+            // 只接受白名单里的调试参数，避免被塞入 --disable-web-security 之类的危险开关。
             string? extraArgs = null;
             try
             {
                 var argsFile = Path.Combine(Paths.DataDir, "devtools.args");
-                if (File.Exists(argsFile)) extraArgs = File.ReadAllText(argsFile).Trim();
+                if (File.Exists(argsFile))
+                {
+                    var tokens = File.ReadAllText(argsFile).Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Where(t => t.StartsWith("--remote-debugging-port=", StringComparison.Ordinal) || t.StartsWith("--remote-allow-origins=", StringComparison.Ordinal) || t == "--enable-logging" || t.StartsWith("--log-file=", StringComparison.Ordinal))
+                        .ToArray();
+                    if (tokens.Length > 0) extraArgs = string.Join(" ", tokens);
+                    else Log.Warn("WebShell", "devtools.args 里没有受支持的调试参数，已忽略");
+                }
             }
             catch { }
             var options = string.IsNullOrEmpty(extraArgs) ? null : new CoreWebView2EnvironmentOptions(extraArgs);
@@ -133,7 +142,29 @@ public sealed class WebShellWindow : Window
             };
             _core.NavigationCompleted += (_, e) =>
             {
-                if (!e.IsSuccess) Log.Error("WebShell", "前端加载失败：" + e.WebErrorStatus);
+                if (e.IsSuccess) { _navAttempts = 0; return; }
+                // WebView2 首次 Navigate 偶发 ConnectionAborted（虚拟主机映射 / 浏览器进程还没就绪），
+                // 之前会直接停在 about:blank 白屏。这里退避重试最多 5 次，全部失败才显示兜底错误。
+                _navAttempts++;
+                Log.Warn("WebShell", $"前端加载失败：{e.WebErrorStatus}（第 {_navAttempts} 次尝试）");
+                if (_navAttempts > 5)
+                {
+                    Dispatcher.UIThread.Post(() => ShowFatal("前端页面加载失败：" + e.WebErrorStatus + "\n\n请重启启动器；如果仍然失败，请确认 WebUI 文件夹完整、WebView2 Runtime 正常。"));
+                    return;
+                }
+                var delayMs = 250 * _navAttempts;
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(delayMs);
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        try
+                        {
+                            if (_core is not null && _navAttempts > 0) { Log.Info("WebShell", "重试导航前端页面…"); _core.Navigate("https://breeze.local/index.html"); }
+                        }
+                        catch (Exception ex) { Log.Warn("WebShell", "重试导航失败：" + ex.Message); }
+                    });
+                });
             };
 
             SyncBounds();
@@ -318,7 +349,25 @@ public sealed class WebShellWindow : Window
         }
     }
 
-    private static string QuoteArg(string a) => a.Contains(' ') ? "\"" + a.Replace("\"", "\\\"") + "\"" : a;
+    /// <summary>按 Windows 命令行规则给一个参数加引号（反斜杠 + 引号成对转义）。</summary>
+    private static string QuoteArg(string a)
+    {
+        if (a.Length == 0) return "\"\"";
+        if (a.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return a;
+        var sb = new StringBuilder();
+        sb.Append('"');
+        var backslashes = 0;
+        foreach (var ch in a)
+        {
+            if (ch == '\\') { backslashes++; continue; }
+            if (ch == '"') { sb.Append('\\', backslashes * 2 + 1); sb.Append('"'); backslashes = 0; continue; }
+            if (backslashes > 0) { sb.Append('\\', backslashes); backslashes = 0; }
+            sb.Append(ch);
+        }
+        if (backslashes > 0) sb.Append('\\', backslashes * 2);
+        sb.Append('"');
+        return sb.ToString();
+    }
     private void DisposeWebView()
     {
         try { _bridge?.Dispose(); } catch { }

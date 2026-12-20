@@ -40,8 +40,8 @@
         <div class="viewer-stage" ref="glwrap" v-show="proj">
           <canvas ref="glcanvas" class="gl-canvas" tabindex="0" @mousedown="onDown"></canvas>
           <div v-if="meshBuilding" class="stage-msg"><Icon name="refresh" :size="14" class="spin" /> 正在生成网格…</div>
-          <div v-else-if="!pointerLocked" class="gl-hint"><Icon name="mouse-pointer" :size="13" /> 点击画面开始 WASD 漫游 · 拖动鼠标也可转视角</div>
-          <div v-if="pointerLocked" class="gl-hint locked"><Icon name="check" :size="13" /> 鼠标已锁定 · Esc 释放 · 空格 / Shift 升降</div>
+          <div v-else-if="!pointerLocked" class="gl-hint"><Icon name="mouse-pointer" :size="13" /> 点击画面开始 WASD 漫游 · 空格 / E 上升 · Shift / Q 下降 · R 重置视角</div>
+          <div v-if="pointerLocked" class="gl-hint locked"><Icon name="check" :size="13" /> 鼠标已锁定 · Esc 释放 · 空格 / E 上升 · Shift / Q 下降 · R 重置视角</div>
         </div>
 
         <div v-if="!proj" class="viewer-empty">
@@ -590,6 +590,7 @@ function onKeyDown(e: KeyboardEvent) {
   // 只有指针锁定或画布获得焦点时才响应，避免在页面别处打字时误触
   const active = document.pointerLockElement === glcanvas.value || document.activeElement === glcanvas.value;
   if (!active) return;
+  if (e.code === 'KeyR' || e.code === 'Home') { fitCamera(); e.preventDefault(); return; }   // 重置到初始视角
   if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyE', 'KeyQ', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
     keys.add(e.code); e.preventDefault();
   }
@@ -663,7 +664,8 @@ function frame(t: number) {
   const dt = lastT ? Math.min(0.05, (t - lastT) / 1000) : 0;
   lastT = t;
   if (keys.size) {
-    const speed = (Math.max(projSizeX, projSizeY, projSizeZ, 4) / 5) * speedMul.value;
+    // 小建筑也要走得动：最少 6 格/秒，大投影按尺寸的 1/3 线性放大（PCL-Living-Fork 的自由飞行速度也随尺度放大）
+    const speed = Math.max(6, Math.max(projSizeX, projSizeY, projSizeZ, 4) / 3) * speedMul.value;
     let f = 0, rgt = 0, up = 0;
     if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1;
     if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
@@ -705,6 +707,8 @@ onUnmounted(() => {
   stopLoop();
   ro?.disconnect();
   window.removeEventListener('wheel', onStageWheel);
+  try { if (document.pointerLockElement === glcanvas.value) document.exitPointerLock(); } catch { /* ignore */ }
+  try { gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* ignore */ }
 });
 function onStageWheel(ev: WheelEvent) {
   if (!proj.value) return;

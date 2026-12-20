@@ -100,26 +100,40 @@ public sealed partial class WebBridge
     {
         unchecked
         {
-            var h = 1469598103934665603UL;
+            var h = 14695981039346656037UL;   // FNV-1a 64-bit offset basis
             foreach (var ch in text ?? "") { h ^= ch; h *= 1099511628211UL; }
             return (long)h;
         }
     }
 
-    /// <summary>按群系给 3D 示意图估个地表高度（真实高度 cubiomes 这个精简导出没有提供）。</summary>
+    /// <summary>按群系给 3D 示意图估个地表高度（真实高度 cubiomes 这个精简导出没有提供）。主世界海洋 / 河流统一压到海平面 62。</summary>
     private static byte EstimateHeight(int id, int dim)
     {
-        if (dim != 0) return 64;
+        if (dim == -1)
+        {
+            // 下界：cubiomes 没有高度场，按群系给个缓和的示意高度（灵魂沙谷低、玄武岩三角洲高）
+            return id switch { 8 => 46, 170 => 40, 171 => 54, 172 => 50, 173 => 60, _ => 48 };
+        }
+        if (dim == 1)
+        {
+            // 末地：主岛略高，外岛起伏（示意）
+            return id switch { 9 => 62, 40 => 50, 41 => 56, 42 => 60, 43 => 54, _ => 52 };
+        }
         return id switch
         {
-            0 => 42, 24 => 34, 10 => 40, 44 => 55, 45 => 55, 46 => 50, 47 => 52, 48 => 48, 49 => 44, 50 => 40,
-            1 => 68, 129 => 69, 2 => 68, 17 => 80, 3 => 105, 12 => 66, 13 => 118, 34 => 116, 20 => 96,
-            4 => 78, 27 => 78, 28 => 92, 29 => 80, 5 => 86, 19 => 98, 30 => 78, 31 => 96, 32 => 92, 33 => 100,
-            21 => 82, 22 => 96, 23 => 80, 35 => 74, 36 => 92, 6 => 64, 37 => 88, 38 => 96, 39 => 104, 14 => 80, 15 => 64,
-            16 => 64, 25 => 66, 26 => 64, 7 => 62, 11 => 62, 127 => 30,
+            // 海洋 / 河流 / 冻洋等水面压到海平面 62（与游戏海平面 62.9 一致），由平滑产生自然海岸
+            0 or 7 or 10 or 11 or 24 or 44 or 45 or 46 or 47 or 48 or 49 or 50 => 62,
+            1 => 68, 129 => 69, 2 => 69, 17 => 82, 3 => 102, 12 => 67, 13 => 112, 34 => 112, 20 => 96,
+            4 => 78, 27 => 78, 28 => 90, 29 => 80, 5 => 86, 19 => 96, 30 => 78, 31 => 94, 32 => 90, 33 => 98,
+            21 => 82, 22 => 94, 23 => 80, 35 => 74, 36 => 90, 6 => 64, 37 => 86, 38 => 92, 39 => 100, 14 => 80, 15 => 64,
+            16 => 64, 25 => 64, 26 => 64, 127 => 40,
+            // 1.18+ 的新群系
+            174 => 68, 175 => 68, 177 => 92, 178 => 86, 179 => 100, 180 => 116, 181 => 112, 182 => 108,
+            183 => 66, 184 => 64, 185 => 80, 186 => 78,
             _ => 70,
         };
     }
+
     private async Task<object?> SeedMapRenderAsync(JsonElement p)
     {
         var mc = Int(p, "mc", 0);
@@ -127,6 +141,8 @@ public sealed partial class WebBridge
         if (!long.TryParse(seedText, out var seed)) seed = StableSeed(seedText);
         var dim = Int(p, "dim", 0);
         var scale = Math.Max(1, Int(p, "scale", 16));
+        // cubiomes 只支持 1 / 4 / 16 / 64 / 256 这几档；其它值按最近的一档处理，避免原生层拿到奇怪的步长
+        { var allowed = new[] { 1, 4, 16, 64, 256 }; if (Array.IndexOf(allowed, scale) < 0) scale = allowed.OrderBy(s => Math.Abs(s - scale)).First(); }
         var cells = Math.Clamp(Int(p, "cells", 256), 32, 512);
         var centerX = Int(p, "centerX", 0);
         var centerZ = Int(p, "centerZ", 0);
@@ -346,6 +362,10 @@ public sealed partial class WebBridge
         var op = Str(p, "op").ToLowerInvariant();
         var yMin = Int(p, "yMin", ChunkNbt.WorldMinY);
         var yMax = Int(p, "yMax", ChunkNbt.WorldMaxY);
+        // 统一成合法范围：min ≤ max，且限制在世界高度 -64..319 与单个 section 对齐之外的范围由原生层处理
+        if (yMin > yMax) (yMin, yMax) = (yMax, yMin);
+        yMin = Math.Clamp(yMin, ChunkNbt.WorldMinY, ChunkNbt.WorldMaxY);
+        yMax = Math.Clamp(yMax, ChunkNbt.WorldMinY, ChunkNbt.WorldMaxY);
 
         if (_app.Launch.IsRunning)
             return new { ok = false, error = "游戏正在运行，先退出游戏再改存档" };
@@ -576,7 +596,7 @@ internal static class PngWriter
                 raw.WriteByte((byte)((c >> 16) & 255));
                 raw.WriteByte((byte)((c >> 8) & 255));
                 raw.WriteByte((byte)(c & 255));
-                raw.WriteByte(255);
+                raw.WriteByte((byte)((c >> 24) & 255));   // 保留 alpha：方块贴图 / 皮肤预览靠透明通道镂空
             }
         }
 

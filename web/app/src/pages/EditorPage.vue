@@ -6,7 +6,7 @@
         <div class="page-sub">编辑当前实例目录里的配置文件与文本文件（options.txt、config/*.json / *.toml / *.properties 等）；保存直接写入磁盘</div>
       </div>
       <div class="row" style="gap: 8px; flex-wrap: wrap">
-        <select v-model="instanceName" class="select" style="width: 200px" @change="reloadList">
+        <select v-model="instanceName" class="select" style="width: 200px" @change="onInstanceChange">
           <option value="">选择实例</option>
           <option v-for="i in instances" :key="i.name" :value="i.name">{{ i.displayName || i.name }} · {{ i.versionId }}</option>
         </select>
@@ -44,7 +44,7 @@
           <span v-if="currentPath">行 {{ line }}，列 {{ col }} · {{ text.length }} 字符</span>
           <span v-else>只列出了常见的文本 / 配置扩展名；二进制文件与超过 1 MB 的文件不会出现在列表里</span>
           <span class="grow"></span>
-          <span>带语法高亮 / 编译运行的完整编辑器（旧 FileEditor）仍在「更多 → 其它模块」里</span>
+          <span>带语法高亮 / 编译运行的完整编辑器（旧 FileEditor）仍在「更多 → 旧版完整界面」里</span>
         </div>
       </div>
     </div>
@@ -78,6 +78,7 @@ const filteredFiles = computed(() => {
 function fmtSize(n: number) { return n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B'; }
 
 async function reloadList() {
+  if (!instanceName.value) { files.value = []; listError.value = ''; loading.value = false; return; }
   loading.value = true; listError.value = '';
   try {
     const res = await invoke<any>('editor.list', { instance: instanceName.value });
@@ -87,8 +88,22 @@ async function reloadList() {
   finally { loading.value = false; }
 }
 
+let lastInstance = instanceName.value;
+async function onInstanceChange() {
+  if (instanceName.value === lastInstance) return;
+  if (dirty.value && !window.confirm('当前文件有未保存的修改，切换实例会放弃这些修改，继续吗？')) {
+    instanceName.value = lastInstance;   // 还原下拉框，避免把旧实例的文件保存到新实例目录
+    return;
+  }
+  lastInstance = instanceName.value;
+  // 切换实例后旧文件不再适用：清空编辑区、未保存标记与光标位置
+  currentPath.value = ''; text.value = ''; dirty.value = false; line.value = 1; col.value = 1;
+  await reloadList();
+}
+
 async function openFile(path: string) {
-  if (dirty.value && path !== currentPath.value && !window.confirm('当前文件有未保存的修改，确定要放弃并打开其它文件吗？')) return;
+  // 「重新读取」也会走这里：只要有未保存修改就先确认，避免从磁盘重读时悄悄覆盖掉编辑内容
+  if (dirty.value && !window.confirm('当前文件有未保存的修改，确定要放弃这些修改并重新读取吗？')) return;
   loadingFile.value = true;
   try {
     const res = await invoke<any>('editor.read', { instance: instanceName.value, path });

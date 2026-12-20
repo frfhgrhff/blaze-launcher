@@ -101,7 +101,7 @@ onMounted(reload);
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; flex-wrap: wrap; }
 .skin-grid { display: flex; gap: 14px; align-items: flex-start; }
 .preview-card { width: 300px; flex: none; padding: 16px; }
-.preview-box { height: 250px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.preview-box { height: 250px; border-radius: 10px; border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; overflow: hidden; /* 棋盘格底：皮肤透明像素不再显示成黑底 */ background: repeating-conic-gradient(var(--surface-2) 0% 25%, var(--surface-3) 0% 50%) 50% / 16px 16px; }
 .preview-img { width: 240px; height: 240px; object-fit: contain; image-rendering: pixelated; }
 .skin-name { font-size: 13.5px; font-weight: 600; }
 .entries { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }

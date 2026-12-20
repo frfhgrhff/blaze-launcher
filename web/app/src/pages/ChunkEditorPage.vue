@@ -185,8 +185,13 @@ function setChunks(list: any[]) {
   chunkMap.clear();
   for (const c of chunks.value) chunkMap.set(key(c.x, c.z), c);
   if (chunks.value.length) {
-    const xs = chunks.value.map((c) => c.x), zs = chunks.value.map((c) => c.z);
-    bounds.value = { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+    // 逐项求最值：Math.min(...xs) 在 10 万级区块的大世界上会超出调用栈参数上限
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const c of chunks.value) {
+      if (c.x < minX) minX = c.x; if (c.x > maxX) maxX = c.x;
+      if (c.z < minZ) minZ = c.z; if (c.z > maxZ) maxZ = c.z;
+    }
+    bounds.value = { minX, maxX, minZ, maxZ };
   }
   draw();
 }
@@ -476,19 +481,29 @@ function selectedChunks() {
 }
 
 async function op(kind: string) {
-  menu.open = false;
   if (busy.value) return;
+  // 右键菜单触发的操作：click 冒泡到 document 之前这里还看得到 menu.open=true，先把右键点记下来再关菜单。
+  const fromMenu = menu.open;
+  const ctxX = menu.chunkX, ctxZ = menu.chunkZ;
+  menu.open = false;
   const list = selectedChunks();
   if ((kind === 'regen' || kind === 'air' || kind === 'copy' || kind === 'cut') && !list.length) { toast('先用左键选中区块', 'info'); return; }
   if (kind === 'paste' && !clipboard.value) { toast('剪贴板是空的，先复制或剪切区块', 'info'); return; }
 
   let targetX = 0, targetZ = 0;
   if (kind === 'paste') {
-    if (menu.open === false && selection.size) {
-      // 从侧栏按钮触发时，用选区中心作锚点
-      const xs = list.map((c) => c[0]), zs = list.map((c) => c[1]);
-      targetX = Math.round((Math.min(...xs) + Math.max(...xs)) / 2);
-      targetZ = Math.round((Math.min(...zs) + Math.max(...zs)) / 2);
+    if (fromMenu) {
+      // 右键「粘贴到此处」：锚点就是右键点的那个区块
+      targetX = ctxX; targetZ = ctxZ;
+    } else if (list.length) {
+      // 侧栏按钮「粘贴到选区中心」：用当前选区中心，绝不能用上一次右键菜单残留的坐标
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const c of list) { if (c[0] < minX) minX = c[0]; if (c[0] > maxX) maxX = c[0]; if (c[1] < minZ) minZ = c[1]; if (c[1] > maxZ) maxZ = c[1]; }
+      targetX = Math.round((minX + maxX) / 2);
+      targetZ = Math.round((minZ + maxZ) / 2);
+    } else {
+      toast('先在要粘贴的位置右键，或先用左键选中目标区块', 'info');
+      return;
     }
   }
 
@@ -499,8 +514,7 @@ async function op(kind: string) {
       chunks: list, yMin: Number(yMin.value) || -64, yMax: Number(yMax.value) || 319,
     };
     if (kind === 'paste') {
-      if (menu.chunkX || menu.chunkZ) { payload.targetX = menu.chunkX; payload.targetZ = menu.chunkZ; }
-      else { payload.targetX = targetX; payload.targetZ = targetZ; }
+      payload.targetX = targetX; payload.targetZ = targetZ;
     }
     const res = await invoke<any>('chunk.op', payload);
     if (!res.ok) { toast(res.error || (labelOf(kind) + '失败'), 'error', 5000); lastMessage.value = '✗ ' + (res.error || '失败'); return; }
@@ -525,7 +539,8 @@ function labelOf(kind: string) {
 }
 
 async function undo() {
-  if (!instanceName.value || !worldName.value || busy.value) return;
+  // 导入的存档没有所属实例（instanceName 可能为空），只要求有 worldName
+  if (!worldName.value || busy.value) return;
   busy.value = true; busyText.value = '正在撤销…';
   try {
     const res = await invoke<any>('chunk.undo', { instance: instanceName.value, world: worldName.value, dim: dim.value });

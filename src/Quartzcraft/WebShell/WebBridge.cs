@@ -201,9 +201,19 @@ public sealed partial class WebBridge : IDisposable
             }
 
             var idJson = id.ValueKind == JsonValueKind.String ? JsonSerializer.Serialize(id.GetString()) : id.GetRawText();
-            var resultJson = error is null
-                ? "{\"ok\":true,\"data\":" + JsonSerializer.Serialize(data, JsonOpts) + "}"
-                : "{\"ok\":false,\"error\":" + JsonSerializer.Serialize(error) + "}";
+            string resultJson;
+            try
+            {
+                resultJson = error is null
+                    ? "{\"ok\":true,\"data\":" + JsonSerializer.Serialize(data, JsonOpts) + "}"
+                    : "{\"ok\":false,\"error\":" + JsonSerializer.Serialize(error) + "}";
+            }
+            catch (Exception ex)
+            {
+                // 序列化失败也必须给前端回包，否则那个 Promise 要等到 120 秒超时才 reject
+                Log.Error("WebBridge", $"序列化 {action} 的结果失败：{ex.Message}");
+                resultJson = "{\"ok\":false,\"error\":" + JsonSerializer.Serialize("结果序列化失败：" + ex.Message) + "}";
+            }
             return $"window.__breezeResolve && window.__breezeResolve({idJson},{resultJson});";
         }
     }
@@ -211,7 +221,18 @@ public sealed partial class WebBridge : IDisposable
     /// <summary>窗口关闭时释放后台登录轮询用的 CTS。</summary>
     public void Dispose()
     {
-        try { CancelLogin(); } catch { }
+        try { var cts = _loginCts; CancelLogin(); try { cts?.Dispose(); } catch { } } catch { }
+        try
+        {
+            var rcon = _botRcon;
+            _botRcon = null;
+            if (rcon is not null)
+            {
+                // RconClient 的同步量只有 DisposeAsync 才释放：退出前尽量断开，不阻塞关闭流程
+                _ = rcon.DisposeAsync().AsTask().ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
+            }
+        }
+        catch { }
     }
     // ================================================================ 小工具
 
@@ -363,6 +384,11 @@ public sealed partial class WebBridge : IDisposable
         showAccountRail = _app.Settings.ShowAccountRail,
         customUpdateSource = _app.Settings.CustomUpdateSource,
         gameDirs = _app.Settings.GameDirs,
+        // Breeze 助手设置：设置页的输入框要用它们回显；之前漏了这四项，界面会把未初始化当成空、保存时又可能清掉已存的 Key
+        assistantProvider = string.IsNullOrWhiteSpace(_app.Settings.AssistantProvider) ? "pollinations" : _app.Settings.AssistantProvider,
+        assistantApiKey = _app.Settings.AssistantApiKey ?? "",
+        assistantModel = _app.Settings.AssistantModel ?? "",
+        assistantBaseUrl = _app.Settings.AssistantBaseUrl ?? "",
     };
 
     private async Task<object?> UpdateSettingsAsync(JsonElement payload)
@@ -475,12 +501,24 @@ public sealed partial class WebBridge : IDisposable
         if (_loginState is "waiting") throw new InvalidOperationException("正在等待上一步的登录完成");
 
         CancelLogin();
-        _loginCts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _loginCts = cts;
         _loginState = "starting";
-        var cts = _loginCts;
+        // 先取出 token：CancelLogin / 超时会释放 CTS，后台任务不能再访问 cts.Token（会抛 ObjectDisposedException）
+        var token = cts.Token;
 
-        var info = await _app.Accounts.StartMicrosoftLoginAsync(clientId, cts.Token);
-        if (info is null) throw new InvalidOperationException("获取设备码失败");
+        AccountService.DeviceCodeInfo? info;
+        try
+        {
+            info = await _app.Accounts.StartMicrosoftLoginAsync(clientId, token);
+            if (info is null) throw new InvalidOperationException("获取设备码失败");
+        }
+        catch
+        {
+            if (ReferenceEquals(_loginCts, cts)) { _loginCts = null; _loginState = null; }
+            try { cts.Dispose(); } catch { }
+            throw;
+        }
         _loginState = "waiting";
 
         // 后台轮询，不阻塞前端；结果通过事件推送。
@@ -488,7 +526,7 @@ public sealed partial class WebBridge : IDisposable
         {
             try
             {
-                var account = await _app.Accounts.PollMicrosoftLoginAsync(clientId, info, cts.Token);
+                var account = await _app.Accounts.PollMicrosoftLoginAsync(clientId, info, token);
                 _loginState = account is null ? "expired" : "done";
                 if (account is not null)
                 {
@@ -509,6 +547,11 @@ public sealed partial class WebBridge : IDisposable
                 _loginState = "failed";
                 _window.PushEvent("auth.failed", new { error = ex.Message });
             }
+            finally
+            {
+                try { cts.Dispose(); } catch { }
+                if (ReferenceEquals(_loginCts, cts)) _loginCts = null;
+            }
         });
 
         return new
@@ -522,8 +565,9 @@ public sealed partial class WebBridge : IDisposable
 
     private void CancelLogin()
     {
+        // 只发取消信号并摘掉引用；CTS 由轮询任务的 finally（或获取设备码失败时的 catch）统一释放，
+        // 避免后台任务在 Dispose 之后访问 cts.Token。
         try { _loginCts?.Cancel(); } catch { }
-        _loginCts?.Dispose();
         _loginCts = null;
         _loginState = null;
     }
@@ -575,13 +619,24 @@ public sealed partial class WebBridge : IDisposable
     private object ToggleMod(string instanceName, string file, bool enabled)
     {
         var instance = RequireInstance(instanceName);
+        // 只允许改 mods 目录下的 .jar / .jar.disabled 文件名本身，拒绝路径分隔符与 ..
+        var name = System.IO.Path.GetFileName(file ?? "");
+        if (string.IsNullOrWhiteSpace(name) || !string.Equals(name, file, StringComparison.Ordinal))
+            throw new InvalidOperationException("无效的模组文件名");
+        // 前端列表里给的是磁盘上的真实文件名：禁用的模组以 .jar.disabled 结尾。
+        // 统一还原成「启用时的名字」，否则把已禁用的模组重新启用会去找 xxx.jar.disabled.disabled。
+        if (name.EndsWith(".disabled", StringComparison.OrdinalIgnoreCase))
+            name = name[..^".disabled".Length];
+        if (!name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("不是模组文件（.jar）");
         var dir = System.IO.Path.Combine(instance.ContentRoot, "mods");
-        var path = System.IO.Path.Combine(dir, file);
+        var path = System.IO.Path.Combine(dir, name);
         var disabled = path + ".disabled";
         if (enabled)
         {
             if (!System.IO.File.Exists(disabled)) throw new InvalidOperationException("文件不存在：" + disabled);
-            System.IO.File.Move(disabled, path, overwrite: true);
+            if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
+            System.IO.File.Move(disabled, path);
         }
         else
         {

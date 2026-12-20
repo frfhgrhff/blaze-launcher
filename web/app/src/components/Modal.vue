@@ -29,9 +29,9 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape' && props.open) emit('close');
 }
 watch(() => props.open, (v) => {
+  window.removeEventListener('keydown', onKey);   // 先移除再加，避免重复绑定
   if (v) window.addEventListener('keydown', onKey);
-  else window.removeEventListener('keydown', onKey);
-});
+}, { immediate: true });
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 

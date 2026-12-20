@@ -270,8 +270,8 @@ async function startLogin() {
     const info = await invoke<any>('auth.start');
     loginCode.value = info.userCode;
     loginUri.value = info.verificationUri;
-    copy(info.userCode);
-    toast('已复制登录代码，请在浏览器里输入', 'info');
+    await copy(info.userCode);
+    toast('已复制登录代码，请在浏览器里输入；若浏览器没有自动打开，点下面的链接', 'info', 5000);
   } catch (e: any) { toast(e.message, 'error', 5000); }
   finally { loginBusy.value = false; }
 }
@@ -281,9 +281,18 @@ function cancelLogin() {
 }
 function openUrl(url: string) { if (url) invoke('app.openUrl', { url }).catch(() => {}); }
 async function copy(text: string) {
-  try { await navigator.clipboard.writeText(text); } catch {
-    try { (window as any).chrome.webview.postMessage(JSON.stringify({ action: 'clipboard', payload: { text } })); } catch {}
-  }
+  try { await navigator.clipboard.writeText(text); return; } catch { /* 回退到 execCommand */ }
+  try {
+    // navigator.clipboard 不可用时用隐藏 textarea + execCommand('copy')；之前误发了一个后端不存在的 'clipboard' action
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  } catch { /* ignore */ }
 }
 
 let offAuthDone: (() => void) | null = null;
@@ -312,9 +321,12 @@ async function refreshTasks() {
   try {
     const t = await invoke<any>('tasks.list');
     state.tasks = t;
-    if (state.info) {
-      const changed = state.info.running !== !!t.hasActive;
-      state.info.running = !!t.hasActive;
+    // 游戏是否在运行来自 LaunchService（tasks.list 新增的 gameRunning / runningInstance），
+    // 不能用 t.hasActive（有下载任务在跑）来判断游戏在运行。
+    if (state.info && typeof t.gameRunning === 'boolean') {
+      state.info.running = t.gameRunning;
+      state.running = t.gameRunning;
+      state.info.runningInstance = t.runningInstance || null;
     }
   } catch { /* ignore */ }
   finally { polling = false; }

@@ -110,25 +110,42 @@ public sealed partial class WebBridge
 
         if (source == "curseforge")
         {
-            var hits = await CurseForgeFast.SearchAsync(query, kind, gameVersion.Length > 0 ? gameVersion : null, limit, offset, sort, loader);
-            return new
+            try
             {
-                ok = true,
-                source = "curseforge",
-                items = hits.Select(h => new
+                var hits = await CurseForgeFast.SearchAsync(query, kind, gameVersion.Length > 0 ? gameVersion : null, limit, offset, sort, loader);
+                return new
                 {
+                    ok = true,
                     source = "curseforge",
-                    kind = h.ProjectType,
-                    id = h.Id.ToString(),
-                    title = h.Title,
-                    desc = h.Description,
-                    icon = h.IconUrl,
-                    author = h.Author,
-                    downloads = h.Downloads,
-                    url = h.WebsiteUrl,
-                }).ToList(),
-                note = "CurseForge（快速通道：复用下载服务的 IPv4 优先连接池 + 自动解压 + 结果缓存）",
-            };
+                    items = hits.Select(h => new
+                    {
+                        source = "curseforge",
+                        kind = h.ProjectType,
+                        id = h.Id.ToString(),
+                        title = h.Title,
+                        desc = h.Description,
+                        icon = h.IconUrl,
+                        author = h.Author,
+                        downloads = h.Downloads,
+                        url = h.WebsiteUrl,
+                    }).ToList(),
+                    note = "CurseForge（快速通道：复用下载服务的 IPv4 优先连接池 + 自动解压 + 结果缓存）",
+                };
+            }
+            catch (OperationCanceledException)
+            {
+                return new
+                {
+                    ok = false,
+                    source = "curseforge",
+                    items = Array.Empty<object>(),
+                    error = "CurseForge 镜像 15 秒内没有响应（超时）。镜像 mod.mcimirror.top 不稳定时可以先切回 Modrinth；在「设置 → 账号与密钥」填写 CurseForge API Key 可改走官方源。",
+                };
+            }
+            catch (Exception ex)
+            {
+                return new { ok = false, source = "curseforge", items = Array.Empty<object>(), error = "CurseForge 搜索失败：" + ex.Message };
+            }
         }
 
         // Modrinth
@@ -263,6 +280,9 @@ public sealed partial class WebBridge
             overall = _app.Downloads.OverallPercent,
             overallSpeed = _app.Downloads.OverallSpeed,
             hasActive = _app.Downloads.HasActive,
+            // 游戏是否在运行必须取自 LaunchService；不能用 hasActive（下载任务）冒充
+            gameRunning = _app.Launch.IsRunning,
+            runningInstance = _app.Launch.Active?.Instance?.Name,
         };
     }
 
@@ -335,6 +355,11 @@ public sealed partial class WebBridge
         var gameDir = _app.Settings.GameDirs.FirstOrDefault() ?? Paths.PortableGameDir;
         if (string.IsNullOrWhiteSpace(name)) name = loader == "vanilla" ? mc : $"{mc}-{loader}";
         if (string.IsNullOrWhiteSpace(name)) name = "新实例";
+        // 实例名最终会变成 versions/<name> 目录名：拦掉路径分隔符、保留名与非法字符
+        name = name.Trim();
+        if (name.Length > 64 || name.IndexOfAny(new[] { '/', '\\', ':', '*', '?', '"', '<', '>', '|' }) >= 0
+            || name is "." or ".." || name.EndsWith(".", StringComparison.Ordinal) || name != name.TrimEnd('.', ' '))
+            return new { ok = false, error = "实例名不能包含 \\ / : * ? \" < > |，不能以点结尾，长度不超过 64" };
 
         var request = new VersionInstaller.InstallRequest
         {

@@ -2424,7 +2424,7 @@ public sealed class FileEditorPage : PageBase
         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
             root = _recent.Folders.FirstOrDefault(Directory.Exists);
         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
-            root = Path.GetDirectoryName(typeof(FileEditorPage).Assembly.Location);
+            root = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);   // 单文件发布时 Assembly.Location 为空（IL3000），用 AppContext.BaseDirectory
 
         await OpenFolderAsync(root!, remember: false);
 

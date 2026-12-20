@@ -143,7 +143,7 @@
 import { computed, onMounted, ref } from 'vue';
 import Icon from '../components/Icon.vue';
 import { invoke } from '../bridge';
-import { state, toast, applyTheme, updateSettings, navigate } from '../store';
+import { state, toast, applyTheme, applyAccent, updateSettings, navigate } from '../store';
 
 const s = ref<any>(null);
 const accents = ['#3b82f6', '#22a06b', '#8b5cf6', '#e07a3f', '#d94a6a', '#0ea5b7'];
@@ -171,10 +171,7 @@ async function patch(p: Record<string, any>) {
   try {
     const res = await updateSettings(p);
     s.value = { ...s.value, ...(res.settings || {}) };
-    if (p.animations !== undefined) {
-      document.documentElement.style.setProperty('--dur', p.animations ? '' : '0ms');
-      document.documentElement.classList.toggle('no-anim', !p.animations);
-    }
+    // 主题 / 强调色 / 动效开关都在 updateSettings 里统一应用到 <html>（applyTheme / applyAccent / applyAnimations）
     toast('已保存', 'ok', 1400);
   } catch (e: any) { toast(e.message, 'error'); }
 }
@@ -185,7 +182,7 @@ function setTheme(t: 'light' | 'dark' | 'system') {
 }
 function setAccent(c: string) {
   s.value.accentColor = c;
-  document.documentElement.style.setProperty('--accent', c);
+  applyAccent(c);   // 立即生效，不等后端回包；随后 updateSettings 会用保存后的值再校准一次
   patch({ accentColor: c });
 }
 function openData() { invoke('app.openFolder', { path: state.info?.dataDir }).catch(() => {}); }
