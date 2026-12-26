@@ -115,7 +115,7 @@
         </div>
         <div v-else class="tiny muted" style="margin-top: 4px">框选范围内没有当前已勾选的结构（可展开「结构 / 图层」勾选更多类型）。</div>
         <div class="tiny muted" style="margin-top: 10px; line-height: 1.7">
-          矿石统计 / 宝箱战利品需要真实世界生成数据；纯种子估算无法给出可靠结果（不编造数据）。真实方块级统计请看存档分析。
+          矿石统计 / 宝箱战利品需要真实存档数据；纯种子估算无法给出可靠结果（不编造数据）。真实方块级统计请到 <button class="btn sm ghost" style="height: 24px; padding: 0 6px" @click="navigate('chunk')">区块编辑 → 分析选区</button>（导入存档后点「分析矿石与战利品」）。
         </div>
       </div>
 
@@ -159,7 +159,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import Icon from '../components/Icon.vue';
 import StructureIcon from '../components/StructureIcon.vue';
 import { invoke } from '../bridge';
-import { state, toast } from '../store';
+import { state, toast, navigate } from '../store';
 
 const meta = ref<any>(null);
 const ready = computed(() => !!meta.value && meta.value.available);

@@ -178,7 +178,7 @@ const recentRows = computed(() => {
         running: !!info?.running,
       });
     }
-    return rows;
+    if (rows.length) return rows;
   }
   return insts.slice(0, 5).map((i: any) => ({
     key: i.name, name: i.name, displayName: i.displayName || i.name,

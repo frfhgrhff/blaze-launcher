@@ -290,7 +290,11 @@ async function loadPendingDrop() {
   projLoading.value = true; projError.value = '';
   try {
     const res = await invoke<any>('projection.loadBytes', { name: pending.name || 'dropped.litematic', base64: pending.base64 }, 120000);
-    if (res?.ok) await acceptProjection(res);
+    if (res?.ok) {
+      await acceptProjection(res);
+      // 字节兜底加载落到缓存目录的文件名带随机前缀：显示时还原成用户拖入的文件名
+      if (proj.value && pending.name) proj.value = { ...proj.value, name: pending.name.replace(/\.[^.]+$/, '') };
+    }
     else projError.value = res?.error || '打开拖入的投影失败';
   } catch (e: any) { projError.value = e.message; }
   finally { projLoading.value = false; }
