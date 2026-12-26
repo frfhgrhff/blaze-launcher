@@ -33,6 +33,10 @@ public sealed class WebShellWindow : Window
     private DispatcherTimer? _boundsTimer;
     private string? _webRoot;
     private int _navAttempts;
+    // 首帧门控：窗口初始透明，等前端挂载完并画出第一帧后发 ui.ready 再显示（兜底定时器 + 幂等标志）
+    private DispatcherTimer? _readyTimer;
+    private bool _frontendShown;
+    private readonly System.Diagnostics.Stopwatch _bootWatch = new();
 
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
@@ -64,6 +68,7 @@ public sealed class WebShellWindow : Window
 
     private async Task InitAsync()
     {
+        _bootWatch.Start();
         try
         {
             _webRoot = ResolveWebRoot();
@@ -166,8 +171,14 @@ public sealed class WebShellWindow : Window
                 if (e.IsSuccess)
                 {
                     _navAttempts = 0;
-                    // 等前端真正发出第一帧再显示（避免空窗口 / 白屏闪一下）
-                    DispatcherTimer.RunOnce(() => { try { if (Opacity < 1) Opacity = 1; } catch { } }, TimeSpan.FromMilliseconds(60));
+                    // 首帧门控（参照 Axolotl 的 frontend_ready）：导航完成只代表文档加载完，
+                    // 这时 WebView 里可能还是空白。等前端挂载、拿到首页数据并画出第一帧后发 ui.ready，
+                    // 由 NotifyFrontendReady 显示窗口，避免空白 / 白屏闪一下。
+                    // 兜底：1.5 秒内没收到 ui.ready（脚本报错 / 旧版前端）也直接显示，绝不卡在透明窗口。
+                    try { _readyTimer?.Stop(); } catch { }
+                    _readyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+                    _readyTimer.Tick += (_, _) => NotifyFrontendReady("fallback");
+                    _readyTimer.Start();
                     return;
                 }
                 // WebView2 首次 Navigate 偶发 ConnectionAborted（虚拟主机映射 / 浏览器进程还没就绪），
@@ -229,6 +240,26 @@ public sealed class WebShellWindow : Window
         return null;
     }
 
+    /// <summary>
+    /// 前端首帧就绪（桥接动作 ui.ready）或兜底定时器到点后显示窗口；幂等，可重复调用。
+    /// 只在 UI 线程改 Opacity，非 UI 线程调用会转投过去。
+    /// </summary>
+    public void NotifyFrontendReady(string source)
+    {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(() => NotifyFrontendReady(source));
+            return;
+        }
+        if (_frontendShown) return;
+        _frontendShown = true;
+        try { _readyTimer?.Stop(); _readyTimer = null; } catch { }
+        try { if (Opacity < 1) Opacity = 1; } catch { }
+        Log.Info("WebShell", $"首帧已就绪，显示窗口（{source}，启动耗时 {_bootWatch.ElapsedMilliseconds} ms）");
+        SyncBounds();
+        DispatcherTimer.RunOnce(SyncBounds, TimeSpan.FromMilliseconds(120));
+    }
+
     private void SyncBounds()
     {
         if (_controller is null) return;
@@ -246,6 +277,8 @@ public sealed class WebShellWindow : Window
     private void ShowFatal(string message)
     {
         // 兜底：前端加载不出来时至少让人看到原因（这是唯一一处非 Web 的内容）
+        _frontendShown = true;
+        try { _readyTimer?.Stop(); _readyTimer = null; } catch { }
         try { Opacity = 1; } catch { }
         var text = new TextBlock
         {
@@ -401,6 +434,7 @@ public sealed class WebShellWindow : Window
     {
         try { _bridge?.Dispose(); } catch { }
         try { _boundsTimer?.Stop(); } catch { }
+        try { _readyTimer?.Stop(); _readyTimer = null; } catch { }
         try { _core?.Stop(); } catch { }
         try { _controller?.Close(); } catch { }
         _controller = null;

@@ -69,6 +69,9 @@ public sealed partial class WebBridge
     private static object LoadProjectionPayload(string path)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        // 优先走 Rust 原生核心（native/breeze-core 的 projection 模块，Litematica / Sponge / 结构方块 / MCEdit）；
+        // 原生不可用或解析失败时回退到下面的 C# ProjectionLoader（错误文案与行为保持不变）。
+        if (BreezeCore.TryProjectionLoad(path) is { } native) return BuildNativeProjectionPayload(native, path, sw);
         var proj = ProjectionLoader.Load(path);
         var blocks = proj.Blocks ?? Array.Empty<ushort>();
         var palette = proj.Palette ?? Array.Empty<string>();
@@ -113,6 +116,55 @@ public sealed partial class WebBridge
             blocks = blocksGz,
             counts = top,
             path,
+        };
+    }
+
+    /// <summary>把 Rust 投影解析结果（projection_load_json）拼成前端要的 payload；颜色与格式名仍在 C# 侧补齐，字段与 C# 路径一致。</summary>
+    private static object BuildNativeProjectionPayload(JsonElement nv, string path, System.Diagnostics.Stopwatch sw)
+    {
+        string S(string k) => nv.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        int I(string k) => nv.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : 0;
+        long L(string k) => nv.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0;
+
+        var palette = new List<string>();
+        if (nv.TryGetProperty("palette", out var pal) && pal.ValueKind == JsonValueKind.Array)
+            foreach (var it in pal.EnumerateArray()) palette.Add(it.GetString() ?? "");
+        var colors = new int[palette.Count];
+        for (var i = 0; i < palette.Count; i++) colors[i] = unchecked((int)BlockTextures.FallbackColor(palette[i]));
+
+        var top = new List<object>();
+        if (nv.TryGetProperty("counts", out var counts) && counts.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var kv in counts.EnumerateArray())
+            {
+                if (top.Count >= 14) break;
+                var name = kv.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
+                var cnt = kv.TryGetProperty("count", out var cEl) && cEl.ValueKind == JsonValueKind.Number ? cEl.GetInt32() : 0;
+                top.Add(new { name, count = cnt, color = unchecked((int)BlockTextures.FallbackColor(name)) });
+            }
+        }
+
+        var format = S("format");
+        var formatName = Enum.TryParse<ProjectionFormat>(format, out var fmt) ? ProjectionFormatVersion.FormatName(fmt) : "未知";
+        Log.Info("WebBridge", $"投影已加载（Rust 核心）：{S("name")} {I("sizeX")}×{I("sizeY")}×{I("sizeZ")} 非空气 {L("nonAir")}（{sw.ElapsedMilliseconds}ms）");
+        return new
+        {
+            ok = true,
+            name = S("name"),
+            author = S("author"),
+            format,
+            formatName,
+            sizeX = I("sizeX"),
+            sizeY = I("sizeY"),
+            sizeZ = I("sizeZ"),
+            nonAir = L("nonAir"),
+            totalBlocks = L("totalBlocks"),
+            palette = palette.ToArray(),
+            colors,
+            blocks = S("blocksGz"),
+            counts = top.ToArray(),
+            path,
+            engine = "rust",
         };
     }
 

@@ -16,7 +16,7 @@ namespace Quartzcraft.Services;
 /// 自动装 Java。
 ///
 /// 走 Adoptium 的公开接口（Eclipse Temurin，免费、无需登录、无 Key），
-/// 直接下 JDK 的 zip 解到一个独立目录，不去动系统环境变量，也不影响其它启动器。
+/// 直接下 JDK 的 zip 解到一个独立目录，不去动系统环境变量，也不影响其它启动器。Windows x64 优先走清华 TUNA 的 Adoptium 镜像，失败再回退 GitHub 官方。
 /// </summary>
 public sealed class JavaInstaller
 {
@@ -134,14 +134,39 @@ public sealed class JavaInstaller
         var archive = Path.Combine(Paths.CacheDir, archiveName);
         Paths.EnsureDir(Paths.CacheDir);
 
-        log?.Invoke($"正在下载 Java {major}（{pkg.Version}，{pkg.Size / 1024.0 / 1024.0:0.#} MB）…");
-        using (var resp = await DownloadHttp.GetAsync(pkg.Url, HttpCompletionOption.ResponseHeadersRead, ct))
+        log?.Invoke($"正在下载 Java {major}（JDK {pkg.Version}，{pkg.Size / 1024.0 / 1024.0:0.#} MB）…");
+        // 国内直连 GitHub Release 经常卡在 0 字节（实测 2 分钟无进展）。Windows x64 优先用清华 TUNA 的 Adoptium 镜像，
+        // 失败或下载过小再回退 Adoptium 官方链接（与 Axolotl 对 Java 下载做镜像 / 顺序回退的思路一致）。
+        var sources = new List<string>();
+        var fname = Path.GetFileName(new Uri(pkg.Url).AbsolutePath);
+        if (OperatingSystem.IsWindows() && System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.X64
+            && pkg.Url.Contains("github.com/adoptium/", StringComparison.OrdinalIgnoreCase))
+            sources.Add($"https://mirrors.tuna.tsinghua.edu.cn/Adoptium/{major}/jdk/x64/windows/{fname}");
+        sources.Add(pkg.Url);
+        Exception? lastError = null;
+        var downloaded = false;
+        foreach (var src in sources)
         {
-            resp.EnsureSuccessStatusCode();
-            await using var src = await resp.Content.ReadAsStreamAsync(ct);
-            await using var dst = File.Create(archive);
-            await src.CopyToAsync(dst, 81920, ct);
+            try
+            {
+                log?.Invoke(src.StartsWith("https://mirrors.tuna", StringComparison.Ordinal) ? "下载源：清华 TUNA Adoptium 镜像" : "下载源：Adoptium 官方（GitHub）");
+                using var resp = await DownloadHttp.GetAsync(src, HttpCompletionOption.ResponseHeadersRead, ct);
+                resp.EnsureSuccessStatusCode();
+                await using var s = await resp.Content.ReadAsStreamAsync(ct);
+                await using var dst = File.Create(archive);
+                await s.CopyToAsync(dst, 81920, ct);
+                if (new FileInfo(archive).Length < 4 * 1024 * 1024) throw new IOException("下载的文件不完整");
+                downloaded = true;
+                break;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex;
+                log?.Invoke("该下载源失败，换下一个：" + ex.Message);
+                try { if (File.Exists(archive)) File.Delete(archive); } catch { }
+            }
         }
+        if (!downloaded) throw new IOException("Java 下载失败：" + (lastError?.Message ?? "没有可用的下载源"));
 
         var dir = TargetDir(major);
         try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }

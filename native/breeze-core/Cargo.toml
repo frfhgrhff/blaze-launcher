@@ -1,0 +1,29 @@
+[package]
+name = "breeze-core"
+version = "0.1.0"
+edition = "2021"
+description = "Breeze Launcher 原生核心（Rust）：Anvil region 读取 + 方块级选区分析（矿石 / 容器 / 战利品 / 实体）+ 投影解析（Litematica / Sponge / 结构方块 / MCEdit）"
+license = "MIT"
+
+[lib]
+name = "breeze_core"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "qc-area"
+path = "src/bin/qc_area.rs"
+
+[[bin]]
+name = "qc-proj"
+path = "src/bin/qc_proj.rs"
+
+[dependencies]
+flate2 = "1"
+serde_json = "1"
+base64 = "0.22"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+codegen-units = 1

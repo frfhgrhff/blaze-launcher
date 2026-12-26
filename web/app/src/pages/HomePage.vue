@@ -18,7 +18,7 @@
       <!-- 最近游玩 -->
       <section class="card tile">
         <header class="tile-head">
-          <div class="tile-icon iso"><img src="/legacy-icons/icons/ver-snapshot.png" alt="" /></div>
+          <div class="tile-icon"><Icon name="clock" :size="17" /></div>
           <div class="grow"><div class="tile-title">最近游玩</div><div class="tiny muted">按最近启动的实例 / 游玩记录</div></div>
           <button class="btn sm ghost" @click="navigate('instances')">全部 <Icon name="chevron-right" :size="13" /></button>
         </header>
@@ -39,7 +39,7 @@
       <!-- 固定世界 -->
       <section class="card tile">
         <header class="tile-head">
-          <div class="tile-icon iso"><img src="/legacy-icons/icons/ver-vanilla.png" alt="" /></div>
+          <div class="tile-icon"><Icon name="globe" :size="17" /></div>
           <div class="grow"><div class="tile-title">固定世界</div><div class="tiny muted">点击 ☆ 固定 / 取消固定，点卡片直接进入存档</div></div>
         </header>
         <div v-if="shownWorlds.length" class="list">
@@ -60,7 +60,7 @@
       <!-- 固定服务器 -->
       <section class="card tile">
         <header class="tile-head">
-          <div class="tile-icon iso"><img src="/legacy-icons/icons/ver-april.png" alt="" /></div>
+          <div class="tile-icon"><Icon name="server" :size="17" /></div>
           <div class="grow"><div class="tile-title">固定服务器</div><div class="tiny muted">实时在线人数 · 开服 / 关服状态（每 20 秒刷新）</div></div>
           <button class="btn sm ghost" @click="pingAll"><Icon name="refresh" :size="13" :class="{ spin: pinging }" /> 刷新</button>
         </header>
@@ -92,7 +92,7 @@
       <!-- 游戏日历 -->
       <section class="card tile">
         <header class="tile-head">
-          <div class="tile-icon"><Icon name="clock" :size="17" /></div>
+          <div class="tile-icon"><Icon name="tasks" :size="17" /></div>
           <div class="grow"><div class="tile-title">游戏日历</div><div class="tiny muted">{{ calTitle }}</div></div>
           <button class="icon-btn" title="上个月" @click="shiftMonth(-1)"><Icon name="chevron-left" :size="16" /></button>
           <button class="icon-btn" title="下个月" :disabled="monthIsCurrent" @click="shiftMonth(1)"><Icon name="chevron-right" :size="16" /></button>
@@ -120,7 +120,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import Icon from '../components/Icon.vue';
 import { invoke } from '../bridge';
-import { state, navigate, toast, fmtTime, fmtBytes } from '../store';
+import { state, navigate, toast, fmtTime, fmtBytes, markHomeReady } from '../store';
 
 const ov = ref<any>(null);
 const loading = ref(false);
@@ -301,7 +301,7 @@ async function reload() {
     ov.value = await invoke('home.overview');
     if (state.accounts && ov.value.accounts) state.accounts = ov.value.accounts;
   } catch (e: any) { toast(e.message, 'error'); }
-  finally { loading.value = false; }
+  finally { loading.value = false; markHomeReady(); }
   pingAll();
 }
 

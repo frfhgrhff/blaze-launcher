@@ -124,6 +124,17 @@ export async function initApp() {
   state.ready = true;
 }
 
+// 首次首页数据就绪（启动首帧门控用）：HomePage 第一次 reload 结束（成功或失败）时 resolve，
+// App.vue 等它（最多 1.2 秒）再让 C# 显示窗口，这样窗口出现时首页四卡已有真实内容而不是空壳。
+let homeReadyResolve: (() => void) | null = null;
+export const homeReady: Promise<void> = new Promise<void>((res) => { homeReadyResolve = res; });
+export function markHomeReady() {
+  if (homeReadyResolve) {
+    (window as any).__qcHomeAt = Math.round(performance.now());
+    homeReadyResolve(); homeReadyResolve = null;
+  }
+}
+
 export async function refreshAccounts() {
   state.accounts = await invoke('accounts.list');
   if (state.info) state.info.accounts = state.accounts;

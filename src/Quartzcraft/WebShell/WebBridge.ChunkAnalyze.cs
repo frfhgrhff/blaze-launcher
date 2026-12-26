@@ -30,6 +30,12 @@ public sealed partial class WebBridge
             var res = await Task.Run<object>(() =>
             {
                 var map = RequireChunkMap(instanceName, worldFolder, dim, out _, out _);
+
+                // 优先走 Rust 原生核心（native/breeze-core）：同一套方块级统计，读盘 / 解码更快；
+                // 原生库不可用（或调用失败）时回退到下面的 C# 实现。
+                if (BreezeCore.TryAreaAnalyze(map.RegionDir, chunks) is { } native)
+                    return (object)native;
+
                 var oreCounts = new Dictionary<string, long>(StringComparer.Ordinal);
                 var containers = new List<object>();
                 long entityTotal = 0, blockEntityTotal = 0;

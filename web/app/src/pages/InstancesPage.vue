@@ -31,7 +31,7 @@
             <div class="inst-icon"><img :src="loaderIcon(i)" alt="" draggable="false" /></div>
             <div class="grow">
               <div class="inst-name ellipsis">{{ i.displayName || i.name }}</div>
-              <div class="tiny muted ellipsis">{{ i.versionId }}<template v-if="i.loaders?.length"> · {{ i.loaders.join(' / ') }}</template></div>
+              <div class="tiny muted ellipsis"><img class="ver-type-ico" :src="versionIcon(i.versionId).src" :title="versionIcon(i.versionId).label" :alt="versionIcon(i.versionId).label" draggable="false" />{{ i.versionId }}<template v-if="i.loaders?.length"> · {{ i.loaders.join(' / ') }}</template></div>
             </div>
             <span v-if="i.running" class="chip ok">运行中</span>
             <span v-else-if="i.selected" class="chip accent">当前</span>
@@ -216,6 +216,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import Icon from '../components/Icon.vue';
 import { invoke } from '../bridge';
 import { state, navigate, toast, fmtBytes, fmtTime } from '../store';
+import { versionIcon } from '../versionIcons';
 
 const instances = ref<any[]>([]);
 const loading = ref(true);
@@ -337,8 +338,11 @@ onMounted(async () => {
 .inst-card:active { transform: scale(0.995); }
 .inst-card.selected { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .inst-top { display: flex; align-items: center; gap: 10px; }
-.inst-icon { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none; overflow: hidden; }\n.inst-icon img { width: 34px; height: 34px; object-fit: contain; image-rendering: auto; }
+.inst-icon { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none; overflow: hidden; }
+.inst-icon img { width: 30px; height: 30px; object-fit: contain; display: block; image-rendering: auto; flex: none; }
 .inst-icon.big { width: 46px; height: 46px; border-radius: 14px; }
+.inst-icon.big img { width: 36px; height: 36px; }
+.ver-type-ico { width: 15px; height: 15px; object-fit: contain; vertical-align: -3px; margin-right: 4px; image-rendering: auto; }
 .inst-name { font-size: 14px; font-weight: 600; }
 .inst-meta { display: flex; justify-content: space-between; }
 .inst-actions { display: flex; gap: 6px; }

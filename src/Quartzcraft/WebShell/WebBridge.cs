@@ -61,6 +61,8 @@ public sealed partial class WebBridge : IDisposable
             ["win.close"] = async _ => { _window.Close(); return new { ok = true }; },
             ["win.drag"] = async _ => { _window.DragWindow(); return new { ok = true }; },
             ["win.resize"] = async p => { _window.ResizeWindow(Str(p, "edge")); return new { ok = true }; },
+            // 前端首帧就绪（已挂载、拿到首页数据、画出一帧）：通知窗口从透明变为显示；有 1.5 秒兜底，不调也不会卡住
+            ["ui.ready"] = async _ => { _window.NotifyFrontendReady("ui.ready"); return new { ok = true }; },
 
             // 设置
             ["settings.get"] = async _ => SettingsInfo(),

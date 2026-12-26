@@ -19,6 +19,8 @@
     <Content Include="Assets\java\fabric-remap-agent.jar" CopyToOutputDirectory="PreserveNewest" />
     <!-- 种子地图用的 cubiomes 原生库，必须与 exe 同目录，否则 P/Invoke 找不到 -->
     <None Include="native\cubiomes.dll" CopyToOutputDirectory="PreserveNewest" Link="cubiomes.dll" />
+    <!-- Rust 原生核心（native/breeze-core）：区块选区分析等方块级计算，需与 exe 同目录 -->
+    <None Include="native\breeze_core.dll" CopyToOutputDirectory="PreserveNewest" Link="breeze_core.dll" Condition="Exists('native\breeze_core.dll')" />
     <!-- WebView 前端：构建产物随程序一起发布（WebView2 用虚拟主机映射加载本地文件） -->
     <Content Include="WebUI\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

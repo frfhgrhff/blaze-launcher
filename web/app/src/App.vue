@@ -67,10 +67,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
 import Icon from './components/Icon.vue';
 import { invoke, onEvent } from './bridge';
-import { state, navigate, toast, refreshAccounts, initApp, type PageKey } from './store';
+import { state, navigate, toast, refreshAccounts, initApp, homeReady, type PageKey } from './store';
 import HomePage from './pages/HomePage.vue';
 import InstancesPage from './pages/InstancesPage.vue';
 import InstallPage from './pages/InstallPage.vue';
@@ -122,6 +122,7 @@ const navItems: { key: PageKey; label: string; icon: string }[] = [
   { key: 'news', label: '新闻', icon: 'info' },
   { key: 'accounts', label: '账号管理', icon: 'user' },
 ];
+const bootStart = performance.now();
 const activeIndex = computed(() => navItems.findIndex((i) => i.key === state.page));
 const edges = ['n', 's', 'w', 'e', 'nw', 'ne', 'sw', 'se'];
 
@@ -204,7 +205,29 @@ onMounted(async () => {
   try { await initApp(); } catch (e: any) { toast('初始化失败：' + e.message, 'error', 6000); }
   refreshTasks();
   taskTimer = window.setInterval(refreshTasks, 700);
+  notifyFirstFrameReady();
 });
+
+// 首帧门控：C# 窗口一开始是透明的，等这里发出 ui.ready 才显示（避免空白 / 白屏闪一下）。
+// 时机 = 初始化完成 + 首页数据到齐（最多等 1.2 秒，拿不到也照样显示）+ DOM 更新 + 两次 rAF 确保真正画出一帧。
+// rAF 在窗口不可见时可能被 Chromium 节流，所以和 120ms 定时器赛跑，绝不让「等一帧」拖住显示。
+// 各阶段时间点记在 window.__qcBoot（performance.now 毫秒），方便排查启动耗时。
+async function notifyFirstFrameReady() {
+  const t: Record<string, number> = { start: Math.round(bootStart) };
+  const cap = new Promise<void>((res) => window.setTimeout(res, 1200));
+  await Promise.race([homeReady, cap]);
+  t.data = Math.round(performance.now());
+  await nextTick();
+  t.tick = Math.round(performance.now());
+  await new Promise<void>((res) => {
+    const to = window.setTimeout(res, 120);
+    requestAnimationFrame(() => requestAnimationFrame(() => { window.clearTimeout(to); res(); }));
+  });
+  t.frame = Math.round(performance.now());
+  try { await invoke('ui.ready'); } catch { /* ignore */ }
+  t.ack = Math.round(performance.now());
+  (window as any).__qcBoot = t;
+}
 onUnmounted(() => {
   window.clearInterval(taskTimer); offDone?.();
   window.removeEventListener('dragover', onWindowDragOver, true);

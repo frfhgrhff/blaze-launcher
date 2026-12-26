@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace Quartzcraft.WebShell;
+
+/// <summary>
+/// 原生核心 breeze_core（Rust，源码 native/breeze-core）的 P/Invoke 包装。
+///
+/// 区块编辑器「分析选区」的方块级统计（矿石 / 容器 / 战利品 / 实体）优先走这里：
+/// Rust 直接读 region/*.mca、解压区块 NBT、解码 section 调色板并返回 JSON，
+/// 比 C# 逐区块解释快、分配少。DLL 缺失或调用失败时由调用方回退到 C# 实现。
+/// </summary>
+internal static class BreezeCore
+{
+    private const string Dll = "breeze_core";
+
+    [DllImport(Dll, EntryPoint = "breeze_area_analyze", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr AreaAnalyzeNative(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string regionDir,
+        [In] int[] chunks,
+        nuint count,
+        out nuint outLen);
+
+    [DllImport(Dll, EntryPoint = "breeze_projection_load", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr ProjectionLoadNative([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport(Dll, EntryPoint = "breeze_free_string", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void FreeString(IntPtr p);
+
+    [DllImport(Dll, EntryPoint = "breeze_version", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr VersionNative();
+
+    private static readonly Lazy<string?> _version = new(Probe);
+
+    /// <summary>breeze_core.dll 是否可用（加载成功且版本接口可调用）。</summary>
+    public static bool Available => _version.Value is not null;
+
+    /// <summary>原生核心版本串；不可用时返回 "C#"。</summary>
+    public static string Version => _version.Value ?? "C#";
+
+    private static string? Probe()
+    {
+        try
+        {
+            var p = VersionNative();
+            return p == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(p);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 调用 Rust 核心解析投影 / 原理图（.litematic / .schem / .nbt / .schematic）。
+    /// 只有成功（ok:true）才返回 JSON；原生不可用 / 调用失败 / 解析失败返回 null，
+    /// 调用方回退到 C# ProjectionLoader（错误文案与行为保持不变）。
+    /// </summary>
+    public static JsonElement? TryProjectionLoad(string path)
+    {
+        if (Environment.GetEnvironmentVariable("QC_NO_RUST_CORE") == "1") return null;
+        if (!Available || string.IsNullOrEmpty(path)) return null;
+        var ptr = IntPtr.Zero;
+        try
+        {
+            ptr = ProjectionLoadNative(path);
+            if (ptr == IntPtr.Zero) return null;
+            var json = Marshal.PtrToStringUTF8(ptr);
+            if (string.IsNullOrEmpty(json)) return null;
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement.Clone();
+            return root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True ? root : null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (ptr != IntPtr.Zero)
+            {
+                try { FreeString(ptr); } catch { }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 调用 Rust 核心分析选区；返回解析后的 JSON。原生不可用 / 参数不合法 / 调用失败返回 null，
+    /// 调用方应回退到原有 C# 选区分析。
+    /// </summary>
+    public static JsonElement? TryAreaAnalyze(string regionDir, IReadOnlyList<(int X, int Z)> chunks)
+    {
+        // QC_NO_RUST_CORE=1：强制走 C# 回退实现，便于对比两边结果 / 排查原生库问题
+        if (Environment.GetEnvironmentVariable("QC_NO_RUST_CORE") == "1") return null;
+        if (!Available || string.IsNullOrEmpty(regionDir) || chunks.Count == 0 || chunks.Count > 4096) return null;
+
+        var flat = new int[chunks.Count * 2];
+        for (var i = 0; i < chunks.Count; i++)
+        {
+            flat[i * 2] = chunks[i].X;
+            flat[i * 2 + 1] = chunks[i].Z;
+        }
+
+        var ptr = IntPtr.Zero;
+        try
+        {
+            ptr = AreaAnalyzeNative(regionDir, flat, (nuint)chunks.Count, out var len);
+            if (ptr == IntPtr.Zero || len == 0 || len > 64 * 1024 * 1024) return null;
+            var json = Marshal.PtrToStringUTF8(ptr, (int)len);
+            if (string.IsNullOrEmpty(json)) return null;
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (ptr != IntPtr.Zero)
+            {
+                try { FreeString(ptr); } catch { }
+            }
+        }
+    }
+}

@@ -91,6 +91,22 @@
   - 登录码复制失败时回退到 `execCommand`（之前误发一个后端不存在的 `clipboard` action）；等待复制完成再提示；
   - 安装事件：重新进入安装页时通过 `install.started` 恢复安装中状态；导入版本失败时给出提示；
   - 实例卡片「当前」标记在设为当前后同步更新；`Modal` 的 Esc 监听去重；文案与现状对齐。
+### 5.2.3
+
+**Java 安装改回 JDK · Rust 原生核心接手选区分析与投影解析 · 硬件 GPU 渲染实测 · 首帧就绪后才显示窗口**
+
+- **Java 安装恢复为 JDK（不是 JRE）**：`JavaInstaller` 的 Adoptium `image_type` 与下载目录改回 `jdk`；清华 TUNA 镜像 `/Adoptium/{major}/jdk/x64/windows/{文件}` 优先 → Adoptium 官方 GitHub 回退，下载结果过小（< 4 MB）自动重试；本机 Java 检测不变。
+- **Rust 原生核心 `native/breeze-core`**（cdylib；C# 用 P/Invoke 优先调用，DLL 缺失、调用失败、解析失败或设置 `QC_NO_RUST_CORE=1` 时自动回退原 C# 实现）：
+  - **区块选区分析**（`chunk.areaAnalyze`）：Rust 直接读 `region/*.mca`、解压、解析 NBT、按 section 调色板解码并统计矿石 / 容器（坐标、`LootTable`、物品）/ 实体。真实存档 AureliaTest 的 256 个区块实测：**51,884 个矿石**（copper_ore 12,976、coal_ore 11,785、iron_ore 7,352、deepslate_redstone_ore 4,781、deepslate_iron_ore 3,933、deepslate_gold_ore 3,219、deepslate_diamond_ore 2,088…）、2 个带 `chests/simple_dungeon` 的箱子、3 个方块实体、0 个实体，返回 `engine:"rust"`，约 70–110 ms；与 C# 回退路径逐项一致。
+  - **投影解析**（`projection.load` / `projection.pick` / `projection.loadBytes`）：Litematica、Sponge v1–v3、结构方块、MCEdit 四种格式改由 Rust 解析，输出尺寸、调色板、材料统计与 gzip 压缩的方块索引；颜色与格式名仍在 C# 侧补齐，前端字段不变。6 个测试文件（big.schem 96×40×96、house.schem、test-bed.schem、test.litematic、test.schem、test.schematic）与 C# `ProjectionLoader` 逐项对比：方块数组逐元素 **0 差异**（368,640 / 2,925 / 5,054 / 5,746 / 405 / 17,640 格），调色板、颜色、材料排序全部一致；投影页 house 3D 预览正常；损坏文件仍返回原来的中文错误文案。
+  - **构建与验证**：`cd native/breeze-core && cargo build --release`，把 `target/release/breeze_core.dll` 复制到 `src/Quartzcraft/native/`（csproj 自动随生成输出）；`cargo test --release` 4 个单元测试通过；`qc-area`（选区分析）与 `qc-proj`（投影解析）两个 CLI 可独立运行验证。
+  - **Rust 占比现状（如实）**：按仓库内代码行数统计，Rust 约 2,200 行 / 6 个文件，占约 2.5%；C# 约 85%（大部分是保留的旧版 Avalonia 界面），Vue 约 8.6%，其余为 TS / CSS / XAML / C 等。离 Axolotl 约 40% Rust 仍很远：原生核心目前只接手了计算密集的两块，启动、下载、安装、账号等后端服务仍在 C#，后续继续往 `breeze-core` 迁。
+- **GPU 渲染实测（已是硬件 GPU 加速，无需再改）**：WebView2 显式带 `--enable-gpu-rasterization --ignore-gpu-blocklist --enable-zero-copy`，Avalonia 壳 `RenderingMode = AngleEgl → Software`；通过 CDP 实测 WebGL renderer 为 `ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti (0x00001C82) Direct3D11 vs_5_0 ps_5_0, D3D11)`，`navigator.gpu` 存在——3D 预览（投影 / 种子地图 / 皮肤）都走这块硬件 GPU。
+- **首帧就绪后再显示窗口**（参照 Axolotl 的 frontend_ready）：窗口初始透明，前端在初始化完成、首页数据到齐（最多等 1.2 秒）、DOM 更新并画出一帧后发 `ui.ready`，C# 收到才显示窗口；「等一帧」用双 rAF 与 120 ms 定时器赛跑，防止窗口不可见时 rAF 被节流拖住；C# 另有 1.5 秒兜底，前端脚本报错也不会卡在透明窗口。实测冷启动约 3.2–4.1 秒显示（WebView2 浏览器进程 + 378 KB 脚本冷启动约占 2 秒），窗口出现时首页四卡已是真实内容，不再先闪空白 / 白屏；各阶段耗时记在 `window.__qcBoot`，C# 日志记「首帧已就绪，显示窗口（ui.ready，启动耗时 X ms）」。
+- 首页四卡头部使用通用功能图标（不再把版本类型方块贴到功能卡上）；实例库卡片保留版本类型方块图标（草方块 = 正式版等，`versionIcons.ts`）与加载器图标。
+
+> 5.2.0 段「未完成的大项」现状：① 仍是 C# Avalonia 壳 + WebView2 + Vue 3（新增 Rust 原生核心承担计算密集部分，未整体改成 Rust / Tauri）；② 区块编辑器仍没有用 Java 重写，种子地图 3D 仍不是逐方块真实生成；④ Rust 占比仍低（约 2.5%）但原生核心已接入两块；⑤ 皮肤像素编辑器已在 5.2.1 迁移，Alex 细臂仍未做；⑥⑦⑧ 不变。
+
 ### 5.2.2
 
 - 种子地图右键区域分析面板底部增加「区块编辑 → 分析选区」直达按钮：导入真实存档后可在区块编辑里对选区做真实的矿石 / 容器 / 战利品统计（纯种子仍不估算）。
@@ -414,15 +430,23 @@ dotnet build Quartzcraft.sln -c Release
 
 ### 辅助工具（其它语言）
 
-启动器主体是 C#；仓库里另有几个独立小工具，各自用最合适的语言写，
-它们不参与 exe 构建，只服务于开发与发布流程：
+启动器主体是 C#；仓库里另有原生核心与几个独立小工具，各自用最合适的语言写。
+其中 `native/breeze-core` 随程序发布（见 5.2.3），其余小工具不参与 exe 构建，只服务于开发与发布流程：
 
 | 目录 | 语言 | 作用 |
 | --- | --- | --- |
+| `native/breeze-core` | Rust（cdylib，**随程序发布**） | 原生核心：区块选区分析（矿石 / 容器 / 战利品 / 实体）与投影解析（Litematica / Sponge / 结构方块 / MCEdit）。C# 通过 P/Invoke 优先调用，失败自动回退 C# 实现（`QC_NO_RUST_CORE=1` 可强制回退）。源码在 `native/breeze-core`，DLL 副本在 `src/Quartzcraft/native/breeze_core.dll`。 |
 | `tools/qc-hash` | Rust | 批量校验资源哈希（sha1 / sha256）。发布前校验整个 `libraries/` + `assets/` 目录时，多线程 + 流式读取比在启动器进程里算快得多。用法见该目录注释。 |
 | `web/pack-editor` | Vue + TypeScript + CSS | 整合包清单编辑器。在浏览器里编辑 / 校验 / 互转 Modrinth、CurseForge、Quartzcraft 三种清单格式，导出后可直接导入启动器。 |
 
 ```bash
+# Rust 原生核心：构建后把 DLL 复制到 src/Quartzcraft/native/（csproj 会自动输出到 exe 目录）
+cd native/breeze-core && cargo build --release
+cp target/release/breeze_core.dll ../src/Quartzcraft/native/   # Windows PowerShell：Copy-Item target\release\breeze_core.dll ..\..\src\Quartzcraft\native\ -Force
+cargo test --release
+./target/release/qc-area <region 目录> <x0> <z0> <x1> <z1>   # 选区分析 CLI
+./target/release/qc-proj <投影文件>                          # 投影解析 CLI
+
 # Rust 哈希工具
 cd tools/qc-hash && cargo build --release
 ./target/release/qc-hash --verify hashes.txt
