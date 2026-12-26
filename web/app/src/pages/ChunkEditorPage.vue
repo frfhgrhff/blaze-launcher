@@ -120,6 +120,29 @@
         </div>
 
         <div class="card side-card">
+          <div class="section-title"><Icon name="search" :size="15" /> 分析选区 <span class="tiny muted" style="font-weight: 400">（真实存档数据 · 只读）</span></div>
+          <div class="tiny muted" style="margin: 6px 0 8px; line-height: 1.65">读取所选区块的 NBT：统计<b>矿石方块</b>数量、<b>箱子等容器</b>及战利品表 / 物品、实体与方块实体数量。不会修改存档。</div>
+          <button class="btn sm primary" :disabled="!selection.size || busy || areaBusy" @click="analyzeArea"><Icon :name="areaBusy ? 'refresh' : 'search'" :size="13" :class="{ spin: areaBusy }" /> {{ areaBusy ? '正在读取区块 NBT…' : '分析矿石与战利品' }}</button>
+          <div v-if="areaResult" class="ana-result">
+            <div class="tiny muted" style="margin-top: 8px">扫描 {{ areaResult.scanned }} 个区块<span v-if="areaResult.missing">（{{ areaResult.missing }} 个无数据）</span> · 矿石方块 <b class="num">{{ areaResult.oresTotal }}</b> · 容器 <b class="num">{{ areaResult.containerCount }}</b> · 实体 {{ areaResult.entityCount }} / 方块实体 {{ areaResult.blockEntityCount }}</div>
+            <div v-if="areaResult.ores?.length" class="ana-chips">
+              <span v-for="o in areaResult.ores" :key="o.id" class="chip">{{ o.id }} × {{ o.count }}</span>
+            </div>
+            <div v-else class="tiny muted" style="margin-top: 6px">这些区块里没有发现矿石方块（可能未生成 / 被替换过）。</div>
+            <template v-if="areaResult.containers?.length">
+              <div class="tiny muted" style="margin-top: 8px"><b>容器 / 战利品</b>（显示前 {{ Math.min(10, areaResult.containers.length) }} 个）</div>
+              <div class="ana-cont">
+                <div v-for="(ct, i) in areaResult.containers.slice(0, 10)" :key="i" class="ana-cont-row">
+                  <b>{{ ct.id }}</b> @ ({{ ct.x }}, {{ ct.y }}, {{ ct.z }})
+                  <span v-if="ct.lootTable"> · 战利品表 <span class="mono">{{ ct.lootTable }}</span></span>
+                  <span v-if="ct.items?.length"> · 物品：{{ ct.items.map((it: any) => it.id + ' ×' + it.count).join('、') }}</span>
+                  <span v-if="!ct.lootTable && !ct.items?.length"> · 空容器</span>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+        <div class="card side-card">
           <div class="section-title"><Icon name="search" :size="15" /> 筛选区块 <span class="tiny muted" style="font-weight: 400">（MCA Selector 条件筛选）</span></div>
           <div class="tiny muted" style="margin: 6px 0 8px; line-height: 1.65">按条件找出匹配的区块：可选出来批量操作 / 删除（删除后下次进游戏按种子重新生成）。</div>
           <div v-for="(c, i) in criteria" :key="i" class="crit-row">
@@ -231,6 +254,8 @@ const loadError = ref('');
 const busy = ref(false);
 const busyText = ref('');
 const lastMessage = ref('');
+const areaBusy = ref(false);
+const areaResult = ref<any>(null);
 const clipboard = ref<any>(null);
 const selection = reactive(new Set<string>());
 const hoverChunk = ref<any>(null);
@@ -782,6 +807,22 @@ function selectAll() { for (const c of chunks.value) selection.add(key(c.x, c.z)
 function invertSelection() { for (const c of chunks.value) { const k = key(c.x, c.z); if (selection.has(k)) selection.delete(k); else selection.add(k); } draw(); }
 function clearSelection() { selection.clear(); draw(); }
 
+async function analyzeArea() {
+  const keys = [...selection];
+  if (!keys.length || areaBusy.value) return;
+  areaBusy.value = true; areaResult.value = null;
+  try {
+    const list = keys.map((k) => k.split(',').map(Number));
+    const res = await invoke<any>('chunk.areaAnalyze', { instance: instanceName.value, world: worldName.value, dim: dim.value, chunks: list }, 600000);
+    if (!res?.ok) { toast(res?.error || '分析失败', 'error', 5000); return; }
+    areaResult.value = res;
+    areaResult.value.containers = res.containers || [];
+    // 容器 id 去掉命名空间已在后端处理；这里只提示概要
+    toast(`已分析 ${res.scanned} 个区块：矿石方块 ${res.oresTotal} 个，容器 ${res.containerCount} 个`, 'ok', 4000);
+  } catch (e: any) { toast(e.message, 'error', 5000); }
+  finally { areaBusy.value = false; }
+}
+
 async function exportSelection() {
   if (!selection.size) return;
   try {
@@ -959,4 +1000,9 @@ canvas { display: block; cursor: crosshair; }
 .ctx-item:disabled { opacity: 0.45; cursor: not-allowed; }
 .ctx-sep { height: 1px; background: var(--border); margin: 5px 6px; }
 @media (max-width: 1100px) { .editor { flex-direction: column; } .side { width: 100%; max-height: none; } }
+.ana-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.ana-chips .chip { font-size: 11px; height: 22px; }
+.ana-cont { margin-top: 4px; display: flex; flex-direction: column; gap: 3px; max-height: 190px; overflow-y: auto; }
+.ana-cont-row { font-size: 11.5px; line-height: 1.6; padding: 4px 6px; border-radius: 7px; background: var(--surface-2); word-break: break-word; }
+.mono { font-family: var(--mono); }
 </style>

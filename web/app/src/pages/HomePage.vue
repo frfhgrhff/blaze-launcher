@@ -99,20 +99,25 @@
         </header>
         <div class="cal-week"><span v-for="d in ['一','二','三','四','五','六','日']" :key="d">{{ d }}</span></div>
         <div class="cal-grid">
-          <div v-for="c in calendar" :key="c.key" class="cal-cell" :class="{ blank: !c.day, today: c.isToday, played: c.minutes > 0 }"
-               :style="c.minutes > 0 ? { background: heat(c.minutes) } : {}" :title="c.day ? `${c.day}：玩了 ${c.minutes} 分钟` : ''">
+          <div v-for="c in calendar" :key="c.key" class="cal-cell" :class="{ blank: !c.day, today: c.isToday, played: c.minutes > 0, picked: c.day && selectedDay === c.key }"
+               :style="c.minutes > 0 ? { background: heat(c.minutes) } : {}" :title="c.day ? `${c.day}：玩了 ${c.minutes} 分钟` : ''" @click="c.day && (selectedDay = c.key)">
             <span v-if="c.day" class="num">{{ c.day }}</span>
             <span v-if="c.minutes > 0" class="cal-min">{{ c.minutes >= 60 ? (c.minutes / 60).toFixed(1) + 'h' : c.minutes + 'm' }}</span>
           </div>
         </div>
         <div class="cal-foot tiny muted"><span class="cal-dot"></span> 本月已玩 <b>{{ calMonthDays }}</b> 天 · 共 {{ calMonthText }} · 全部记录 {{ totalDays }} 天</div>
+        <div v-if="selectedDay" class="cal-detail tiny muted">
+          <b>{{ selectedDayLabel }}</b>
+          <template v-if="selectedDaySessions.length">：{{ selectedDaySessions.map((s: any) => `${s.instance} ${s.minutes} 分钟`).join(' · ') }}</template>
+          <template v-else>：这天没有游玩记录</template>
+        </div>
       </section>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import Icon from '../components/Icon.vue';
 import { invoke } from '../bridge';
 import { state, navigate, toast, fmtTime, fmtBytes } from '../store';
@@ -195,6 +200,15 @@ const allServers = computed(() => {
     const key = `${s.instance}|${s.ip}`;
     if (seen.has(key)) continue; seen.add(key); out.push({ ...s, key });
   }
+  // 本机用启动器创建的服务器也纳入「固定服务器」：开服时 SLP 同样能读到在线人数 / 版本 / 延迟
+  for (const ls of (ov.value?.localServers || [])) {
+    const leaf = String(ls.dir || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'server';
+    out.push({
+      key: `local|${ls.dir}`, instance: ov.value?.selectedInstanceName || '', instanceDisplay: '本地服务器',
+      name: `本地 · ${leaf}（${ls.type || ''}${ls.mcVersion ? ' ' + ls.mcVersion : ''}）`, ip: `127.0.0.1:${ls.port || 25565}`,
+      icon: '', local: true, running: !!ls.running,
+    });
+  }
   return out;
 });
 const pinnedServerKeys = computed(() => pinServers.value.filter((k) => allServers.value.some((s: any) => s.key === k)));
@@ -237,6 +251,19 @@ async function pingAll() {
 
 // ---------------- 游戏日历（真实 PlayLog） ----------------
 const monthStart = ref(new Date(today.getFullYear(), today.getMonth(), 1));
+const selectedDay = ref<string>(String(ov.value?.today || ''));
+watch(() => ov.value?.today, (d) => { if (d && !selectedDay.value) selectedDay.value = String(d); });
+const selectedDayLabel = computed(() => {
+  if (!selectedDay.value) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(selectedDay.value);
+  return m ? `${Number(m[2])} 月 ${Number(m[3])} 日` : selectedDay.value;
+});
+const selectedDaySessions = computed(() => {
+  const list: any[] = (ov.value?.playSessions || []).filter((s: any) => s && s.day === selectedDay.value);
+  const by: Record<string, number> = {};
+  for (const s of list) by[s.instance] = (by[s.instance] || 0) + (Number(s.minutes) || 0);
+  return Object.entries(by).map(([instance, minutes]) => ({ instance, minutes })).sort((a, b) => b.minutes - a.minutes);
+});
 const monthIsCurrent = computed(() => monthStart.value.getFullYear() === today.getFullYear() && monthStart.value.getMonth() === today.getMonth());
 function shiftMonth(delta: number) {
   const t = new Date(monthStart.value.getFullYear(), monthStart.value.getMonth() + delta, 1);
@@ -356,6 +383,9 @@ onUnmounted(() => window.clearInterval(pingTimer));
 .cal-cell { position: relative; min-height: 38px; border-radius: 9px; background: var(--surface-2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 12px; color: var(--text-2); border: 1px solid transparent; }
 .cal-cell.blank { background: transparent; }
 .cal-cell.today { border-color: var(--accent); color: var(--accent-text); font-weight: 700; }
+.cal-cell.picked { outline: 2px solid var(--accent); outline-offset: -2px; }
+.cal-cell { cursor: pointer; }
+.cal-detail { margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cal-cell.played { color: var(--text); font-weight: 600; }
 .cal-min { font-size: 9.5px; line-height: 1; color: var(--accent-text); font-weight: 600; }
 .cal-foot { margin-top: 10px; display: flex; align-items: center; gap: 6px; }

@@ -244,6 +244,7 @@ const pointerLocked = ref(false);
 let gl: WebGL2RenderingContext | null = null;
 let prog: WebGLProgram | null = null;
 let vao: WebGLVertexArrayObject | null = null;
+let alphaBuf: WebGLBuffer | null = null;
 let posBuf: WebGLBuffer | null = null, colBuf: WebGLBuffer | null = null, nrmBuf: WebGLBuffer | null = null, idxBuf: WebGLBuffer | null = null, uvBuf: WebGLBuffer | null = null;
 // 方块贴图图集（每块 3 个面：侧面 / 顶面 / 底面）
 const ATLAS_COLS = 16, TILE = 32;
@@ -260,6 +261,19 @@ let blocksCache: Uint16Array | null = null;
 let paletteAir: boolean[] = [];
 let paletteBoxes: number[][][] = [];
 let paletteOpaque: boolean[] = [];
+let paletteAlpha: number[] = [];
+/** 液体 / 玻璃的近似透明度（0..1）；其余不透明方块 = 1 */
+function blockAlpha(name: string): number {
+  const { id, props } = parseStateName(name);
+  if (id === 'water' || id === 'flowing_water' || id === 'bubble_column') return 0.74;
+  if (id === 'lava' || id === 'flowing_lava') return 0.9;
+  if (id === 'ice' || id === 'frosted_ice' || id === 'blue_ice') return 0.78;
+  if (id === 'slime_block' || id === 'honey_block') return 0.8;
+  if (id === 'glass' || id === 'glass_pane' || id === 'tinted_glass' || /_stained_glass(_pane)?$/.test(id)) return 0.6;
+  if (id === 'nether_portal' || id === 'end_portal') return 0.55;
+  if (props.waterlogged === 'true') return 1; // 仅方块本体走自身贴图；含水不单独绘制
+  return 1;
+}
 let projSizeX = 0, projSizeY = 0, projSizeZ = 0;
 let meshSpan = 1;
 
@@ -320,6 +334,7 @@ async function acceptProjection(res: any) {
   paletteAir = (res.palette || []).map((n: string) => isAirName(n));
   paletteBoxes = (res.palette || []).map((n: string) => blockBoxes(n));
   paletteOpaque = (res.palette || []).map((n: string) => isOpaqueName(n));
+  paletteAlpha = (res.palette || []).map((n: string) => blockAlpha(n));
   // gzip 解压方块数组（ushort 小端）
   const bin = atob(res.blocks || '');
   const bytes = new Uint8Array(bin.length);
@@ -358,13 +373,13 @@ function ensureGl() {
     if (!ctx) { projError.value = '当前环境不支持 WebGL2，3D 预览不可用'; return; }
     gl = ctx;
     const vs = `#version 300 es
-      in vec3 aPos; in vec3 aCol; in vec3 aNrm; in vec2 aUV;
+      in vec3 aPos; in vec3 aCol; in vec3 aNrm; in vec2 aUV; in float aAlpha;
       uniform mat4 uProj; uniform mat4 uView;
-      out vec3 vCol; out vec3 vNrm; out vec3 vPos; out vec2 vUv;
-      void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); vCol = aCol; vNrm = aNrm; vPos = aPos; vUv = aUV; }`;
+      out vec3 vCol; out vec3 vNrm; out vec3 vPos; out vec2 vUv; out float vAlpha;
+      void main() { gl_Position = uProj * uView * vec4(aPos, 1.0); vCol = aCol; vNrm = aNrm; vPos = aPos; vUv = aUV; vAlpha = aAlpha; }`;
     const fs = `#version 300 es
       precision highp float;
-      in vec3 vCol; in vec3 vNrm; in vec3 vPos; in vec2 vUv;
+      in vec3 vCol; in vec3 vNrm; in vec3 vPos; in vec2 vUv; in float vAlpha;
       uniform vec3 uCam; uniform float uSpan; uniform sampler2D uTex; uniform float uUseTex;
       out vec4 outColor;
       void main() {
@@ -377,7 +392,7 @@ function ensureGl() {
         float dist = length(vPos - uCam);
         float fog = clamp((dist - uSpan * 1.1) / (uSpan * 2.6), 0.0, 1.0);
         vec3 c = mix(base, vec3(0.80, 0.86, 0.93), fog * 0.65);
-        outColor = vec4(c, 1.0);
+        outColor = vec4(c, vAlpha);
       }`;
     const compile = (type: number, src: string) => {
       const s = ctx.createShader(type)!; ctx.shaderSource(s, src); ctx.compileShader(s);
@@ -387,21 +402,23 @@ function ensureGl() {
     const p = ctx.createProgram()!;
     ctx.attachShader(p, compile(ctx.VERTEX_SHADER, vs));
     ctx.attachShader(p, compile(ctx.FRAGMENT_SHADER, fs));
-    ctx.bindAttribLocation(p, 0, 'aPos'); ctx.bindAttribLocation(p, 1, 'aCol'); ctx.bindAttribLocation(p, 2, 'aNrm'); ctx.bindAttribLocation(p, 3, 'aUV');
+    ctx.bindAttribLocation(p, 0, 'aPos'); ctx.bindAttribLocation(p, 1, 'aCol'); ctx.bindAttribLocation(p, 2, 'aNrm'); ctx.bindAttribLocation(p, 3, 'aUV'); ctx.bindAttribLocation(p, 4, 'aAlpha');
     ctx.linkProgram(p);
     if (!ctx.getProgramParameter(p, ctx.LINK_STATUS)) throw new Error(ctx.getProgramInfoLog(p) || 'link error');
     prog = p;
     vao = ctx.createVertexArray();
-    posBuf = ctx.createBuffer(); colBuf = ctx.createBuffer(); nrmBuf = ctx.createBuffer(); idxBuf = ctx.createBuffer(); uvBuf = ctx.createBuffer();
+    posBuf = ctx.createBuffer(); colBuf = ctx.createBuffer(); nrmBuf = ctx.createBuffer(); idxBuf = ctx.createBuffer(); uvBuf = ctx.createBuffer(); alphaBuf = ctx.createBuffer();
     ctx.bindVertexArray(vao);
     ctx.bindBuffer(ctx.ARRAY_BUFFER, posBuf); ctx.enableVertexAttribArray(0); ctx.vertexAttribPointer(0, 3, ctx.FLOAT, false, 0, 0);
     ctx.bindBuffer(ctx.ARRAY_BUFFER, colBuf); ctx.enableVertexAttribArray(1); ctx.vertexAttribPointer(1, 3, ctx.FLOAT, false, 0, 0);
     ctx.bindBuffer(ctx.ARRAY_BUFFER, nrmBuf); ctx.enableVertexAttribArray(2); ctx.vertexAttribPointer(2, 3, ctx.FLOAT, false, 0, 0);
     ctx.bindBuffer(ctx.ARRAY_BUFFER, uvBuf); ctx.enableVertexAttribArray(3); ctx.vertexAttribPointer(3, 2, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, alphaBuf); ctx.enableVertexAttribArray(4); ctx.vertexAttribPointer(4, 1, ctx.FLOAT, false, 0, 0);
     ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, idxBuf);
     ctx.bindVertexArray(null);
     ctx.enable(ctx.DEPTH_TEST);
     ctx.disable(ctx.CULL_FACE);
+    ctx.enable(ctx.BLEND); ctx.blendFunc(ctx.SRC_ALPHA, ctx.ONE_MINUS_SRC_ALPHA);
     resizeGl();
     if (glwrap.value && typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => resizeGl()); ro.observe(glwrap.value);
@@ -521,6 +538,7 @@ function buildMesh() {
   const col = new Float32Array(quads * 4 * 3);
   const nrm = new Float32Array(quads * 4 * 3);
   const uvs = new Float32Array(quads * 4 * 2);
+  const alphas = new Float32Array(quads * 4);
   const idx = new Uint32Array(quads * 6);
   const useTex = !!(texAtlas && glTexVal);
   let v = 0, k = 0;
@@ -534,6 +552,7 @@ function buildMesh() {
     const r = ((c >> 16) & 255) / 255, g = ((c >> 8) & 255) / 255, b = (c & 255) / 255;
     const tint = texTint[p] ?? 0xFFFFFF;
     const tr = ((tint >> 16) & 255) / 255, tg = ((tint >> 8) & 255) / 255, tb = (tint & 255) / 255;
+    const palA = paletteAlpha[p] ?? 1;
     for (const bx of boxes) {
       const bx0 = bx[0], by0 = bx[1], bz0 = bx[2], bx1 = bx[3], by1 = bx[4], bz1 = bx[5];
       const dx = bx1 - bx0, dy = by1 - by0, dz = bz1 - bz0;
@@ -550,6 +569,7 @@ function buildMesh() {
           if (useTex) { col[v * 3] = tr * shade; col[v * 3 + 1] = tg * shade; col[v * 3 + 2] = tb * shade; }
           else { col[v * 3] = r * shade; col[v * 3 + 1] = g * shade; col[v * 3 + 2] = b * shade; }
           nrm[v * 3] = nx; nrm[v * 3 + 1] = ny; nrm[v * 3 + 2] = nz;
+          alphas[v] = palA;
           let fu = 0, fv = 0;
           if (useTex) {
             if (f === 0 || f === 1) { fu = co[0]; fv = co[2]; }
@@ -571,6 +591,7 @@ function buildMesh() {
   ctx.bindBuffer(ctx.ARRAY_BUFFER, colBuf); ctx.bufferData(ctx.ARRAY_BUFFER, col, ctx.STATIC_DRAW);
   ctx.bindBuffer(ctx.ARRAY_BUFFER, nrmBuf); ctx.bufferData(ctx.ARRAY_BUFFER, nrm, ctx.STATIC_DRAW);
   ctx.bindBuffer(ctx.ARRAY_BUFFER, uvBuf); ctx.bufferData(ctx.ARRAY_BUFFER, uvs, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, alphaBuf); ctx.bufferData(ctx.ARRAY_BUFFER, alphas, ctx.STATIC_DRAW);
   ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, idxBuf); ctx.bufferData(ctx.ELEMENT_ARRAY_BUFFER, idx, ctx.STATIC_DRAW);
   ctx.bindVertexArray(null);
   indexCount = idx.length;

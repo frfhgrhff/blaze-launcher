@@ -91,6 +91,14 @@
   - 登录码复制失败时回退到 `execCommand`（之前误发一个后端不存在的 `clipboard` action）；等待复制完成再提示；
   - 安装事件：重新进入安装页时通过 `install.started` 恢复安装中状态；导入版本失败时给出提示；
   - 实例卡片「当前」标记在设为当前后同步更新；`Modal` 的 Esc 监听去重；文案与现状对齐。
+### 5.2.1
+
+- **区块编辑新增「分析选区」（真实存档 NBT · 只读）**：选中若干区块后点「分析矿石与战利品」，后端 `chunk.areaAnalyze` 读取真实区块的 `block_states` 调色板与压缩位数据，统计各类**矿石方块数量**（`*_ore`、远古残骸等，含深层变种）、**容器**（箱子 / 桶 / 漏斗 / 熔炉 / 发射器 / 投掷器 / 烟熏炉 / 酿造台 / 潜影盒 / 试炼刷怪笼 / 宝库等）的坐标、`LootTable`（如 `chests/simple_dungeon`）与容器内 `Items`，并统计实体 / 方块实体数量。纯只读、不修改存档；一次最多 4096 个区块。**实测**（只读导入真实存档「新的世界」，未写入）：(-13…-7, -33…-29) 共 35 个区块读到 10,114 个矿石（coal_ore 2445、copper_ore 2152、iron_ore 1382、deepslate_redstone_ore 960、deepslate_diamond_ore 690…），1 个容器 `chest @(-176,-26,-483)` 带 `chests/simple_dungeon` 战利品表，2 个方块实体。这是真实方块级数据；种子地图的纯种子右键框选仍不做矿石 / 战利品估算（没有读取存档上下文）。
+- **皮肤：像素编辑器迁移到新版**（旧版 `SkinEditorDialog` 的对应）：在皮肤预览下方点「像素编辑…」打开 64×64 像素画布（棋盘格透明底），左键涂色 / 橡皮擦除、右键吸管取色、20 个调色板色块 + 自定义颜色、最多 30 步撤销、清空／从原皮肤重置；「保存为新皮肤」把画布导出 PNG 经 `skin.saveEdited` 写入皮肤目录并加入列表（不覆盖同名旧皮肤，自动生成「名字 (1)」），随后可直接设为当前皮肤或生成资源包。Alex 细臂（3px）预览仍未做。
+- **投影：透明液体 / 玻璃真正使用混合渲染**。渲染器为每个调色板条目算透明度（水 / 气泡柱 0.74、岩浆 0.90、冰 0.78、粘液 / 蜂蜜块 0.80、玻璃 / 染色玻璃 / 玻璃板 0.60、下界 / 末地传送门 0.55，其余 1.0），顶点着色器新增 `aAlpha` 属性，片元输出 `vec4(c, vAlpha)`，WebGL 开启 `BLEND`（SRC_ALPHA / ONE_MINUS_SRC_ALPHA）；配合上一版的液面高度（源 14/16 高、每级下降 1/8、下落 ≥8 满高）玻璃窗可以透视、水 / 岩浆不再是实心不透明方块。仍不做透明面从远到近排序（极端重叠可能略有瑕疵）。
+- **首页游戏日历可点选某一天**：选中格高亮描边，卡片底部显示该天真实 `PlayLog.Sessions` 各实例游玩分钟明细（如「12 月 20 日：QC-Remap-Test 2 分钟」）；没有记录显示「这天没有游玩记录」。
+- **参考源码补齐**：`_research/launchers/PCL-Living-Fork` 通过 GitHub API 选择性下载了 214 个核心源码文件（`PCLLF.WorldPreview.Core` 全部 30 个：Anvil 读档、ChunkDecoder、Seed/CubiomesBridge、VoxelEngine、Worker/WorldGenRuntime；`PCLLF.WorldPreview.Wpf` 10、`SchematicKit` 20、`PCLLF.Agent.Core` 23、部分 `PCLLF.WPF.Core`、`docs` 55、`licenses` 40）；因 GitHub 连接被重置 / 免认证限流，没有拉全 `modern/classic/PCLCS/presentation` 全量树（说明已写入该目录 README）。关键结论：PCL-LF 的方块级 3D 来自「cubiomes 生成近似地形」+「可选的嵌入式真实世界生成 worker（需客户端 / Java 资源）」两层，`SchematicKit` 用官方方块模型 / 贴图集做体素预览——这也是后续要继续追平方块级 3D 的方向。
+- 修正 5.2.0 说明中「透明液体仍按不透明方式绘制」：5.2.1 起已改为 alpha 混合（见上）。
 ### 5.2.0
 
 **界面重排（纯图标侧栏 · 独立账号 / 新闻页 · 新首页）· 种子地图 / 投影 · 皮肤 3D · 官方登录开箱进入设备码 · Breez Agent 无模型可用**

@@ -49,8 +49,8 @@
 
       <div class="section-title" style="margin-top: 16px"><Icon name="cpu" :size="15" /> 加载器</div>
       <div class="row wrap" style="margin-top: 8px">
-        <button v-for="l in loaders" :key="l.key" class="loader-chip" :class="{ on: loader === l.key }" @click="loader = l.key">
-          {{ l.label }}
+        <button v-for="l in loaders" :key="l.key" class="loader-chip" :class="{ on: loader === l.key }" :title="l.label" @click="loader = l.key">
+          <img :src="loaderImg(l.key)" class="loader-ico" alt="" draggable="false" /> {{ l.label }}
         </button>
       </div>
 
@@ -119,6 +119,7 @@ const loaders = [
   { key: 'neoforge', label: 'NeoForge' },
 ];
 function loaderLabel(k: string) { return loaders.find((l) => l.key === k)?.label || k; }
+function loaderImg(k: string) { return k === 'vanilla' ? '/legacy-icons/icons/ver-vanilla.png' : '/legacy-icons/icons/' + k + '.png'; }
 
 const filteredVersions = computed(() => {
   const all = catalog.value?.versions || [];
@@ -226,7 +227,7 @@ onUnmounted(() => { offLog?.(); offDone?.(); offStarted?.(); });
 .ver-row.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--accent-text); }
 .ver-id { font-size: 12.5px; font-weight: 500; }
 .ver-row .chip { height: 20px; font-size: 10.5px; padding: 0 6px; }
-.loader-chip { height: 34px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: all var(--dur) var(--ease); }
+.loader-ico { width: 16px; height: 16px; object-fit: contain; vertical-align: -3px; margin-right: 3px; image-rendering: auto; }\n.loader-chip { height: 34px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: all var(--dur) var(--ease); }
 .loader-chip:hover { background: var(--surface-3); }
 .loader-chip:active { transform: scale(0.97); }
 .loader-chip.on { background: var(--accent); border-color: transparent; color: var(--text-invert); }

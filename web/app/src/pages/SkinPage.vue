@@ -24,6 +24,26 @@
           <button class="btn sm ghost" :class="{ soft: showRaw }" @click="showRaw = !showRaw"><Icon name="image" :size="12" /> 原始贴图</button>
         </div>
         <div v-if="showRaw && previewUrl" class="raw-box"><img :src="previewUrl" class="raw-img" alt="皮肤原始贴图" /></div>
+        <div class="row" style="gap: 8px; margin-top: 8px">
+          <button class="btn sm" :class="{ soft: editorOpen }" :disabled="!previewUrl" @click="toggleEditor"><Icon name="palette" :size="13" /> {{ editorOpen ? '收起像素编辑' : '像素编辑…' }}</button>
+          <span class="tiny muted">64×64 像素画布 · 改完保存为新皮肤</span>
+        </div>
+        <div v-if="editorOpen && previewUrl" class="pixel-editor">
+          <div class="row wrap edit-tools">
+            <input type="color" class="color-input" v-model="paintColor" title="画笔颜色" />
+            <button v-for="c in paletteColors" :key="c" class="color-swatch" :style="{ background: c }" :class="{ on: paintColor.toLowerCase() === c }" :title="c" @click="paintColor = c; eraser = false"></button>
+            <button class="btn sm ghost" :class="{ soft: eraser }" title="橡皮擦：把像素擦成透明" @click="eraser = !eraser"><Icon name="x" :size="12" /> 橡皮</button>
+            <button class="btn sm ghost" :disabled="!undoStack.length" @click="undoPixel"><Icon name="undo" :size="12" /> 撤销</button>
+          </div>
+          <div class="edit-canvas-wrap">
+            <canvas ref="editCanvas" width="64" height="64" class="edit-canvas" @pointerdown="onEditDown" @pointermove="onEditMove" @pointerup="onEditUp" @pointerleave="onEditUp" @contextmenu.prevent></canvas>
+          </div>
+          <div class="tiny muted" style="margin: 6px 0; line-height: 1.65">左键涂色 / 擦除 · 右键吸管取色 · 默认透明像素显示为棋盘格。保存会生成新的 PNG 条目，不覆盖已有皮肤。</div>
+          <div class="row" style="gap: 6px">
+            <input v-model="editName" class="input grow" maxlength="40" placeholder="新皮肤名字" style="height: 30px; font-size: 12px" />
+            <button class="btn sm primary" :disabled="editSaving" @click="saveEdited"><Icon name="check" :size="12" /> {{ editSaving ? '保存中…' : '保存为新皮肤' }}</button>
+          </div>
+        </div>
         <div style="margin-top: 10px">
           <div class="skin-name">{{ previewLabel || '—' }}</div>
           <div class="tiny muted" style="margin-top: 2px">{{ previewOrigin }}</div>
@@ -81,6 +101,15 @@ const lookupBusy = ref(false);
 const lookupInfo = ref('');
 const busyApply = ref(false);
 const busyPack = ref(false);
+const editorOpen = ref(false);
+const editCanvas = ref<HTMLCanvasElement | null>(null);
+const paintColor = ref('#3b82f6');
+const eraser = ref(false);
+const paletteColors = ['#1a1a1a', '#4b4b4b', '#8b8b8b', '#d9d9d9', '#ffffff', '#7a3b2e', '#b06a3b', '#e0b088', '#f2d2b6', '#3d5a80', '#2f6690', '#3a7ca5', '#2e7d32', '#4caf50', '#c62828', '#e53935', '#f9a825', '#ffd54f', '#6a1b9a', '#9c27b0'];
+const undoStack = ref<ImageData[]>([]);
+const editName = ref('');
+const editSaving = ref(false);
+let painting = false, lastPx = -1, lastPy = -1;
 
 // ================= 可旋转的 3D 角色皮肤预览（Canvas 2D 软件光栅；真实 64×64 皮肤 UV） =================
 let skinImg: HTMLImageElement | null = null;
@@ -246,6 +275,7 @@ async function select(i: number) {
     if (res?.ok) {
       previewUrl.value = res.dataUrl || ''; previewLabel.value = res.label || ''; previewOrigin.value = res.originText || '';
       await nextTick(); if (previewUrl.value) loadSkinImage(previewUrl.value);
+      if (editorOpen.value) { await nextTick(); initEditor(); }
     }
   } catch { /* ignore */ }
 }
@@ -306,6 +336,91 @@ async function createPack() {
   finally { busyPack.value = false; }
 }
 
+// ================= 皮肤像素编辑器（旧版 SkinEditorDialog 的新版实现）=================
+function editCtx(): CanvasRenderingContext2D | null { return editCanvas.value?.getContext('2d') ?? null; }
+function canvasPx(e: PointerEvent): [number, number] {
+  const c = editCanvas.value!; const r = c.getBoundingClientRect();
+  return [Math.max(0, Math.min(63, Math.floor((e.clientX - r.left) / r.width * 64))), Math.max(0, Math.min(63, Math.floor((e.clientY - r.top) / r.height * 64)))];
+}
+function toggleEditor() {
+  editorOpen.value = !editorOpen.value;
+  if (editorOpen.value) { editName.value = (previewLabel.value || '我的皮肤') + '-改'; nextTick(initEditor); }
+}
+function initEditor() {
+  const ctx = editCtx(); if (!ctx) return;
+  ctx.clearRect(0, 0, 64, 64); undoStack.value = [];
+  if (skinImg && skinReady) {
+    const h = Math.min(64, skinImg.height || 64);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(skinImg, 0, 0, 64, h, 0, 0, 64, h);
+  }
+}
+function pushUndo() {
+  const ctx = editCtx(); if (!ctx) return;
+  undoStack.value.push(ctx.getImageData(0, 0, 64, 64));
+  if (undoStack.value.length > 30) undoStack.value.shift();
+}
+function undoPixel() {
+  const ctx = editCtx(); const snap = undoStack.value.pop(); if (ctx && snap) ctx.putImageData(snap, 0, 0);
+}
+function pickColorAt(x: number, y: number) {
+  const ctx = editCtx(); if (!ctx) return;
+  const d = ctx.getImageData(x, y, 1, 1).data;
+  if (d[3] === 0) { toast('这个像素是透明的（不能取色）', 'info', 1500); return; }
+  paintColor.value = '#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('');
+  eraser.value = false;
+}
+function drawPx(x: number, y: number, erase: boolean) {
+  const ctx = editCtx(); if (!ctx) return;
+  if (erase) ctx.clearRect(x, y, 1, 1);
+  else { ctx.fillStyle = paintColor.value; ctx.fillRect(x, y, 1, 1); }
+}
+function onEditDown(e: PointerEvent) {
+  const c = editCanvas.value; if (!c || !editCtx()) return;
+  const [x, y] = canvasPx(e);
+  if (e.button === 2) { pickColorAt(x, y); return; }
+  if (e.button !== 0) return;
+  e.preventDefault(); pushUndo();
+  painting = true; lastPx = x; lastPy = y;
+  drawPx(x, y, eraser.value);
+  try { c.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+}
+function onEditMove(e: PointerEvent) {
+  if (!painting) return;
+  const [x, y] = canvasPx(e);
+  let x0 = lastPx, y0 = lastPy;
+  if (x === x0 && y === y0) return;
+  const dx = Math.abs(x - x0), dy = Math.abs(y - y0), sx = x0 < x ? 1 : -1, sy = y0 < y ? 1 : -1;
+  let err = dx - dy;
+  // Bresenham 连线，快速拖动也不会出现断点
+  for (let guard = 0; guard < 200; guard++) {
+    drawPx(x0, y0, eraser.value);
+    if (x0 === x && y0 === y) break;
+    const e2 = 2 * err;
+    if (e2 > -dy) { err -= dy; x0 += sx; }
+    if (e2 < dx) { err += dx; y0 += sy; }
+  }
+  lastPx = x; lastPy = y;
+}
+function onEditUp(e?: PointerEvent) {
+  painting = false;
+  try { if (e && editCanvas.value?.hasPointerCapture(e.pointerId)) editCanvas.value.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+}
+async function saveEdited() {
+  const c = editCanvas.value; if (!c || editSaving.value) return;
+  editSaving.value = true;
+  try {
+    const dataUrl = c.toDataURL('image/png');
+    const res = await invoke<any>('skin.saveEdited', { name: editName.value || '我的皮肤', dataUrl }, 60000);
+    if (!res?.ok) { toast(res?.error || '保存失败', 'error', 6000); return; }
+    apply(res.list);
+    const idx = entries.value.findIndex((e: any) => e.label === res.label);
+    if (idx >= 0) await select(idx);
+    toast(res.message || '已保存新皮肤', 'ok', 4000);
+  } catch (e: any) { toast(e.message, 'error'); }
+  finally { editSaving.value = false; }
+}
+
 onMounted(() => {
   reload();
   window.addEventListener('pointermove', onMove);
@@ -338,4 +453,9 @@ onUnmounted(() => {
 .entry.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .entry-ico { width: 34px; height: 34px; border-radius: 10px; background: var(--surface-3); color: var(--text-2); display: flex; align-items: center; justify-content: center; flex: none; }
 @media (max-width: 1000px) { .skin-grid { flex-direction: column; } .preview-card { width: 100%; } .entries { width: 100%; } }
-</style>
+.pixel-editor { margin-top: 8px; padding: 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); }
+.edit-tools { gap: 5px; align-items: center; margin-bottom: 8px; }
+.color-swatch { width: 18px; height: 18px; border-radius: 5px; border: 1px solid rgba(0,0,0,.18); cursor: pointer; padding: 0; }
+.color-swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.edit-canvas-wrap { display: flex; justify-content: center; padding: 6px; border-radius: 10px; background: repeating-conic-gradient(#d8dde3 0% 25%, #f0f3f6 0% 50%) 50% / 16px 16px; }
+.edit-canvas { width: 256px; height: 256px; image-rendering: pixelated; cursor: crosshair; touch-action: none; border: 1px solid var(--border); background: transparent; }</style>

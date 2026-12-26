@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Quartzcraft.Core;
 using Quartzcraft.Services;
 using Quartzcraft.Services.Skin;
 
@@ -77,5 +78,40 @@ public sealed partial class WebBridge
             return new { ok = true, path, instance = instance.Name, message = $"已生成离线皮肤资源包：{Path.GetFileName(path)}，写入实例「{instance.DisplayName ?? instance.Name}」的 resourcepacks，进游戏到「选项 → 资源包」启用即可。" };
         }
         catch (Exception ex) { return new { ok = false, error = "生成失败：" + ex.Message }; }
+    }
+
+    /// <summary>新版皮肤像素编辑器保存：把 canvas 导出的 PNG dataURL 写入皮肤目录并加入列表（不覆盖同名旧皮肤）。</summary>
+    private object SkinSaveEdited(JsonElement p)
+    {
+        try
+        {
+            var name = Str(p, "name").Trim();
+            if (name.Length == 0) name = "我的皮肤";
+            var bad = Path.GetInvalidFileNameChars();
+            var stem = new string(name.Select(ch => bad.Contains(ch) || ch is '\\' or '/' or ':' or '*' or '?' or '"' or '<' or '>' or '|' ? '_' : ch).ToArray()).Trim();
+            if (stem.Length == 0) stem = "我的皮肤";
+            if (stem.Length > 40) stem = stem[..40];
+            var data = Str(p, "dataUrl");
+            var comma = data.IndexOf(',');
+            if (comma < 0 || !data.StartsWith("data:image/png", StringComparison.OrdinalIgnoreCase)) return new { ok = false, error = "图片数据无效" };
+            byte[] bytes;
+            try { bytes = Convert.FromBase64String(data[(comma + 1)..]); }
+            catch { return new { ok = false, error = "图片数据解码失败" }; }
+            if (bytes.Length < 8 || bytes.Length > 2 * 1024 * 1024) return new { ok = false, error = "皮肤 PNG 大小异常" };
+
+            Directory.CreateDirectory(Paths.SkinsDir);
+            var dest = Path.Combine(Paths.SkinsDir, stem + ".png");
+            var n = 1;
+            while (File.Exists(dest)) dest = Path.Combine(Paths.SkinsDir, $"{stem} ({n++}).png");
+            File.WriteAllBytes(dest, bytes);
+            var entry = _app.Skins.Import(dest);
+            if (entry is null)
+            {
+                try { File.Delete(dest); } catch { }
+                return new { ok = false, error = "保存的图像不是合法的皮肤（需要 64×64 或 64×32 PNG）" };
+            }
+            return new { ok = true, list = SkinList(), label = entry.Label, message = $"已保存像素编辑并加入皮肤列表：{entry.Label}" };
+        }
+        catch (Exception ex) { return new { ok = false, error = "保存失败：" + ex.Message }; }
     }
 }
