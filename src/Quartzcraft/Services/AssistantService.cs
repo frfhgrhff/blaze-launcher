@@ -14,7 +14,7 @@ using Quartzcraft.Models;
 namespace Quartzcraft.Services;
 
 /// <summary>
-/// Breeze 助手的在线大模型接入。统一走 OpenAI 兼容的 /chat/completions，
+/// Breez Agent的在线大模型接入。统一走 OpenAI 兼容的 /chat/completions，
 /// 内置几家免费 / 本地服务，也允许自定义 BaseUrl。
 /// </summary>
 public sealed class AssistantService
@@ -244,10 +244,10 @@ public sealed class AssistantService
         {
             var who = code == "FREE_LIMIT" || status == 402 ? "Pollinations 的免费额度" : "接口的调用频率限制";
             return $"{who}暂时用完了（HTTP {status}）：匿名使用每 45 秒只能发 1 条，{wait}过一会儿再发一次即可。" +
-                   "想不限速、更稳定的话：到 enter.pollinations.ai 申请一个 API Key 填到「设置 → Breeze 助手 → API Key」里，或换用其它提供方（LLM7 免费无需 Key / OpenRouter 免费模型 / 本地 Ollama 等）。";
+                   "想不限速、更稳定的话：到 enter.pollinations.ai 申请一个 API Key 填到「设置 → Breez Agent → API Key」里，或换用其它提供方（LLM7 免费无需 Key / OpenRouter 免费模型 / 本地 Ollama 等）。";
         }
         if (status == 400 && message?.Contains("model", StringComparison.OrdinalIgnoreCase) == true)
-            return $"模型名无效（HTTP 400）：{Trim(message, 200)}。请到「设置 → Breeze 助手 → 模型」把模型名改成提供方当前支持的（Pollinations 可填 openai-fast），或留空使用默认模型。";
+            return $"模型名无效（HTTP 400）：{Trim(message, 200)}。请到「设置 → Breez Agent → 模型」把模型名改成提供方当前支持的（Pollinations 可填 openai-fast），或留空使用默认模型。";
         if (status is 401 or 403)
         {
             var kind = status == 401 ? "API Key 无效或没有填写（HTTP 401）" : "没有权限（HTTP 403：Key 无效、已过期，或该模型需要更高权限）";

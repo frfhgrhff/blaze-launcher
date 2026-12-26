@@ -58,7 +58,7 @@ const tools: { key: PageKey; title: string; desc: string; icon: string }[] = [
   { key: 'server', title: '服务器', desc: '新建本地服务端（原版 / Paper / Fabric / Forge…），启动 / 停止、控制台指令', icon: 'server' },
   { key: 'bot', title: '假人 BOT', desc: '通过 RCON + Carpet 的 /player 指令生成与控制假人', icon: 'users' },
   { key: 'editor', title: '文件编辑器', desc: '编辑实例目录里的配置文件与文本文件（options.txt、config 等），直接保存', icon: 'terminal' },
-  { key: 'assistant', title: 'Breeze 助手', desc: '启动器内置对话助手（需要可用的模型提供方 / API Key，在「设置 → Breeze 助手」里配置）', icon: 'sparkles' },
+  { key: 'assistant', title: 'Breez Agent', desc: '启动器内置对话助手（需要可用的模型提供方 / API Key，在「设置 → Breez Agent」里配置）', icon: 'sparkles' },
 ];
 
 // 回退入口：通过 app.openLegacy 用旧的 Avalonia 界面打开首页（旧页面全部原样保留）

@@ -2,7 +2,7 @@
   <div class="page assistant">
     <div class="head">
       <div>
-        <div class="page-title">Breeze 助手</div>
+        <div class="page-title">Breez Agent</div>
         <div class="page-sub">启动器内置的助手：能直接执行本地动作（装版本 / 装模组 / 补前置 / 启动游戏 / 检查 Java…），也能用大模型对话</div>
       </div>
       <div class="row" style="gap: 8px; align-items: center">
@@ -15,7 +15,7 @@
       <Icon name="info" :size="16" />
       <div class="grow">
         <div style="font-weight: 600; font-size: 13px">本地指令模式：不联网、不调用大模型</div>
-        <div class="tiny muted" style="margin-top: 4px; line-height: 1.7">直接说「装个 sodium」「补 Fabric API」「装个 1.21.4 fabric」「启动游戏」「检查 Java」「该分多少内存」「清理缓存」即可真实执行。想闲聊请到「设置 → Breeze 助手」换一个模型提供方。</div>
+        <div class="tiny muted" style="margin-top: 4px; line-height: 1.7">直接说「装个 sodium」「补 Fabric API」「装个 1.21.4 fabric」「启动游戏」「检查 Java」「该分多少内存」「清理缓存」即可真实执行。想闲聊请到「设置 → Breez Agent」换一个模型提供方。</div>
       </div>
       <button class="btn" @click="navigate('settings')"><Icon name="settings" :size="14" /> 去设置</button>
     </div>
@@ -52,7 +52,7 @@
         <textarea ref="input" v-model="draft" class="input composer-input" rows="2" :disabled="busy" placeholder="输入问题，Enter 发送，Shift+Enter 换行" @keydown="onKey"></textarea>
         <button class="btn primary" :disabled="busy || !draft.trim()" @click="send"><Icon name="arrowRight" :size="15" /> 发送</button>
       </div>
-      <div class="tiny muted" style="margin-top: 6px">对话记录保存在数据目录的 assistant/sessions.json（与旧界面的 Breeze 助手共用同一份会话）。本地动作会真实修改实例 / 设置等启动器数据；AI 生成的回答请自行核实重要内容。</div>
+      <div class="tiny muted" style="margin-top: 6px">对话记录保存在数据目录的 assistant/sessions.json（与旧界面的 Breez Agent共用同一份会话）。本地动作会真实修改实例 / 设置等启动器数据；AI 生成的回答请自行核实重要内容。</div>
     </div>
   </div>
 </template>

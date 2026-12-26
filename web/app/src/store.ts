@@ -4,7 +4,8 @@ import { invoke } from './bridge';
 export type PageKey =
   | 'home' | 'instances' | 'install' | 'download' | 'tasks'
   | 'seedmap' | 'chunk' | 'projection' | 'settings' | 'more'
-  | 'skin' | 'link' | 'bedrock' | 'netease' | 'server' | 'bot' | 'editor' | 'assistant';
+  | 'skin' | 'link' | 'bedrock' | 'netease' | 'server' | 'bot' | 'editor' | 'assistant'
+  | 'accounts' | 'news';
 
 export interface ToastItem { id: number; text: string; kind: 'info' | 'ok' | 'warn' | 'error'; }
 
@@ -22,6 +23,8 @@ export const state = reactive({
   tasks: { tasks: [] as any[], overall: 0, overallSpeed: 0, hasActive: false },
   running: false,
   runningInstance: null as string | null,
+  /** 拖入窗口的投影文件：导航到投影页后由 ProjectionPage 取走并清除 */
+  pendingProjection: null as { path?: string; name?: string; base64?: string } | null,
 });
 
 let toastSeq = 0;

@@ -1,5 +1,12 @@
 <template>
   <div class="page netease">
+    <div class="card nebanner">
+      <div class="section-title"><Icon name="info" :size="15" /> 关于连接网易中国版服务器（可行性说明）</div>
+      <div class="tiny muted" style="line-height: 1.8; margin-top: 6px">
+        本页只做「书签」：保存网易服务器地址，并用标准 Java 版参数 <span class="mono">--server</span> 尝试连接。网易中国版服务器使用网易自己的账号认证与协议，普通正版 / 离线账号直连会被拒绝；要进入通常需要修改客户端、注入或绕过其登录校验（俗称“脱壳 / 过检”），这属于逆向绕过第三方服务认证，违反网易用户协议、且随版本更新极易失效，本项目不做也不建议。可行的做法是使用网易官方启动器进入网易服务器，或连接普通的 Java 版服务器（服务器 / 联机页）。基岩版书签只会打开已安装的 Minecraft 基岩版，不会自动进入该服务器。
+      </div>
+    </div>
+
     <div class="head">
       <div>
         <div class="page-title">网易服务器</div>
@@ -109,4 +116,5 @@ onMounted(async () => {
 .srv { display: flex; align-items: center; gap: 12px; padding: 12px 14px; flex-wrap: wrap; }
 .srv-ico { width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none; }
 .srv-name { font-size: 13.5px; font-weight: 600; }
+.nebanner { padding: 12px 16px; margin-bottom: 14px; border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); background: color-mix(in srgb, var(--warn) 6%, var(--surface)); }
 </style>

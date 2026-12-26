@@ -599,6 +599,7 @@ public sealed partial class WebBridge
                     "minecraft:grass_block", "minecraft:dirt", "minecraft:stone", "minecraft:sand", "minecraft:water", "minecraft:snow_block",
                     "minecraft:gravel", "minecraft:sandstone", "minecraft:oak_leaves", "minecraft:ice", "minecraft:terracotta", "minecraft:mycelium",
                     "minecraft:podzol", "minecraft:mud", "minecraft:moss_block", "minecraft:deepslate",
+                    "minecraft:gold_block", "minecraft:command_block", "minecraft:ancient_debris", "minecraft:diamond_block",
                 };
                 string? jar = null;
                 try { jar = BlockTextures.FindClientJar(_app.Settings.GameDirs, inst?.VersionId); } catch { }

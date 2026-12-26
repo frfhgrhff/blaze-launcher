@@ -28,7 +28,7 @@
       <div v-else-if="filtered.length" class="grid">
         <div v-for="i in filtered" :key="i.name" class="card inst-card" :class="{ selected: i.selected }" @click="open(i.name)">
           <div class="inst-top">
-            <div class="inst-icon"><Icon name="cube" :size="22" /></div>
+            <div class="inst-icon"><img :src="loaderIcon(i)" alt="" draggable="false" /></div>
             <div class="grow">
               <div class="inst-name ellipsis">{{ i.displayName || i.name }}</div>
               <div class="tiny muted ellipsis">{{ i.versionId }}<template v-if="i.loaders?.length"> · {{ i.loaders.join(' / ') }}</template></div>
@@ -60,7 +60,7 @@
     <template v-else>
       <div class="detail-head">
         <button class="icon-btn" title="返回" @click="back"><Icon name="arrowLeft" :size="18" /></button>
-        <div class="inst-icon big"><Icon name="cube" :size="24" /></div>
+        <div class="inst-icon big"><img :src="loaderIcon(detail || { loaders: detail?.loaders, versionId: detail?.versionId })" alt="" draggable="false" /></div>
         <div class="grow">
           <div class="page-title ellipsis" style="font-size: 19px">{{ detail?.displayName || currentName }}</div>
           <div class="row wrap" style="margin-top: 4px; gap: 6px">
@@ -131,6 +131,24 @@
           <div v-else class="empty card">
             <div class="empty-title">这个实例还没有存档</div>
             <div class="tiny">进入游戏创建一个世界后，会出现在这里。</div>
+          </div>
+        </template>
+
+        <!-- 原理图（投影） -->
+        <template v-else-if="tab === 'schematics'">
+          <div v-if="detail.schematics?.length" class="list">
+            <div v-for="s in detail.schematics" :key="s.file" class="card list-row">
+              <div class="tile-icon"><Icon name="cube" :size="17" /></div>
+              <div class="grow">
+                <div class="list-title ellipsis">{{ s.file }}</div>
+                <div class="tiny muted">{{ fmtBytes(s.size) }} · {{ fmtTime(s.modified) }}</div>
+              </div>
+              <button class="btn sm primary" @click="openSchematic(s)"><Icon name="cube" :size="13" /> 在 3D 中打开</button>
+            </div>
+          </div>
+          <div v-else class="empty card">
+            <div class="empty-title">这个实例还没有原理图 / 投影</div>
+            <div class="tiny">把 .litematic / .schem / .schematic / .nbt 放进实例的 <span class="mono">schematics</span> 文件夹，或直接拖进启动器窗口预览。</div>
           </div>
         </template>
 
@@ -208,6 +226,17 @@ const detail = ref<any>(null);
 const loadingDetail = ref(false);
 
 const currentName = computed(() => state.detail);
+function loaderIcon(i: any): string {
+  const ls = (i?.loaders || []).map((x: string) => String(x).toLowerCase());
+  const base = '/legacy-icons/icons/';
+  if (ls.some((l: string) => l.includes('neoforge'))) return base + 'neoforge.png';
+  if (ls.some((l: string) => l.includes('fabric') || l.includes('quilt'))) return base + (ls.some((l: string) => l.includes('quilt')) ? 'quilt.png' : 'fabric.png');
+  if (ls.some((l: string) => l.includes('forge'))) return base + 'forge.png';
+  // 原版 / 未知加载器：用旧版自带的等距方块图标（草方块 = 正式版、命令方块 = 快照…）
+  if (/snapshot|pre|rc|beta|alpha/i.test(String(i?.versionId || ''))) return base + 'ver-snapshot.png';
+  return base + 'ver-vanilla.png';
+}
+
 const filtered = computed(() => {
   const k = keyword.value.trim().toLowerCase();
   if (!k) return instances.value;
@@ -222,8 +251,16 @@ const tabs = computed(() => [
   { key: 'overview', label: '概览', icon: 'info' },
   { key: 'worlds', label: '世界', icon: 'globe', count: detail.value?.worlds?.length },
   { key: 'mods', label: '模组', icon: 'package', count: detail.value?.mods?.length },
+  { key: 'schematics', label: '原理图', icon: 'cube', count: detail.value?.schematics?.length },
   { key: 'servers', label: '服务器', icon: 'server', count: (detail.value?.savedServers?.length || 0) + (detail.value?.localServers?.length || 0) },
 ]);
+
+function openSchematic(s: any) {
+  const root = String(detail.value?.contentRoot || '').replace(/[\\/]+$/, '');
+  const sep = root.includes('/') && !root.includes('\\') ? '/' : '\\';
+  state.pendingProjection = { path: root + sep + 'schematics' + sep + s.file, name: s.file };
+  navigate('projection');
+}
 
 async function loadList() {
   loading.value = true;
@@ -300,7 +337,7 @@ onMounted(async () => {
 .inst-card:active { transform: scale(0.995); }
 .inst-card.selected { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .inst-top { display: flex; align-items: center; gap: 10px; }
-.inst-icon { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none; }
+.inst-icon { width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); display: flex; align-items: center; justify-content: center; flex: none; overflow: hidden; }\n.inst-icon img { width: 34px; height: 34px; object-fit: contain; image-rendering: auto; }
 .inst-icon.big { width: 46px; height: 46px; border-radius: 14px; }
 .inst-name { font-size: 14px; font-weight: 600; }
 .inst-meta { display: flex; justify-content: space-between; }

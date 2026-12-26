@@ -258,12 +258,30 @@ let dragging = false, lastMouse = { x: 0, y: 0 };
 let bound = false, ro: ResizeObserver | null = null;
 let blocksCache: Uint16Array | null = null;
 let paletteAir: boolean[] = [];
+let paletteBoxes: number[][][] = [];
+let paletteOpaque: boolean[] = [];
 let projSizeX = 0, projSizeY = 0, projSizeZ = 0;
 let meshSpan = 1;
 
 function shortName(n: string) { return n.replace(/^minecraft:/, '').replace(/_/g, ' '); }
 function argb(c: number) { const u = c >>> 0; return `rgb(${(u >> 16) & 255},${(u >> 8) & 255},${u & 255})`; }
 function isAirName(n: string) { return /(^|:)(air|cave_air|void_air|structure_void)$/.test(n || ''); }
+
+async function loadPendingDrop() {
+  const pending = state.pendingProjection;
+  if (!pending) return;
+  state.pendingProjection = null;
+  if (pending.path) { await loadPath(pending.path); return; }
+  if (!pending.base64) return;
+  projLoading.value = true; projError.value = '';
+  try {
+    const res = await invoke<any>('projection.loadBytes', { name: pending.name || 'dropped.litematic', base64: pending.base64 }, 120000);
+    if (res?.ok) await acceptProjection(res);
+    else projError.value = res?.error || '打开拖入的投影失败';
+  } catch (e: any) { projError.value = e.message; }
+  finally { projLoading.value = false; }
+}
+const onOpenProjection = () => { loadPendingDrop(); };
 
 async function loadPath(path: string) {
   projLoading.value = true; projError.value = '';
@@ -300,6 +318,8 @@ async function acceptProjection(res: any) {
   sliceFrom.value = 0; sliceTo.value = Math.max(0, (res.sizeY || 1) - 1);
   projSizeX = res.sizeX; projSizeY = res.sizeY; projSizeZ = res.sizeZ;
   paletteAir = (res.palette || []).map((n: string) => isAirName(n));
+  paletteBoxes = (res.palette || []).map((n: string) => blockBoxes(n));
+  paletteOpaque = (res.palette || []).map((n: string) => isOpaqueName(n));
   // gzip 解压方块数组（ushort 小端）
   const bin = atob(res.blocks || '');
   const bytes = new Uint8Array(bin.length);
@@ -407,6 +427,68 @@ const FACES: [number, number, number, number[][]][] = [
   [0, 0, -1, [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]]],
 ];
 
+// ===== 不完整方块 / 流体的近似几何（投影预览用；方块实体与实体仍只保留数据、不绘制模型）=====
+const CUBE_BOX: number[][] = [[0, 0, 0, 1, 1, 1]];
+function parseStateName(name: string): { id: string; props: Record<string, string> } {
+  const s = String(name || '').replace(/^minecraft:/, '');
+  const i = s.indexOf('[');
+  if (i < 0) return { id: s, props: {} };
+  const props: Record<string, string> = {};
+  const body = s.slice(i + 1).replace(/\]\s*$/, '');
+  for (const kv of body.split(',')) { const eq = kv.indexOf('='); if (eq > 0) props[kv.slice(0, eq).trim()] = kv.slice(eq + 1).trim(); }
+  return { id: s.slice(0, i), props };
+}
+function isOpaqueName(name: string): boolean {
+  const { id } = parseStateName(name);
+  if (/glass|leaves|water|lava|ice$|slime_block|honey_block|pane$|_door$|_trapdoor$|_fence$|_gate$|_wall$|rail$|torch$|flower|sapling|carpet|pressure_plate|button$|sign$|banner$|_bed$|chest$|barrier$|light$|_air$/.test(id)) return false;
+  const b = blockBoxes(name);
+  return b.length === 1 && b[0].join(',') === '0,0,0,1,1,1';
+}
+/** 返回该方块在 1×1×1 格内的若干长方体 [x0,y0,z0,x1,y1,z1]（0..1）。 */
+function blockBoxes(name: string): number[][] {
+  const { id, props } = parseStateName(name);
+  if (id === 'air' || id === 'cave_air' || id === 'void_air' || id === 'structure_void' || id === 'light' || id === 'barrier') return [];
+  if (/_slab$/.test(id)) {
+    const half = props.type === 'double' || props.type === 'full' ? 'full' : (props.type === 'top' || props.half === 'top' ? 'top' : 'bottom');
+    if (half === 'full') return CUBE_BOX;
+    return [half === 'top' ? [0, 0.5, 0, 1, 1, 1] : [0, 0, 0, 1, 0.5, 1]];
+  }
+  if (/_stairs$/.test(id)) {
+    const top = props.half === 'top';
+    const yb = top ? 0.5 : 0, yt = top ? 1 : 0.5, yu0 = top ? 0 : 0.5, yu1 = top ? 0.5 : 1;
+    const boxes: number[][] = [[0, yb, 0, 1, yt, 1]];
+    const f = props.facing || 'north';
+    if (f === 'north') boxes.push([0, yu0, 0, 1, yu1, 0.5]);
+    else if (f === 'south') boxes.push([0, yu0, 0.5, 1, yu1, 1]);
+    else if (f === 'west') boxes.push([0, yu0, 0, 0.5, yu1, 1]);
+    else boxes.push([0.5, yu0, 0, 1, yu1, 1]);
+    return boxes;
+  }
+  if (/_fence$/.test(id)) return [[0.375, 0, 0.375, 0.625, 1, 0.625]];
+  if (/_wall$/.test(id)) return [[0.3125, 0, 0.3125, 0.6875, 1, 0.6875]];
+  if (/_pane$/.test(id) || id === 'iron_bars') return [[0.4375, 0, 0.4375, 0.5625, 1, 0.5625]];
+  if (/_trapdoor$/.test(id)) return props.open === 'true' ? [[0, 0, 0, 1, 1, 0.1875]] : [[0, 0, 0, 1, 0.1875, 1]];
+  if (/_carpet$/.test(id)) return [[0, 0, 0, 1, 0.0625, 1]];
+  if (id === 'snow') return [[0, 0, 0, 1, Math.min(8, Math.max(1, parseInt(props.layers || '1') || 1)) / 8, 1]];
+  if (/_pressure_plate$/.test(id)) return [[0.0625, 0, 0.0625, 0.9375, 0.0625, 0.9375]];
+  if (/_door$/.test(id) || /_fence_gate$/.test(id)) return [[0.375, 0, 0, 0.625, 1, 0.1875]];
+  if (id === 'water' || id === 'flowing_water' || id === 'bubble_column' || id === 'lava' || id === 'flowing_lava') {
+    const lvl = parseInt(props.level || '0') || 0;
+    const falling = props.falling === 'true' || lvl >= 8;
+    const h = falling ? 1 : (lvl === 0 ? 0.875 : Math.max(0.125, (8 - lvl) / 8));
+    // 含水方块（waterlogged）：只画水体积，若本身是空气类会自动用本分支
+    return [[0, 0, 0, 1, h, 1]];
+  }
+  if (id === 'chest' || id === 'ender_chest' || id === 'trapped_chest') return [[0.0625, 0, 0.0625, 0.9375, 0.875, 0.9375]];
+  if (id === 'farmland' || id === 'dirt_path') return [[0, 0, 0, 1, 0.9375, 1]];
+  if (id === 'enchanting_table' || id === 'end_portal_frame') return [[0, 0, 0, 1, 0.75, 1]];
+  if (id === 'cake') return [[0.0625, 0, 0.0625, 0.9375, 0.5, 0.9375]];
+  if (/_bed$/.test(id)) return [[0, 0, 0, 1, 0.5625, 1]];
+  if (id === 'brewing_stand' || id === 'cauldron' || id === 'hopper' || id === 'anvil' || id === 'chipped_anvil' || id === 'damaged_anvil' || id === 'composter' || id === 'lectern') return [[0.125, 0, 0.125, 0.875, 0.875, 0.875]];
+  if (id === 'torch' || id === 'wall_torch' || id === 'soul_torch' || id === 'redstone_torch' || id === 'redstone_wall_torch') return [[0.4375, 0, 0.4375, 0.5625, 0.625, 0.5625]];
+  if (/_sapling$/.test(id) || /_tulip$/.test(id) || id === 'dandelion' || id === 'poppy' || id === 'blue_orchid' || id === 'allium' || id === 'oxeye_daisy' || id === 'cornflower' || id === 'lily_of_the_valley' || id === 'short_grass' || id === 'grass' || id === 'fern' || id === 'dead_bush' || id === 'sweet_berry_bush') return [[0.3125, 0, 0.3125, 0.6875, 0.8125, 0.6875]];
+  return CUBE_BOX;
+}
 function buildMesh() {
   if (!gl || !prog || !proj.value || !blocksCache) return;
   const blocks = blocksCache, sx = projSizeX, sy = projSizeY, sz = projSizeZ;
@@ -415,21 +497,21 @@ function buildMesh() {
   meshBuilding.value = true;
   const y0 = Math.max(0, Math.min(sy - 1, sliceFrom.value)), y1 = Math.max(y0, Math.min(sy - 1, sliceTo.value));
   const colors = proj.value.colors as number[];
-  // 第一遍数面，第二遍填缓冲，避免巨大 JS 数组扩容
-  const airAt = (x: number, y: number, z: number) => {
-    if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) return true;
-    const p = blocks[(y * sz + z) * sx + x];
-    return paletteAir[p] !== false;
+  // 邻居是否为「不透明整方块」（玻璃 / 树叶 / 水 / 台阶等不参与面剔除，避免把不完整方块的面藏掉）
+  const isOpaque = (x: number, y: number, z: number) => {
+    if (x < 0 || y < y0 || y > y1 || z < 0 || x >= sx || z >= sz) return false;
+    const p = blocks[(y * sz + z) * sx + x] - 1;
+    return p >= 0 && paletteOpaque[p] === true;
   };
   let quads = 0;
   for (let y = y0; y <= y1; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) {
     const idx = (y * sz + z) * sx + x;
-    const p = blocks[idx];
-    if (paletteAir[p] !== false) continue;
-    for (let f = 0; f < 6; f++) {
+    const p = blocks[idx] - 1;
+    if (p < 0 || paletteAir[p] !== false) continue;
+    const boxes = paletteBoxes[p] || CUBE_BOX;
+    for (const bx of boxes) for (let f = 0; f < 6; f++) {
       const [nx, ny, nz] = FACES[f];
-      if (!airAt(x + nx, y + ny, z + nz)) continue;
-      if (ny !== 0) { if (y + ny < y0 || y + ny > y1) { if (!(y + ny === y0 - 1 && y === y0) && !(y + ny === y1 + 1 && y === y1)) continue; } }
+      if (isOpaque(x + nx, y + ny, z + nz)) continue;
       quads++;
     }
   }
@@ -445,38 +527,42 @@ function buildMesh() {
   const ox = sx / 2, oz = sz / 2;
   for (let y = y0; y <= y1; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) {
     const pi = (y * sz + z) * sx + x;
-    const p = blocks[pi];
-    if (paletteAir[p] !== false) continue;
+    const p = blocks[pi] - 1;
+    if (p < 0 || paletteAir[p] !== false) continue;
+    const boxes = paletteBoxes[p] || CUBE_BOX;
     const c = colors[p] >>> 0;
     const r = ((c >> 16) & 255) / 255, g = ((c >> 8) & 255) / 255, b = (c & 255) / 255;
     const tint = texTint[p] ?? 0xFFFFFF;
     const tr = ((tint >> 16) & 255) / 255, tg = ((tint >> 8) & 255) / 255, tb = (tint & 255) / 255;
-    for (let f = 0; f < 6; f++) {
-      const [nx, ny, nz, corners] = FACES[f];
-      if (!airAt(x + nx, y + ny, z + nz)) continue;
-      if (ny !== 0) { if (y + ny < y0 || y + ny > y1) { if (!(y + ny === y0 - 1 && y === y0) && !(y + ny === y1 + 1 && y === y1)) continue; } }
-      const shade = ny === 1 ? 1.0 : ny === -1 ? 0.62 : ny !== 0 ? 0.82 : (nz !== 0 ? 0.76 : 0.88);
-      const slot = f === 0 ? 1 : f === 1 ? 2 : 0;   // 顶 / 底 / 侧面
-      const kTile = p * 3 + slot;
-      const tc = kTile % ATLAS_COLS, trw = Math.floor(kTile / ATLAS_COLS);
-      for (let q = 0; q < 4; q++) {
-        const co = corners[q];
-        pos[v * 3] = x + co[0] - ox; pos[v * 3 + 1] = y + co[1]; pos[v * 3 + 2] = z + co[2] - oz;
-        if (useTex) { col[v * 3] = tr * shade; col[v * 3 + 1] = tg * shade; col[v * 3 + 2] = tb * shade; }
-        else { col[v * 3] = r * shade; col[v * 3 + 1] = g * shade; col[v * 3 + 2] = b * shade; }
-        nrm[v * 3] = nx; nrm[v * 3 + 1] = ny; nrm[v * 3 + 2] = nz;
-        let fu = 0, fv = 0;
-        if (useTex) {
-          if (f === 0 || f === 1) { fu = co[0]; fv = co[2]; }
-          else if (f === 2 || f === 3) { fu = co[2]; fv = 1 - co[1]; }
-          else { fu = co[0]; fv = 1 - co[1]; }
+    for (const bx of boxes) {
+      const bx0 = bx[0], by0 = bx[1], bz0 = bx[2], bx1 = bx[3], by1 = bx[4], bz1 = bx[5];
+      const dx = bx1 - bx0, dy = by1 - by0, dz = bz1 - bz0;
+      for (let f = 0; f < 6; f++) {
+        const [nx, ny, nz, corners] = FACES[f];
+        if (isOpaque(x + nx, y + ny, z + nz)) continue;
+        const shade = ny === 1 ? 1.0 : ny === -1 ? 0.62 : ny !== 0 ? 0.82 : (nz !== 0 ? 0.76 : 0.88);
+        const slot = f === 0 ? 1 : f === 1 ? 2 : 0;   // 顶 / 底 / 侧面
+        const kTile = p * 3 + slot;
+        const tc = kTile % ATLAS_COLS, trw = Math.floor(kTile / ATLAS_COLS);
+        for (let q = 0; q < 4; q++) {
+          const co = corners[q];
+          pos[v * 3] = x + bx0 + co[0] * dx - ox; pos[v * 3 + 1] = y + by0 + co[1] * dy; pos[v * 3 + 2] = z + bz0 + co[2] * dz - oz;
+          if (useTex) { col[v * 3] = tr * shade; col[v * 3 + 1] = tg * shade; col[v * 3 + 2] = tb * shade; }
+          else { col[v * 3] = r * shade; col[v * 3 + 1] = g * shade; col[v * 3 + 2] = b * shade; }
+          nrm[v * 3] = nx; nrm[v * 3 + 1] = ny; nrm[v * 3 + 2] = nz;
+          let fu = 0, fv = 0;
+          if (useTex) {
+            if (f === 0 || f === 1) { fu = co[0]; fv = co[2]; }
+            else if (f === 2 || f === 3) { fu = co[2]; fv = 1 - co[1]; }
+            else { fu = co[0]; fv = 1 - co[1]; }
+          }
+          uvs[v * 2] = (tc + fu) / ATLAS_COLS;
+          uvs[v * 2 + 1] = (trw + fv) / texRows;
+          v++;
         }
-        uvs[v * 2] = (tc + fu) / ATLAS_COLS;
-        uvs[v * 2 + 1] = (trw + fv) / texRows;
-        v++;
+        const base = v - 4;
+        idx[k++] = base; idx[k++] = base + 1; idx[k++] = base + 2; idx[k++] = base; idx[k++] = base + 2; idx[k++] = base + 3;
       }
-      const base = v - 4;
-      idx[k++] = base; idx[k++] = base + 1; idx[k++] = base + 2; idx[k++] = base; idx[k++] = base + 2; idx[k++] = base + 3;
     }
   }
   const ctx = gl;
@@ -492,7 +578,6 @@ function buildMesh() {
   meshBuilding.value = false;
   drawGl();
 }
-
 async function loadTextures() {
   texAtlas = null; texTint = []; texLoaded.value = 0; texMissing.value = 0; texNote.value = ''; glTexVal = null;
   const pv = proj.value; if (!pv) return;
@@ -699,7 +784,9 @@ onMounted(async () => {
     const res = await invoke<any>('instances.list');
     instances.value = res.instances || [];
   } catch { /* ignore */ }
+  window.addEventListener('qc:open-projection', onOpenProjection);
   await Promise.all([load(1), loadFiles()]);
+  if (state.pendingProjection) await loadPendingDrop();
   // 把滚轮挂到预览容器（用捕获阶段，不影响蓝图列表滚动）
   window.addEventListener('wheel', onStageWheel, { passive: false });
 });
@@ -707,6 +794,7 @@ onUnmounted(() => {
   stopLoop();
   ro?.disconnect();
   window.removeEventListener('wheel', onStageWheel);
+  window.removeEventListener('qc:open-projection', onOpenProjection);
   try { if (document.pointerLockElement === glcanvas.value) document.exitPointerLock(); } catch { /* ignore */ }
   try { gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* ignore */ }
 });

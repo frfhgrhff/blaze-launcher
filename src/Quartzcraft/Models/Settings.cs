@@ -108,9 +108,9 @@ public sealed class Settings
     public string PlayerName { get; set; } = "";
     public string? LastRoomCode { get; set; }
 
-    // Breeze 助手
+    // Breez Agent
     /// <summary>local = 只执行本地动作；其余值见 AssistantService.Providers。</summary>
-    public string AssistantProvider { get; set; } = "llm7";
+    public string AssistantProvider { get; set; } = "local";
     public string? AssistantApiKey { get; set; }
     public string? AssistantModel { get; set; }
     public string? AssistantBaseUrl { get; set; }

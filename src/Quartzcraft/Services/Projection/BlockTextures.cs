@@ -351,6 +351,21 @@ public sealed class BlockTextures : IDisposable
             case "warped_nylium":
                 yield return face == 2 ? name : "netherrack";
                 yield break;
+            // 新版界面用的官方方块图标（基岩 / 金块 / 命令方块 / 远古残骸）
+            case "command_block":
+            case "repeating_command_block":
+            case "chain_command_block":
+                if (face == 2) { yield return name; yield break; }
+                yield return name + "_front";
+                yield return name + "_side";
+                yield return name;
+                yield break;
+            case "ancient_debris":
+                yield return face == 2 ? "ancient_debris_top" : "ancient_debris_side";
+                yield break;
+            case "gold_block":
+                yield return "gold_block";
+                yield break;
         }
 
         // 作物按生长阶段换贴图（wheat_stage3 之类），不然只能退化成近似色

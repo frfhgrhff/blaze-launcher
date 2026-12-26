@@ -36,6 +36,36 @@ public sealed partial class WebBridge
         return await Task.Run(() => LoadProjectionPayload(path));
     }
 
+    /// <summary>前端把拖入窗口的文件读成 base64（拿不到完整路径时的兜底）：落到缓存目录后按普通投影加载。</summary>
+    private async Task<object?> ProjectionLoadBytesAsync(JsonElement p)
+    {
+        try
+        {
+            var name = Path.GetFileName(Str(p, "name", "dropped.litematic"));
+            var ext = Path.GetExtension(name).ToLowerInvariant();
+            if (ext is not (".litematic" or ".schem" or ".schematic" or ".nbt"))
+                return new { ok = false, error = "只支持投影 / 原理图文件（.litematic / .schem / .schematic / .nbt）" };
+            if (string.IsNullOrEmpty(ext)) ext = ".litematic";
+            var b64 = Str(p, "base64");
+            if (b64.Length == 0) return new { ok = false, error = "拖入的文件是空的" };
+            if (b64.Length > 260 * 1024 * 1024) return new { ok = false, error = "文件太大（超过 200 MB），请改用「打开文件」从本地路径加载" };
+            byte[] bytes;
+            try { bytes = Convert.FromBase64String(b64); }
+            catch { return new { ok = false, error = "文件内容读取失败（base64 无效）" }; }
+            var dir = Path.Combine(Paths.CacheDir, "projections");
+            Directory.CreateDirectory(dir);
+            var safe = new string(name.Select(ch => char.IsLetterOrDigit(ch) || ch is '.' or '-' or '_' or ' ' ? ch : '_').ToArray());
+            if (safe.Length > 60) safe = safe[^60..];
+            var target = Path.Combine(dir, Guid.NewGuid().ToString("N")[..8] + "-" + (safe.Length > 0 ? safe : "dropped" + ext));
+            File.WriteAllBytes(target, bytes);
+            return await Task.Run(() => LoadProjectionPayload(target));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("WebBridge", "加载拖入的投影文件失败：" + ex.Message);
+            return new { ok = false, error = ex.Message };
+        }
+    }
     private static object LoadProjectionPayload(string path)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();

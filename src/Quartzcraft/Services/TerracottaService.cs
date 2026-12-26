@@ -193,9 +193,17 @@ public sealed class TerracottaService
 
         foreach (var (rawUrl, size) in candidates)
         {
+            // Axolotl 的稳定下载做法：国内优先 Gitee 发行镜像，再依次尝试各个 GitHub 代理与直连。
+            var urls = new List<string>();
+            if (rawUrl.StartsWith("https://github.com/burningtnt/Terracotta/", StringComparison.OrdinalIgnoreCase))
+                urls.Add("https://gitee.com/burningtnt/Terracotta/" + rawUrl["https://github.com/burningtnt/Terracotta/".Length..]);
             foreach (var prefix in ProxyPrefixes)
             {
                 var url = prefix.Length > 0 && !rawUrl.StartsWith(prefix) ? prefix + rawUrl : rawUrl;
+                if (!urls.Contains(url)) urls.Add(url);
+            }
+            foreach (var url in urls)
+            {
                 var ext = Path.GetExtension(new Uri(url).AbsolutePath);
                 if (url.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase)) ext = ".tar.gz";
                 var dest = Path.Combine(InstallDir, $".terracotta-{Guid.NewGuid():N}{ext}");

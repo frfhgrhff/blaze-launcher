@@ -89,6 +89,7 @@ public sealed partial class WebBridge : IDisposable
 
             // 世界 / 服务器
             ["worlds.list"] = async p => WorldsInfo(Str(p, "name")),
+            ["servers.ping"] = async p => await ServerPingAsync(p),
             ["servers.saved"] = async p => SavedServersInfo(Str(p, "name")),
             ["servers.local"] = async p => LocalServersInfo(Str(p, "name")),
 
@@ -96,6 +97,7 @@ public sealed partial class WebBridge : IDisposable
             ["seedmap.meta"] = async _ => SeedMapMeta(),
             ["seedmap.render"] = async p => await SeedMapRenderAsync(p),
             ["seedmap.textures"] = async p => await SeedMapTexturesAsync(p),
+            ["seedmap.structureIcons"] = async p => await SeedMapStructureIconsAsync(p),
 
             // 区块编辑
             ["chunk.load"] = async p => await ChunkLoadAsync(p),
@@ -125,6 +127,7 @@ public sealed partial class WebBridge : IDisposable
             ["install.import"] = async _ => await InstallImportAsync(),
             ["projection.pick"] = async _ => await ProjectionPickAsync(),
             ["projection.load"] = async p => await ProjectionLoadAsync(p),
+            ["projection.loadBytes"] = async p => await ProjectionLoadBytesAsync(p),
             ["projection.files"] = async p => ProjectionFiles(p),
             ["projection.textures"] = async p => await ProjectionTexturesAsync(p),
             // 其它模块：网易服务器 / 基岩版 / 皮肤 / 联机
@@ -140,6 +143,9 @@ public sealed partial class WebBridge : IDisposable
             ["skin.set"] = async p => SkinSet(p),
             ["skin.reset"] = async _ => SkinReset(),
             ["skin.import"] = async _ => await SkinImportAsync(),
+            ["skin.lookupMojang"] = async p => await SkinLookupMojangAsync(p),
+            ["skin.applyAccount"] = async p => SkinApplyToAccount(p),
+            ["skin.pack"] = async p => await SkinCreatePackAsync(p),
             ["link.status"] = async _ => await LinkStatusAsync(),
             ["link.action"] = async p => await LinkActionAsync(p),
             ["server.list"] = async _ => ServerList(),
@@ -160,6 +166,8 @@ public sealed partial class WebBridge : IDisposable
             ["assistant.send"] = async p => await AssistantSendAsync(p),
             ["assistant.clear"] = async _ => AssistantClear(),
             ["assistant.test"] = async _ => await AssistantTestAsync(),
+            ["java.list"] = async p => await JavaListAsync(p),
+            ["java.install"] = async p => await JavaInstallAsync(p),
         };
     }
 
@@ -390,12 +398,27 @@ public sealed partial class WebBridge : IDisposable
         checkGameFile = _app.Settings.CheckGameFile,
         autoVerifyFiles = _app.Settings.AutoVerifyFiles,
         curseForgeApiKey = _app.Settings.CurseForgeApiKey ?? "",
-        microsoftClientId = _app.Settings.MicrosoftClientId ?? "",
+        microsoftClientId = _app.Accounts.MicrosoftClientId,
         showAccountRail = _app.Settings.ShowAccountRail,
+        customJavaPath = _app.Settings.CustomJavaPath ?? "",
+        autoJava = _app.Settings.AutoJava,
+        autoCheckJava = _app.Settings.AutoCheckJava,
+        smartMemory = _app.Settings.SmartMemory,
+        notifyUpdate = _app.Settings.NotifyUpdate,
+        autoUpdate = _app.Settings.AutoUpdate,
+        autoUpdateResources = _app.Settings.AutoUpdateResources,
+        uiScale = _app.Settings.UiScale,
+        terracottaVersion = _app.Settings.TerracottaVersion,
+        backgroundPath = _app.Settings.BackgroundPath ?? "",
+        backgroundBlur = _app.Settings.BackgroundBlur,
+        backgroundDim = _app.Settings.BackgroundDim,
+        panelOpacity = _app.Settings.PanelOpacity,
+        acrylicBlur = _app.Settings.AcrylicBlur,
+        dynamicWallpaper = _app.Settings.DynamicWallpaper,
         customUpdateSource = _app.Settings.CustomUpdateSource,
         gameDirs = _app.Settings.GameDirs,
-        // Breeze 助手设置：设置页的输入框要用它们回显；之前漏了这四项，界面会把未初始化当成空、保存时又可能清掉已存的 Key
-        assistantProvider = string.IsNullOrWhiteSpace(_app.Settings.AssistantProvider) ? "pollinations" : _app.Settings.AssistantProvider,
+        // Breez Agent设置：设置页的输入框要用它们回显；之前漏了这四项，界面会把未初始化当成空、保存时又可能清掉已存的 Key
+        assistantProvider = string.IsNullOrWhiteSpace(_app.Settings.AssistantProvider) ? "local" : _app.Settings.AssistantProvider,
         assistantApiKey = _app.Settings.AssistantApiKey ?? "",
         assistantModel = _app.Settings.AssistantModel ?? "",
         assistantBaseUrl = _app.Settings.AssistantBaseUrl ?? "",
@@ -433,6 +456,28 @@ public sealed partial class WebBridge : IDisposable
                         case "curseForgeApiKey": s.CurseForgeApiKey = prop.Value.GetString(); break;
                         case "microsoftClientId": s.MicrosoftClientId = prop.Value.GetString() ?? ""; break;
                         case "showAccountRail": s.ShowAccountRail = prop.Value.GetBoolean(); break;
+                        case "customJavaPath": s.CustomJavaPath = string.IsNullOrWhiteSpace(prop.Value.GetString()) ? null : prop.Value.GetString()!.Trim(); s.AutoJava = string.IsNullOrWhiteSpace(s.CustomJavaPath); break;
+                        case "autoJava": s.AutoJava = prop.Value.GetBoolean(); break;
+                        case "autoCheckJava": s.AutoCheckJava = prop.Value.GetBoolean(); break;
+                        case "smartMemory": s.SmartMemory = prop.Value.GetBoolean(); break;
+                        case "notifyUpdate": s.NotifyUpdate = prop.Value.GetBoolean(); break;
+                        case "autoUpdate": s.AutoUpdate = prop.Value.GetBoolean(); break;
+                        case "autoUpdateResources": s.AutoUpdateResources = prop.Value.GetBoolean(); break;
+                        case "uiScale": s.UiScale = Math.Clamp(prop.Value.GetDouble(), 0.8, 1.4); break;
+                        case "backgroundPath": s.BackgroundPath = string.IsNullOrWhiteSpace(prop.Value.GetString()) ? null : prop.Value.GetString(); break;
+                        case "backgroundBlur": s.BackgroundBlur = Math.Clamp(prop.Value.GetDouble(), 0, 60); break;
+                        case "backgroundDim": s.BackgroundDim = Math.Clamp(prop.Value.GetDouble(), 0, 0.85); break;
+                        case "panelOpacity": s.PanelOpacity = Math.Clamp(prop.Value.GetDouble(), 0.15, 1); break;
+                        case "acrylicBlur": s.AcrylicBlur = prop.Value.GetBoolean(); break;
+                        case "dynamicWallpaper": s.DynamicWallpaper = prop.Value.GetBoolean(); break;
+                        case "gameDirs":
+                            if (prop.Value.ValueKind == JsonValueKind.Array)
+                            {
+                                var dirs = new List<string>();
+                                foreach (var d in prop.Value.EnumerateArray()) { var v = d.GetString(); if (!string.IsNullOrWhiteSpace(v) && !dirs.Contains(v!, StringComparer.OrdinalIgnoreCase)) dirs.Add(v!); }
+                                if (dirs.Count > 0) { s.GameDirs = dirs; _scanned = false; }
+                            }
+                            break;
                         case "customUpdateSource": s.CustomUpdateSource = prop.Value.GetString() ?? ""; break;
                         case "assistantProvider": s.AssistantProvider = prop.Value.GetString() ?? s.AssistantProvider; break;
                         case "assistantApiKey": s.AssistantApiKey = prop.Value.GetString(); break;
@@ -701,6 +746,8 @@ public sealed partial class WebBridge : IDisposable
             resourcePacks = ListFiles(i, "resourcepacks", new[] { ".zip", ".zip.disabled" }),
             shaderPacks = ListFiles(i, "shaderpacks", new[] { ".zip", ".zip.disabled" }),
             screenshotCount = CountFiles(i, "screenshots", new[] { ".png" }),
+            // 「原理图」页签：实例目录下 schematics 文件夹里的投影 / 原理图（可直接在 3D 预览中打开）
+            schematics = ListFiles(i, "schematics", new[] { ".litematic", ".schem", ".schematic", ".nbt" }),
         };
     }
 
@@ -852,7 +899,91 @@ public sealed partial class WebBridge : IDisposable
             localServers = local,
             running = _app.Launch.IsRunning,
             plays = _app.Plays is null ? null : SafePlays(),
+            // 首页新布局需要的数据：全部实例里最近的世界 / 保存的服务器、游戏日历（真实 PlayLog 记录）
+            allWorlds = instances.SelectMany(inst =>
+            {
+                try
+                {
+                    return _app.Worlds.Scan(inst).Select(w => (object)new
+                    {
+                        instance = inst.Name,
+                        instanceDisplay = inst.DisplayName ?? inst.Name,
+                        folder = w.Folder,
+                        name = w.Name,
+                        gameMode = w.GameMode,
+                        difficulty = w.Difficulty,
+                        version = w.Version,
+                        lastPlayed = w.LastPlayed,
+                        sizeBytes = w.SizeBytes,
+                        icon = SafeWorldIcon(inst, w),
+                    });
+                }
+                catch { return Enumerable.Empty<object>(); }
+            }).OrderByDescending(x => ((dynamic)x).lastPlayed ?? DateTime.MinValue).Take(24).ToList(),
+            savedServersAll = instances.SelectMany(inst =>
+            {
+                try
+                {
+                    return _app.Worlds is null ? Enumerable.Empty<object>() : ServerListReader.Read(inst).Select(s => (object)new
+                    {
+                        instance = inst.Name,
+                        instanceDisplay = inst.DisplayName ?? inst.Name,
+                        name = s.Name,
+                        ip = s.Ip,
+                        icon = s.Icon,
+                    });
+                }
+                catch { return Enumerable.Empty<object>(); }
+            }).Take(32).ToList(),
+            playDays = _app.Plays is null ? new Dictionary<string, int>() : _app.Plays.Days,
+            playSessions = _app.Plays is null ? Array.Empty<object>() : _app.Plays.Sessions.Take(200).ToArray(),
+            today = DateTime.Today.ToString("yyyy-MM-dd"),
         };
+    }
+
+    private async Task<object?> JavaListAsync(JsonElement p)
+    {
+        try
+        {
+            var list = await _app.Java.DiscoverAsync(Bool(p, "force"));
+            return new
+            {
+                ok = true,
+                count = list.Count,
+                customJavaPath = _app.Settings.CustomJavaPath ?? "",
+                autoJava = _app.Settings.AutoJava,
+                javas = list.Select(j => new { path = j.Path, version = j.Version, major = j.Major, vendor = j.Vendor, arch = j.Arch, is64Bit = j.Is64Bit }).ToArray(),
+            };
+        }
+        catch (Exception ex) { return new { ok = false, error = ex.Message, javas = Array.Empty<object>() }; }
+    }
+
+    private async Task<object?> JavaInstallAsync(JsonElement p)
+    {
+        var major = Math.Clamp(Int(p, "major", 21), 8, 25);
+        try
+        {
+            var existing = JavaInstaller.Existing(major);
+            if (!string.IsNullOrWhiteSpace(existing)) return new { ok = true, message = $"Java {major} 已存在：{existing}", path = existing };
+            var path = await JavaInstaller.InstallAsync(major, msg => _window.PushEvent("java.log", new { message = msg }));
+            if (string.IsNullOrWhiteSpace(path)) return new { ok = false, error = $"下载 Java {major} 失败（网络或镜像不可用）" };
+            try { await _app.Java.DiscoverAsync(force: true); } catch { }
+            return new { ok = true, message = $"已下载并安装 Java {major}", path };
+        }
+        catch (Exception ex) { return new { ok = false, error = ex.Message }; }
+    }
+
+    private static string? SafeWorldIcon(McInstance inst, WorldService.WorldInfo w)
+    {
+        try
+        {
+            var f = System.IO.Path.Combine(w.Path, "icon.png");
+            if (!System.IO.File.Exists(f)) return null;
+            var fi = new System.IO.FileInfo(f);
+            if (fi.Length <= 0 || fi.Length > 256 * 1024) return null;
+            return "data:image/png;base64," + Convert.ToBase64String(System.IO.File.ReadAllBytes(f));
+        }
+        catch { return null; }
     }
 
     private object? SafePlays()

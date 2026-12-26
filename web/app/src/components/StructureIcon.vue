@@ -1,6 +1,7 @@
 <template>
-  <span class="struct" :style="{ '--c': color, width: size + 'px', height: size + 'px' }" :title="label">
-    <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1"
+  <span class="struct" :class="{ bitmap: !!src }" :style="{ '--c': color, width: size + 'px', height: size + 'px' }" :title="label">
+    <img v-if="src" :src="src" :alt="label || ''" draggable="false" />
+    <svg v-else viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1"
          stroke-linecap="round" stroke-linejoin="round" v-html="glyph" />
   </span>
 </template>
@@ -40,9 +41,10 @@ const GLYPHS: Record<number, { g: string; c: string }> = {
   26: { c: '#4a9fe0', g: '<circle cx="16" cy="16" r="11"/><path d="m16 9 7 12H9z"/><circle cx="16" cy="17" r="2.5"/>' },
 };
 
-const props = withDefaults(defineProps<{ type: number; size?: number; label?: string }>(), {
+const props = withDefaults(defineProps<{ type: number; size?: number; label?: string; src?: string }>(), {
   size: 26,
   label: '',
+  src: '',
 });
 
 const glyph = computed(() => (GLYPHS[props.type] || { g: '<circle cx="16" cy="16" r="8"/>' }).g);
@@ -66,4 +68,6 @@ const color = computed(() => (GLYPHS[props.type] || { c: '#8a98a8' }).c);
   background: color-mix(in srgb, var(--c) 22%, transparent);
 }
 .struct svg { width: 72%; height: 72%; }
+.struct.bitmap { background: transparent; box-shadow: none; border-radius: 22%; }
+.struct.bitmap img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; border-radius: 22%; filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .28)); }
 </style>

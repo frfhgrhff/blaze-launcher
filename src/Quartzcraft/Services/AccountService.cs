@@ -34,9 +34,15 @@ public sealed class AccountService
     /// 这是微软的强制要求（不能内置通用 ID）。
     /// 用户填在「设置 → 账号」里，这里读出来用。
     /// </summary>
+    /// <summary>
+    /// 公共桌面客户端 ID（与 Axolotl 启动器使用同一公开客户端：原生应用 + PKCE / 设备码流程，不含任何密钥）。
+    /// 用户留空时直接用它，正版登录开箱可用；填了自定义 Azure 客户端 ID 则优先用用户的。
+    /// </summary>
+    public const string DefaultMicrosoftClientId = "c7104738-eff0-4fc9-a4ad-59e2c72ec691";
+
     public string MicrosoftClientId =>
         string.IsNullOrWhiteSpace(_app.Settings.MicrosoftClientId)
-            ? ""
+            ? DefaultMicrosoftClientId
             : _app.Settings.MicrosoftClientId.Trim();
 
     public AccountStore Store { get; }

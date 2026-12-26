@@ -53,6 +53,8 @@ public sealed class WebShellWindow : Window
         SystemDecorations = SystemDecorations.None;
         CanResize = true;
         Background = new SolidColorBrush(Color.Parse("#F5F6F8"));
+        // 首帧就绪前不显示窗口内容：避免 WebView2 初始化时先闪一下纯白窗口。NavigationCompleted 成功后立刻恢复为 1。
+        Opacity = 0;
         // 没设 Wallpaper：新界面不使用任何壁纸（纯色分层背景，浅色默认）。
         try { Icon = new WindowIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "breeze.ico")); } catch { }
 
@@ -99,7 +101,11 @@ public sealed class WebShellWindow : Window
                 }
             }
             catch { }
-            var options = string.IsNullOrEmpty(extraArgs) ? null : new CoreWebView2EnvironmentOptions(extraArgs);
+            // GPU 渲染：WebView2 默认启用硬件加速；这里再显式放行 GPU 光栅化 / 忽略黑名单，减少软件合成导致的卡顿与滚动不跟手。
+            // （Axolotl 使用 Tauri 的 WebView2，本质同样是 Chromium GPU 渲染；我们给 Chromium 显式打开这些开关。）
+            var gpuArgs = "--enable-gpu-rasterization --ignore-gpu-blocklist --enable-zero-copy";
+            var allArgs = string.IsNullOrEmpty(extraArgs) ? gpuArgs : gpuArgs + " " + extraArgs;
+            var options = new CoreWebView2EnvironmentOptions(allArgs);
             var env = await CoreWebView2Environment.CreateAsync(null, userData, options);
             Log.Info("WebShell", "WebView2 环境已创建，browser=" + env.BrowserVersionString);
             try
@@ -120,6 +126,21 @@ public sealed class WebShellWindow : Window
                 throw;
             }
             _core = _controller.CoreWebView2;
+            // 允许把文件拖进窗口，由前端 drop 处理器接管（投影文件直接载入 3D 预览）
+            try { _controller.AllowExternalDrop = true; } catch { }
+            // 只允许留在虚拟主机里：拖入文件 / 外部链接绝不能触发 file:// 导航或默认下载，
+            // 否则会掉到系统文件关联（例如指向 Axolotl 的 .litematic 处理器）去打开。
+            _core.NavigationStarting += (_, e) =>
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(e.Uri) || e.Uri == "about:blank" ||
+                        e.Uri.StartsWith("https://breeze.local/", StringComparison.OrdinalIgnoreCase)) return;
+                    Log.Info("WebShell", "已阻止 WebView 离开虚拟主机：" + e.Uri);
+                    e.Cancel = true;
+                }
+                catch { }
+            };
 
             // 右键菜单与快捷键：前端自己实现上下文菜单，关掉 WebView 默认菜单
             _core.Settings.AreDefaultContextMenusEnabled = false;
@@ -142,14 +163,20 @@ public sealed class WebShellWindow : Window
             };
             _core.NavigationCompleted += (_, e) =>
             {
-                if (e.IsSuccess) { _navAttempts = 0; return; }
+                if (e.IsSuccess)
+                {
+                    _navAttempts = 0;
+                    // 等前端真正发出第一帧再显示（避免空窗口 / 白屏闪一下）
+                    DispatcherTimer.RunOnce(() => { try { if (Opacity < 1) Opacity = 1; } catch { } }, TimeSpan.FromMilliseconds(60));
+                    return;
+                }
                 // WebView2 首次 Navigate 偶发 ConnectionAborted（虚拟主机映射 / 浏览器进程还没就绪），
                 // 之前会直接停在 about:blank 白屏。这里退避重试最多 5 次，全部失败才显示兜底错误。
                 _navAttempts++;
                 Log.Warn("WebShell", $"前端加载失败：{e.WebErrorStatus}（第 {_navAttempts} 次尝试）");
                 if (_navAttempts > 5)
                 {
-                    Dispatcher.UIThread.Post(() => ShowFatal("前端页面加载失败：" + e.WebErrorStatus + "\n\n请重启启动器；如果仍然失败，请确认 WebUI 文件夹完整、WebView2 Runtime 正常。"));
+                    Dispatcher.UIThread.Post(() => { Opacity = 1; ShowFatal("前端页面加载失败：" + e.WebErrorStatus + "\n\n请重启启动器；如果仍然失败，请确认 WebUI 文件夹完整、WebView2 Runtime 正常。"); });
                     return;
                 }
                 var delayMs = 250 * _navAttempts;
@@ -182,6 +209,7 @@ public sealed class WebShellWindow : Window
         catch (Exception ex)
         {
             Log.Error("WebShell", "WebView2 初始化失败：" + ex);
+            Opacity = 1;
             ShowFatal("WebView2 初始化失败：" + ex.Message + "\n\n请确认已安装 Microsoft Edge WebView2 Runtime。");
         }
     }
@@ -218,6 +246,7 @@ public sealed class WebShellWindow : Window
     private void ShowFatal(string message)
     {
         // 兜底：前端加载不出来时至少让人看到原因（这是唯一一处非 Web 的内容）
+        try { Opacity = 1; } catch { }
         var text = new TextBlock
         {
             Text = message,

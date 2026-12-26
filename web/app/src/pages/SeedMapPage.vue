@@ -1,102 +1,76 @@
 <template>
   <div class="page seedmap">
-    <div class="head">
-      <div>
-        <div class="page-title">种子地图</div>
-        <div class="page-sub">按游戏真实算法（cubiomes）生成群系与结构位置；2D 俯视 / 3D 漫游可切换</div>
+    <!-- 紧凑的一行操作区 -->
+    <div class="card sm-bar">
+      <span class="sm-brand"><Icon name="map" :size="15" /> 种子地图</span>
+      <select v-model.number="mc" class="select sm" title="游戏版本" @change="onVersionChange">
+        <option v-for="v in meta?.versions || []" :key="v.mc" :value="v.mc">{{ v.name }}</option>
+      </select>
+      <input v-model="seed" class="input sm num" style="width: 130px" placeholder="世界种子" title="世界种子" @keyup.enter="render" />
+      <select v-model.number="scale" class="select sm" title="缩放" @change="render">
+        <option v-for="s in meta?.scales || []" :key="s" :value="s">1:{{ s }}</option>
+      </select>
+      <input v-model.number="centerX" class="input sm num" style="width: 70px" title="中心 X" placeholder="X" @keyup.enter="render" />
+      <input v-model.number="centerZ" class="input sm num" style="width: 70px" title="中心 Z" placeholder="Z" @keyup.enter="render" />
+      <button class="btn sm" @click="centerAtSpawn" title="把视图移到世界出生点">出生点</button>
+      <button class="btn sm" :class="{ soft: scale === 1 }" title="1:1 方块精度：2D 每个像素 = 1 方块，3D 网格每个格子 = 1 方块" @click="setBlockScale">1:1 方块级</button>
+      <label class="check tiny"><input type="checkbox" v-model="largeBiomes" @change="render" /> 巨型群系</label>
+      <div class="dim-tabs sm">
+        <button v-for="d in meta?.dims || []" :key="d.id" class="dim-tab" :class="{ on: dim === d.id }" :title="d.name" @click="setDim(d.id)">
+          <Icon :name="d.id === 0 ? 'globe' : d.id === -1 ? 'wind' : 'moon'" :size="13" /> {{ d.name }}
+        </button>
       </div>
-      <button class="btn" :disabled="!ready" @click="render"><Icon name="refresh" :size="14" :class="{ spin: rendering }" /> 重新生成</button>
-    </div>
-
-    <div class="card controls">
-      <div class="ctrl-row">
-        <label class="ctrl">
-          <span class="tiny muted">游戏版本</span>
-          <select v-model.number="mc" class="select" @change="onVersionChange">
-            <option v-for="v in meta?.versions || []" :key="v.mc" :value="v.mc">{{ v.name }}</option>
-          </select>
-        </label>
-        <label class="ctrl grow" style="max-width: 220px">
-          <span class="tiny muted">种子</span>
-          <input v-model="seed" class="input num" placeholder="世界种子" @keyup.enter="render" />
-        </label>
-        <label class="ctrl">
-          <span class="tiny muted">缩放</span>
-          <select v-model.number="scale" class="select" @change="render">
-            <option v-for="s in meta?.scales || []" :key="s" :value="s">1:{{ s }}</option>
-          </select>
-        </label>
-        <label class="ctrl">
-          <span class="tiny muted">中心 X</span>
-          <input v-model.number="centerX" class="input num" style="width: 96px" @keyup.enter="render" />
-        </label>
-        <label class="ctrl">
-          <span class="tiny muted">中心 Z</span>
-          <input v-model.number="centerZ" class="input num" style="width: 96px" @keyup.enter="render" />
-        </label>
-        <button class="btn sm" @click="centerAtSpawn" title="把视图移到世界出生点">出生点</button>
-        <label class="check">
-          <input type="checkbox" v-model="largeBiomes" @change="render" /> 巨型群系
-        </label>
-      </div>
-
-      <div class="ctrl-row dim-row">
-        <div class="dim-tabs">
-          <button v-for="d in meta?.dims || []" :key="d.id" class="dim-tab" :class="{ on: dim === d.id }" @click="setDim(d.id)">
-            <Icon :name="d.id === 0 ? 'globe' : d.id === -1 ? 'wind' : 'moon'" :size="15" /> {{ d.name }}
-          </button>
-        </div>
-        <div class="grow"></div>
-        <label class="check">
-          <input type="checkbox" v-model="showStructures" @change="render" /> 显示结构
-        </label>
-        <span class="tiny muted" :title="versionNote">{{ statusText }}</span>
-      </div>
+      <label class="check tiny"><input type="checkbox" v-model="showStructures" @change="render" /> 显示结构</label>
+      <span class="tiny muted grow ellipsis" :title="versionNote">{{ statusText }}</span>
+      <button class="btn sm primary" :disabled="!ready" @click="render"><Icon name="refresh" :size="13" :class="{ spin: rendering }" /> 重新生成</button>
     </div>
 
     <div class="map-wrap">
       <div class="card map-card">
-        <!-- 2D / 3D 视图切换 -->
         <div class="view-bar">
           <div class="view-tabs">
-            <button class="view-tab" :class="{ on: view === '2d' }" @click="setView('2d')">
-              <Icon name="map" :size="14" /> 2D 俯视
-            </button>
-            <button class="view-tab" :class="{ on: view === '3d' }" @click="setView('3d')">
-              <Icon name="cube" :size="14" /> 3D 漫游
-            </button>
+            <button class="view-tab" :class="{ on: view === '2d' }" @click="setView('2d')"><Icon name="map" :size="13" /> 2D 俯视</button>
+            <button class="view-tab" :class="{ on: view === '3d' }" @click="setView('3d')"><Icon name="cube" :size="13" /> 3D 漫游</button>
           </div>
-          <span v-if="view === '2d'" class="tiny muted">滚轮缩放（以鼠标位置为中心）· 点击地图把该处移到中心</span>
-          <span v-else class="tiny muted">WASD 移动 · 空格 / E 上升 · Shift / Q 下降 · R 重置视角 · 点击画面后移动鼠标转视角 · Esc 释放鼠标 · 滚轮调速</span>
+          <span v-if="view === '2d'" class="tiny muted hide-narrow">左键选点 · 右键拖拽框选区域 · 滚轮缩放 · 选好坐标按 <b class="kbd">V</b> 进入该坐标的 3D 视角</span>
+          <span v-else class="tiny muted hide-narrow">WASD 移动 · 空格 / E 上升 · Shift / Q 下降 · 鼠标转视角 · <b class="kbd">V</b> 回到选定坐标 · R 重置 · Esc 释放鼠标</span>
           <div class="grow"></div>
+          <span v-if="pickedCoord" class="chip accent">坐标 {{ pickedCoord.x }}, {{ pickedCoord.z }}<button class="btn sm ghost" style="height:22px" @click="enter3dAtPicked">V · 3D</button></span>
           <span v-if="view === '3d'" class="tiny muted num">速度 ×{{ speedMul.toFixed(1) }}</span>
+          <button class="btn sm" :class="{ soft: sideOpen }" title="展开 / 收起结构列表" @click="sideOpen = !sideOpen"><Icon name="layers" :size="13" /> 结构 / 图层</button>
         </div>
 
         <!-- 2D 俯视 -->
-        <div class="map-stage" ref="stage" v-show="view === '2d'" @click="onMapClick" @wheel.prevent="onWheel2d">
-          <img v-if="img" :src="img" class="map-img" alt="群系地图" draggable="false" />
-          <div v-else class="map-placeholder">
-            <div v-if="rendering" class="row"><Icon name="refresh" :size="16" class="spin" /> 正在计算群系…</div>
-            <div v-else>{{ renderError || '调整参数后点「重新生成」' }}</div>
+        <div class="map-stage" ref="stage" v-show="view === '2d'" @click="onMapClick" @wheel.prevent="onWheel2d"
+             @mousedown.right.prevent="onRegionDown" @contextmenu.prevent>
+          <div class="map-square" ref="mapSquare" :style="squareStyle">
+            <img v-if="img" :src="img" class="map-img" alt="群系地图" draggable="false" />
+            <div v-else class="map-placeholder">
+              <div v-if="rendering" class="row"><Icon name="refresh" :size="16" class="spin" /> 正在计算群系…</div>
+              <div v-else>{{ renderError || '调整参数后点「重新生成」' }}</div>
+            </div>
+            <template v-if="img && showStructures">
+              <div v-for="(s, i) in shownHits" :key="i" class="struct-pin"
+                   :style="{ left: pctX(s.x) + '%', top: pctZ(s.z) + '%' }"
+                   :title="nameOf(s.type) + '  X ' + s.x + '  Z ' + s.z">
+                <StructureIcon :type="s.type" :size="pinSize" :src="structureIcons[String(s.type)]" :label="nameOf(s.type)" />
+              </div>
+              <div v-if="result?.spawn" class="spawn-pin" :style="{ left: pctX(result.spawn.x) + '%', top: pctZ(result.spawn.z) + '%' }" title="世界出生点">
+                <span class="spawn-dot"></span><span class="spawn-label">出生点</span>
+              </div>
+            </template>
+            <!-- 选点标记 -->
+            <div v-if="pickedCoord" class="pick-pin" :style="{ left: pctX(pickedCoord.x) + '%', top: pctZ(pickedCoord.z) + '%' }">
+              <span class="pick-dot"></span><span class="pick-tag">V · {{ pickedCoord.x }}, {{ pickedCoord.z }}</span>
+            </div>
+            <!-- 右键框选的区域 -->
+            <div v-if="regionDrag.active || regionInfo" class="region-rect" :style="regionRectStyle"></div>
+            <div v-if="rendering && img" class="map-busy"><Icon name="refresh" :size="14" class="spin" /> 正在计算…</div>
           </div>
-
-          <!-- 结构图标层 -->
-          <template v-if="img && showStructures">
-            <div v-for="(s, i) in shownHits" :key="i" class="struct-pin"
-                 :style="{ left: pctX(s.x) + '%', top: pctZ(s.z) + '%' }"
-                 :title="nameOf(s.type) + '  X ' + s.x + '  Z ' + s.z">
-              <StructureIcon :type="s.type" :size="pinSize" :label="nameOf(s.type)" />
-            </div>
-            <div v-if="result?.spawn" class="spawn-pin" :style="{ left: pctX(result.spawn.x) + '%', top: pctZ(result.spawn.z) + '%' }" title="世界出生点">
-              <span class="spawn-dot"></span><span class="spawn-label">出生点</span>
-            </div>
-          </template>
-
-          <div v-if="rendering && img" class="map-busy"><Icon name="refresh" :size="14" class="spin" /> 正在计算…</div>
         </div>
 
         <!-- 3D 漫游 -->
-        <div class="map-stage gl-wrap" v-show="view === '3d'" @wheel.prevent="onWheel3d">
+        <div class="map-stage gl-wrap" ref="glStage" v-show="view === '3d'" @wheel.prevent="onWheel3d">
           <canvas ref="glcanvas" class="gl-canvas" @mousedown="onGlDown"></canvas>
           <div v-if="!glReady" class="map-placeholder">
             <div v-if="!result">先生成一张地图，再切到 3D</div>
@@ -104,20 +78,49 @@
             <div v-else>{{ glError || '当前环境不支持 WebGL2' }}</div>
           </div>
           <div v-if="glReady" class="gl-hud tiny num"><b>{{ facing }}</b> · X {{ camHudX }} · Z {{ camHudZ }} · 高度 {{ camHudY }}</div>
-          <div v-if="glReady && !pointerLocked" class="gl-hint"><Icon name="mouse-pointer" :size="13" /> 点击画面开始漫游 · WASD 移动 · 空格 / E 上升 · Shift / Q 下降 · R 重置视角</div>
-          <div v-if="pointerLocked" class="gl-hint locked"><Icon name="check" :size="13" /> 鼠标已锁定 · Esc 释放 · 空格 / E 上升 · Shift / Q 下降 · R 重置视角</div>
+          <div v-if="glReady && !pointerLocked" class="gl-hint"><Icon name="mouse-pointer" :size="13" /> 点击画面开始漫游 · WASD · 空格 / E 升 · Shift / Q 降 · V 到选定坐标 · R 重置</div>
+          <div v-if="pointerLocked" class="gl-hint locked"><Icon name="check" :size="13" /> 鼠标已锁定 · Esc 释放 · V 到选定坐标 · R 重置</div>
         </div>
 
-        <div v-if="versionNote" class="tiny muted" style="padding: 6px 4px 0; color: var(--warn)">{{ versionNote }}</div>
+        <div v-if="versionNote" class="tiny muted" style="padding: 4px 4px 0; color: var(--warn)">{{ versionNote }}</div>
         <div class="map-foot tiny muted">
-          <span>范围 {{ result?.span || '—' }} × {{ result?.span || '—' }} 方块 · 左上角 ({{ result?.left ?? '—' }}, {{ result?.top ?? '—' }})</span>
+          <span>范围 {{ result?.span || '—' }} × {{ result?.span || '—' }} 方块 · 左上角 ({{ result?.left ?? '—' }}, {{ result?.top ?? '—' }}) · 滚轮以鼠标为中心缩放</span>
           <span class="grow"></span>
-          <span v-if="view === '2d'">点击地图可把该处设为视图中心</span>
+          <span v-if="view === '2d'">右键拖拽框选 → 区域分析（真实规模 / 结构预览）</span>
           <span v-else>{{ result?.heightsApprox ? '3D 高度来自 cubiomes 地表密度噪声（近似真实地形，非逐方块生成）' : '3D 高度是按群系估算的示意地形' }}</span>
         </div>
       </div>
 
-      <aside class="side">
+      <!-- 右键框选后的区域分析 -->
+      <div v-if="regionInfo" class="card analysis">
+        <div class="row" style="gap: 8px; align-items: center">
+          <div class="section-title grow"><Icon name="search" :size="15" /> 区域分析</div>
+          <button class="icon-btn" title="关闭" @click="closeRegion"><Icon name="x" :size="14" /></button>
+        </div>
+        <div class="tiny muted" style="margin: 4px 0 8px; line-height: 1.65">
+          X {{ regionInfo.x0 }} … {{ regionInfo.x1 }} · Z {{ regionInfo.z0 }} … {{ regionInfo.z1 }}
+        </div>
+        <div class="ana-scale">
+          <div><span class="ana-big num">{{ regionInfo.w }}</span><span class="tiny muted"> × </span><span class="ana-big num">{{ regionInfo.d }}</span><span class="tiny muted"> 方块</span></div>
+          <div class="tiny muted">{{ regionInfo.chunksX }} × {{ regionInfo.chunksZ }} = {{ regionInfo.chunks }} 个区块 · 地图上 {{ regionInfo.pxW }} × {{ regionInfo.pxD }} 像素</div>
+        </div>
+        <div class="section-title" style="margin-top: 10px; font-size: 12.5px"><Icon name="flag" :size="14" /> 内部结构（{{ regionInfo.structures.length }}）</div>
+        <div v-if="regionInfo.structures.length" class="ana-structs">
+          <div v-for="(s, i) in regionInfo.structures.slice(0, 12)" :key="i" class="hit-row">
+            <StructureIcon :type="s.type" :size="18" :src="structureIcons[String(s.type)]" />
+            <span class="grow ellipsis">{{ nameOf(s.type) }}</span>
+            <span class="tiny muted num">{{ s.x }}, {{ s.z }}</span>
+          </div>
+          <div v-if="regionInfo.structures.length > 12" class="tiny muted">…还有 {{ regionInfo.structures.length - 12 }} 个</div>
+        </div>
+        <div v-else class="tiny muted" style="margin-top: 4px">框选范围内没有当前已勾选的结构（可展开「结构 / 图层」勾选更多类型）。</div>
+        <div class="tiny muted" style="margin-top: 10px; line-height: 1.7">
+          矿石统计 / 宝箱战利品需要真实世界生成数据；纯种子估算无法给出可靠结果（不编造数据）。真实方块级统计请看存档分析。
+        </div>
+      </div>
+
+      <!-- 结构列表抽屉（浮在地图上，不再挤占地图宽度） -->
+      <aside class="side" :class="{ open: sideOpen }">
         <div class="card side-card">
           <div class="section-title"><Icon name="flag" :size="15" /> 结构筛选 · {{ dimName }}</div>
           <div class="row" style="gap: 6px; margin: 8px 0">
@@ -128,19 +131,18 @@
           <div class="struct-list">
             <label v-for="st in dimStructures" :key="st.type" class="struct-row">
               <input type="checkbox" :checked="visibleTypes.includes(st.type)" @change="toggleType(st.type)" />
-              <StructureIcon :type="st.type" :size="24" />
+              <StructureIcon :type="st.type" :size="24" :src="structureIcons[String(st.type)]" />
               <span class="grow ellipsis">{{ st.name }}</span>
               <span class="tiny muted num">{{ countOf(st.type) || '' }}</span>
             </label>
             <div v-if="!dimStructures.length" class="tiny muted">这个维度没有可筛选的结构。</div>
           </div>
         </div>
-
         <div class="card side-card" v-if="shownHits.length">
           <div class="section-title"><Icon name="map" :size="15" /> 当前视图（{{ shownHits.length }} 个结构）</div>
           <div class="hit-list">
             <div v-for="(h, i) in topHits" :key="i" class="hit-row">
-              <StructureIcon :type="h.type" :size="20" />
+              <StructureIcon :type="h.type" :size="20" :src="structureIcons[String(h.type)]" />
               <span class="grow ellipsis">{{ nameOf(h.type) }}</span>
               <span class="tiny muted num">{{ h.x }}, {{ h.z }}</span>
             </div>
@@ -153,7 +155,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import Icon from '../components/Icon.vue';
 import StructureIcon from '../components/StructureIcon.vue';
 import { invoke } from '../bridge';
@@ -174,7 +176,24 @@ const result = ref<any>(null);
 const img = ref('');
 const rendering = ref(false);
 const renderError = ref('');
+const structureIcons = ref<Record<string, string>>({});
 const stage = ref<HTMLElement | null>(null);
+const mapSquare = ref<HTMLElement | null>(null);
+const glStage = ref<HTMLElement | null>(null);
+const sideOpen = ref(false);
+const pickedCoord = ref<{ x: number; z: number } | null>(null);
+const regionInfo = ref<any>(null);
+const regionDrag = reactive({ active: false, sx: 0, sy: 0, x: 0, y: 0 });
+const squareSize = ref(0);
+const squareStyle = computed(() => { const s = squareSize.value; return s ? { width: s + 'px', height: s + 'px' } : {}; });
+let jumpOn3dReady = false;
+let mapResizeObs: ResizeObserver | null = null;
+function layoutMapSquare() {
+  const el = stage.value; if (!el) return;
+  const w = el.clientWidth, h = el.clientHeight;
+  if (w > 0 && h > 0) squareSize.value = Math.max(1, Math.floor(Math.min(w, h)));
+}
+function mapRect(): DOMRect { return (mapSquare.value || stage.value)!.getBoundingClientRect(); }
 const pinSize = ref(22);
 const versionNote = ref('');
 
@@ -288,14 +307,103 @@ async function centerAtSpawn() {
 function onMapClick(ev: MouseEvent) {
   const r = result.value;
   if (!r || rendering.value || !stage.value) return;
-  const rect = stage.value.getBoundingClientRect();
+  const rect = mapRect();
   const fx = (ev.clientX - rect.left) / rect.width;
   const fz = (ev.clientY - rect.top) / rect.height;
   if (fx < 0 || fx > 1 || fz < 0 || fz > 1) return;
+  if (ev.button === 2) return;
+  pickedCoord.value = { x: Math.round(r.left + fx * r.span), z: Math.round(r.top + fz * r.span) };
   centerX.value = Math.round(r.left + fx * r.span);
   centerZ.value = Math.round(r.top + fz * r.span);
   render();
 }
+
+// ---------------- 选点 → 按 V 进入该坐标的 3D 视角 ----------------
+function jumpCameraToPicked() {
+  const r = result.value, pc = pickedCoord.value;
+  if (!r || !pc || !gl) return;
+  const N = r.cells || 256, scaleV = r.scale || 16, exag = Math.max(1, scaleV * 0.4);
+  let h = 64;
+  try {
+    const hs = decodeB64(r.heights);
+    const fx = Math.min(0.9999, Math.max(0, (pc.x - r.left) / r.span));
+    const fz = Math.min(0.9999, Math.max(0, (pc.z - r.top) / r.span));
+    const ix = Math.floor(fx * N), iz = Math.floor(fz * N);
+    if (hs.length >= (iz + 1) * N + ix + 1) h = hs[iz * N + ix];
+  } catch { /* ignore */ }
+  const cx = r.left + r.span / 2, cz = r.top + r.span / 2;
+  camX = pc.x - cx; camZ = pc.z - cz; camY = h * exag + Math.max(6, exag * 1.5);
+  yaw = 0; pitch = -0.28; speedMul.value = 1; fly = null;
+  updateCamHud();
+  toast(`已进入 (${pc.x}, ${pc.z}) 的 3D 视角 · 估算高度约 ${h} 格`, 'info', 2600);
+}
+function enter3dAtPicked() {
+  if (!pickedCoord.value || !result.value) { toast('先在 2D 地图上左键选一个坐标', 'info'); return; }
+  if (view.value === '3d') { jumpCameraToPicked(); return; }
+  jumpOn3dReady = true;
+  setView('3d');
+}
+function onMapKey(e: KeyboardEvent) {
+  if (e.code === 'KeyV' && !typingTarget(e.target) && pickedCoord.value && result.value && (view.value === '2d' || view.value === '3d')) {
+    e.preventDefault(); enter3dAtPicked();
+  }
+}
+
+// ---------------- 右键拖拽框选区域 → 区域分析 ----------------
+function regionPoint(ev: MouseEvent) {
+  const rect = mapRect();
+  return { fx: Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)), fy: Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height)) };
+}
+function onRegionDown(ev: MouseEvent) {
+  if (view.value !== '2d' || !result.value || !mapSquare.value) return;
+  const p = regionPoint(ev);
+  regionDrag.active = true; regionDrag.sx = p.fx; regionDrag.sy = p.fy; regionDrag.x = p.fx; regionDrag.y = p.fy;
+  regionInfo.value = null;
+  window.addEventListener('mousemove', onRegionMove);
+  window.addEventListener('mouseup', onRegionUp);
+}
+function onRegionMove(ev: MouseEvent) {
+  if (!regionDrag.active) return;
+  const p = regionPoint(ev); regionDrag.x = p.fx; regionDrag.y = p.fy;
+}
+function onRegionUp(ev: MouseEvent) {
+  if (!regionDrag.active) return;
+  regionDrag.active = false;
+  window.removeEventListener('mousemove', onRegionMove);
+  window.removeEventListener('mouseup', onRegionUp);
+  const r = result.value; if (!r) return;
+  const fx0 = Math.min(regionDrag.sx, regionDrag.x), fx1 = Math.max(regionDrag.sx, regionDrag.x);
+  const fy0 = Math.min(regionDrag.sy, regionDrag.y), fy1 = Math.max(regionDrag.sy, regionDrag.y);
+  if ((fx1 - fx0) * r.span < 4 || (fy1 - fy0) * r.span < 4) return;
+  const x0 = Math.max(r.left, Math.floor(r.left + fx0 * r.span)), x1 = Math.min(r.left + r.span, Math.ceil(r.left + fx1 * r.span));
+  const z0 = Math.max(r.top, Math.floor(r.top + fy0 * r.span)), z1 = Math.min(r.top + r.span, Math.ceil(r.top + fy1 * r.span));
+  const w = Math.max(0, x1 - x0), d = Math.max(0, z1 - z0);
+  if (w < 1 || d < 1) return;
+  const structs = (r.structures || []).filter((s: any) => visibleTypes.value.includes(s.type) && s.x >= x0 && s.x <= x1 && s.z >= z0 && s.z <= z1)
+    .slice().sort((a: any, b: any) => a.type - b.type || a.x - b.x);
+  regionInfo.value = {
+    x0, x1, z0, z1, w, d, fx0, fy0, fx1, fy1,
+    pxW: Math.max(1, Math.round((fx1 - fx0) * (squareSize.value || 630))), pxD: Math.max(1, Math.round((fy1 - fy0) * (squareSize.value || 630))),
+    chunksX: Math.ceil(w / 16), chunksZ: Math.ceil(d / 16), chunks: Math.ceil(w / 16) * Math.ceil(d / 16), structures: structs,
+  };
+}
+function closeRegion() { regionInfo.value = null; }
+async function setBlockScale() {
+  if (rendering.value) return;
+  if (pickedCoord.value) { centerX.value = pickedCoord.value.x; centerZ.value = pickedCoord.value.z; }
+  if (scale.value === 1) { await render(); return; }
+  scale.value = 1; await render();
+  toast('已切换到 1:1 方块级：2D 像素 = 1 方块，3D 网格每格 = 1 方块（高度为 1:4 噪声采样展开）', 'info', 4000);
+}
+const regionRectStyle = computed(() => {
+  if (regionDrag.active) {
+    const x0 = Math.min(regionDrag.sx, regionDrag.x), x1 = Math.max(regionDrag.sx, regionDrag.x);
+    const y0 = Math.min(regionDrag.sy, regionDrag.y), y1 = Math.max(regionDrag.sy, regionDrag.y);
+    return { left: x0 * 100 + '%', top: y0 * 100 + '%', width: (x1 - x0) * 100 + '%', height: (y1 - y0) * 100 + '%' };
+  }
+  const ri = regionInfo.value; if (!ri) return {};
+  return { left: ri.fx0 * 100 + '%', top: ri.fy0 * 100 + '%', width: (ri.fx1 - ri.fx0) * 100 + '%', height: (ri.fy1 - ri.fy0) * 100 + '%' };
+});
 
 let wheelTimer = 0;
 function onWheel2d(ev: WheelEvent) {
@@ -308,7 +416,7 @@ function onWheel2d(ev: WheelEvent) {
   const nextIdx = Math.min(scales.length - 1, Math.max(0, idx + (ev.deltaY > 0 ? 1 : -1)));
   if (nextIdx === idx) return;
   const next = scales[nextIdx];
-  const rect = stage.value.getBoundingClientRect();
+  const rect = mapRect();
   const fx = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
   const fz = Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height));
   const wx = r.left + fx * r.span, wz = r.top + fz * r.span;   // 鼠标下的方块坐标保持不动
@@ -367,12 +475,14 @@ function setView(v: '2d' | '3d') {
       ensureGl();
       if (gl) uploadSeedTexture();
       if (result.value) { buildMesh(); resetCamera(); }
+      if (jumpOn3dReady) { jumpOn3dReady = false; jumpCameraToPicked(); }
       startLoop();
     });
   } else {
     stopLoop();
     if (document.pointerLockElement === glcanvas.value) document.exitPointerLock();
   }
+  nextTick(layoutMapSquare);
 }
 
 // ---- 官方方块贴图图集：每种地形方块 2 个 tile（顶面 / 侧面）----
@@ -618,8 +728,11 @@ function stepFly(now: number): boolean {
 
 function updateCamHud() {
   const scaleV = result.value?.scale || 16;
-  camHudX.value = Math.round(camX);
-  camHudZ.value = Math.round(camZ);
+  // 显示绝对世界坐标（3D 相机相对当前地图中心）
+  const cx0 = result.value ? result.value.left + result.value.span / 2 : 0;
+  const cz0 = result.value ? result.value.top + result.value.span / 2 : 0;
+  camHudX.value = Math.round(cx0 + camX);
+  camHudZ.value = Math.round(cz0 + camZ);
   // 相机高度换算回「方块高度」量级（除以竖向夸张系数），显示为估算高度
   camHudY.value = Math.round(camY / Math.max(1, scaleV * EXAG_PER_SCALE));
   const deg = (((yaw * 180) / Math.PI) % 360 + 360) % 360;
@@ -783,6 +896,12 @@ let mounted = false;
 onMounted(async () => {
   window.addEventListener('mousemove', onGlMove);
   window.addEventListener('mouseup', onGlUp);
+  window.addEventListener('keydown', onMapKey);
+  // 用客户端官方方块贴图当结构图标（异步，不阻塞地图渲染）
+  invoke<any>('seedmap.structureIcons', { instance: state.info?.selectedInstance || '' }, 30000).then((res) => { if (res?.ok) structureIcons.value = res.icons || {}; }).catch(() => {});
+  window.addEventListener('resize', layoutMapSquare);
+  if (typeof ResizeObserver !== 'undefined' && stage.value) { mapResizeObs = new ResizeObserver(() => layoutMapSquare()); mapResizeObs.observe(stage.value); }
+  nextTick(layoutMapSquare);
   try {
     meta.value = await invoke('seedmap.meta');
     if (!meta.value.available) { renderError.value = 'cubiomes.dll 不可用：' + (meta.value.error || '未找到原生库'); return; }
@@ -812,6 +931,11 @@ onUnmounted(() => {
   stopLoop();
   window.removeEventListener('mousemove', onGlMove);
   window.removeEventListener('mouseup', onGlUp);
+  window.removeEventListener('keydown', onMapKey);
+  window.removeEventListener('resize', layoutMapSquare);
+  window.removeEventListener('mousemove', onRegionMove);
+  window.removeEventListener('mouseup', onRegionUp);
+  mapResizeObs?.disconnect(); mapResizeObs = null;
   window.clearTimeout(wheelTimer);
   fly = null;
   // 主动释放 WebGL 上下文：反复进出种子地图不会一直累积上下文直到浏览器强行丢弃
@@ -834,7 +958,9 @@ onUnmounted(() => {
 .view-tabs { display: inline-flex; background: var(--surface-3); border-radius: 9px; padding: 2px; flex: none; }
 .view-tab { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px; border: none; border-radius: 7px; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 500; cursor: pointer; transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
 .view-tab.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); font-weight: 600; }
-.map-stage { position: relative; width: 100%; aspect-ratio: 1 / 1; max-height: calc(100vh - 300px); border-radius: 10px; overflow: hidden; background: var(--surface-2); cursor: crosshair; }
+.map-stage { position: relative; width: 100%; height: calc(100vh - 150px); min-height: 380px; max-height: none; aspect-ratio: auto; display: flex; align-items: center; justify-content: center; border-radius: 10px; overflow: hidden; background: var(--surface-2); cursor: crosshair; }
+.map-square { position: relative; flex: none; }
+.ov-none { display: none; }
 .map-img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; display: block; user-select: none; }
 .map-placeholder { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-3); font-size: 12.5px; text-align: center; padding: 20px; }
 .struct-pin { position: absolute; transform: translate(-50%, -50%); z-index: 2; pointer-events: auto; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.35)); transition: transform var(--dur-fast) var(--ease); }
@@ -850,7 +976,8 @@ onUnmounted(() => {
 .gl-hint.locked { background: rgba(30, 90, 50, 0.72); }
 .gl-hud { position: absolute; top: 10px; right: 10px; padding: 4px 11px; border-radius: 999px; background: rgba(15, 23, 32, 0.58); color: #fff; pointer-events: none; backdrop-filter: blur(4px); line-height: 1.5; }
 .gl-hud b { font-weight: 700; color: #ffe08a; }
-.side { width: 268px; flex: none; display: flex; flex-direction: column; gap: 12px; max-height: calc(100vh - 220px); overflow-y: auto; }
+.side { position: absolute; right: 8px; top: 44px; bottom: 38px; width: 276px; display: none; flex-direction: column; gap: 10px; overflow-y: auto; z-index: 30; }
+.side.open { display: flex; }
 .side-card { padding: 14px; }
 .struct-list { display: flex; flex-direction: column; gap: 2px; max-height: 300px; overflow-y: auto; }
 .struct-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 8px; cursor: pointer; font-size: 12.5px; }
@@ -858,4 +985,28 @@ onUnmounted(() => {
 .hit-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .hit-row { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 @media (max-width: 1100px) { .map-wrap { flex-direction: column; } .side { width: 100%; flex-direction: row; flex-wrap: wrap; } .side-card { flex: 1; min-width: 240px; } }
-</style>
+
+/* ================= 5.2 新布局：紧凑操作区 + 几乎全屏地图 ================= */
+.page.seedmap { padding: 12px 14px 10px; overflow: hidden; display: flex; flex-direction: column; }
+.sm-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 7px 10px; flex: none; }
+.sm-brand { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; white-space: nowrap; margin-right: 2px; }
+.sm-bar .sm { height: 28px; font-size: 12px; padding: 0 8px; }
+.sm-bar .btn.sm { height: 28px; padding: 0 9px; font-size: 12px; }
+.sm-bar .check { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dim-tabs.sm { display: inline-flex; gap: 2px; background: var(--surface-3); border-radius: 9px; padding: 2px; }
+.dim-tabs.sm .dim-tab { height: 24px; padding: 0 8px; border: none; border-radius: 7px; background: transparent; color: var(--text-2); font-size: 11.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; }
+.dim-tabs.sm .dim-tab.on { background: var(--surface); color: var(--accent-text); font-weight: 600; box-shadow: var(--shadow-1); }
+.map-wrap { position: relative; display: block; margin-top: 8px; flex: 1; min-height: 0; }
+.map-wrap .map-card { padding: 8px 10px; }
+.map-foot { display: flex; gap: 10px; padding: 6px 4px 0; }
+.kbd { display: inline-block; padding: 0 5px; border-radius: 4px; background: var(--surface-3); border: 1px solid var(--border); font-family: var(--mono); font-size: 10.5px; line-height: 1.5; color: var(--text); }
+.pick-pin { position: absolute; transform: translate(-50%, -50%); z-index: 6; pointer-events: none; }
+.pick-dot { display: block; width: 14px; height: 14px; border-radius: 50%; background: #f59e0b; border: 2px solid #fff; box-shadow: 0 0 0 2px #f59e0b, 0 2px 6px rgba(0,0,0,.35); margin: 0 auto; }
+.pick-tag { position: absolute; left: 50%; top: -8px; transform: translate(-50%, -100%); white-space: nowrap; padding: 2px 7px; border-radius: 6px; background: rgba(17,24,39,.9); color: #ffe08a; font-size: 11px; font-weight: 600; }
+.region-rect { position: absolute; z-index: 4; pointer-events: none; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: 4px; box-shadow: 0 0 0 1px rgba(255,255,255,.4) inset; }
+.analysis { position: absolute; left: 14px; bottom: 40px; width: 390px; max-width: calc(100% - 28px); max-height: 58%; overflow-y: auto; padding: 12px 14px; z-index: 25; box-shadow: var(--shadow-3); background: var(--surface); }
+.ana-scale { padding: 8px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
+.ana-big { font-size: 19px; font-weight: 700; color: var(--text); }
+.ana-structs { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; max-height: 150px; overflow-y: auto; }
+.side-card { box-shadow: var(--shadow-2); }
+@media (max-width: 1050px) { .hide-narrow { display: none; } .side { top: 44px; bottom: 36px; width: 250px; } }</style>
