@@ -144,6 +144,7 @@ public sealed partial class WebBridge : IDisposable
             ["skin.list"] = async _ => SkinList(),
             ["skin.preview"] = async p => SkinPreview(p),
             ["skin.set"] = async p => SkinSet(p),
+            ["skin.setModel"] = async p => SkinSetModel(p),
             ["skin.reset"] = async _ => SkinReset(),
             ["skin.import"] = async _ => await SkinImportAsync(),
             ["skin.lookupMojang"] = async p => await SkinLookupMojangAsync(p),
@@ -255,6 +256,7 @@ public sealed partial class WebBridge : IDisposable
             }
         }
         catch { }
+        try { DisposeJavaChunkSessions(); } catch { }   // 结束区块编辑的 Java 会话进程
     }
     // ================================================================ 小工具
 

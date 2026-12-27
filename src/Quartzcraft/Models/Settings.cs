@@ -100,7 +100,10 @@ public sealed class Settings
 
     // 皮肤
     public string? ActiveSkinPath { get; set; }
+    /// <summary>最近一次选择的手臂模型：classic = 粗臂（经典 4px），slim = 细臂（Alex 3px）。</summary>
     public string SkinModel { get; set; } = "classic";
+    /// <summary>每张皮肤各自选择的手臂模型（键 = 皮肤条目路径，内置史蒂夫用空串；值 = classic / slim）。没选过的皮肤走默认（正版获取到的按 Mojang 的 variant，其余经典）。</summary>
+    public Dictionary<string, string> SkinModels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     // 联机
     public bool EnableTerracotta { get; set; } = true;

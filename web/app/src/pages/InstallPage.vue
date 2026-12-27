@@ -41,8 +41,9 @@
       </div>
       <div v-else class="ver-list">
         <button v-for="v in filteredVersions" :key="v.id" class="ver-row" :class="{ on: selected === v.id }" @click="selected = v.id">
+          <img class="ver-block-ico" :src="versionIcon(v.id, v.type).src" :title="versionIcon(v.id, v.type).label" :alt="versionIcon(v.id, v.type).label" draggable="false" />
           <span class="ver-id num">{{ v.id }}</span>
-          <span class="chip" :class="v.type === 'release' ? 'ok' : ''">{{ v.type === 'release' ? '正式版' : v.type === 'snapshot' ? '快照' : v.typeName }}</span>
+          <span class="chip" :class="versionKind(v.id, v.type) === 'release' ? 'ok' : versionKind(v.id, v.type) === 'april' ? 'accent' : ''">{{ versionChipText(v) }}</span>
           <span class="tiny muted grow" style="text-align: right">{{ fmtDate(v.releaseTime) }}</span>
         </button>
       </div>
@@ -95,6 +96,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import Icon from '../components/Icon.vue';
 import { invoke, onEvent } from '../bridge';
 import { state, navigate, toast } from '../store';
+import { versionIcon, versionKind } from '../versionIcons';
 
 const mode = ref<'new' | 'browse'>('new');
 const catalog = ref<any>(null);
@@ -120,6 +122,10 @@ const loaders = [
 ];
 function loaderLabel(k: string) { return loaders.find((l) => l.key === k)?.label || k; }
 function loaderImg(k: string) { return k === 'vanilla' ? '/legacy-icons/icons/ver-vanilla.png' : '/legacy-icons/icons/' + k + '.png'; }
+function versionChipText(v: any) {
+  const kind = versionKind(v.id, v.type);
+  return kind === 'april' ? '愚人节版' : kind === 'snapshot' ? '快照' : kind === 'old' ? '远古版' : '正式版';
+}
 
 const filteredVersions = computed(() => {
   const all = catalog.value?.versions || [];
@@ -227,7 +233,10 @@ onUnmounted(() => { offLog?.(); offDone?.(); offStarted?.(); });
 .ver-row.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--accent-text); }
 .ver-id { font-size: 12.5px; font-weight: 500; }
 .ver-row .chip { height: 20px; font-size: 10.5px; padding: 0 6px; }
-.loader-ico { width: 16px; height: 16px; object-fit: contain; vertical-align: -3px; margin-right: 3px; image-rendering: auto; }\n.loader-chip { height: 34px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: all var(--dur) var(--ease); }
+.loader-ico { width: 16px; height: 16px; object-fit: contain; vertical-align: -3px; margin-right: 3px; image-rendering: auto; }
+.ver-block-ico { width: 22px; height: 22px; object-fit: contain; flex: none; image-rendering: auto; }
+.loader-chip {
+ height: 34px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: all var(--dur) var(--ease); }
 .loader-chip:hover { background: var(--surface-3); }
 .loader-chip:active { transform: scale(0.97); }
 .loader-chip.on { background: var(--accent); border-color: transparent; color: var(--text-invert); }

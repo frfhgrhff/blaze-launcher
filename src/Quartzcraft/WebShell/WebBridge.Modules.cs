@@ -124,8 +124,50 @@ public sealed partial class WebBridge
                 builtin = e.Builtin,
                 isOfficial = e.IsOfficial,
                 active = active is not null && ReferenceEquals(active, e),
+                model = SkinModelOf(e),
             }).ToArray(),
         };
+    }
+
+    /// <summary>某张皮肤当前的手臂模型：用户选过的优先，其次正版获取时的 variant，最后经典粗臂。</summary>
+    private string SkinModelOf(SkinEntry e)
+    {
+        var fallback = _skinProfiles.TryGetValue(e.Path, out var prof) && !string.IsNullOrEmpty(prof.Model) ? prof.Model : "classic";
+        return _app.Skins.ModelOf(e, fallback);
+    }
+
+    /// <summary>切换某张皮肤的手臂粗细（任何皮肤都可以：内置史蒂夫、Alex、导入的、正版获取的）。结果按皮肤记住。</summary>
+    private object SkinSetModel(JsonElement p)
+    {
+        try
+        {
+            var idx = Int(p, "index", -1);
+            var entries = _app.Skins.Entries;
+            if (idx < 0 || idx >= entries.Count) return new { ok = false, error = "没有这个皮肤" };
+            var e = entries[idx];
+            var model = Str(p, "model").Trim().ToLowerInvariant() == "slim" ? "slim" : "classic";
+            var settings = _app.Settings;
+            settings.SkinModels ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            settings.SkinModels[e.Builtin ? "" : e.Path] = model;
+            settings.SkinModel = model;
+            settings.Save();
+            // 这张皮肤已经应用到当前正版账号时，账号的 SkinModel 跟着改
+            try
+            {
+                var acc = _app.Accounts.Current;
+                if (acc is not null && _skinProfiles.TryGetValue(e.Path, out var prof) &&
+                    !string.IsNullOrEmpty(acc.SkinUrl) &&
+                    string.Equals(prof.SkinUrl, acc.SkinUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    acc.SkinModel = model;
+                    _app.Accounts.Save();
+                }
+            }
+            catch { }
+            Log.Info("WebBridge", $"皮肤手臂粗细：{e.Label} → {(model == "slim" ? "细臂（Alex 3px）" : "粗臂（经典 4px）")}");
+            return new { ok = true, model, list = SkinList() };
+        }
+        catch (Exception ex) { return new { ok = false, error = ex.Message }; }
     }
 
     private static string? SafePngBytes(string path)
@@ -157,7 +199,7 @@ public sealed partial class WebBridge
                     url = "data:image/png;base64," + Convert.ToBase64String(PngWriter.Encode(argb, img.Width, img.Height));
                 }
             }
-            return new { ok = true, label = e.Label, originText = e.OriginText, dataUrl = url ?? "" };
+            return new { ok = true, label = e.Label, originText = e.OriginText, dataUrl = url ?? "", model = SkinModelOf(e) };
         }
         catch (Exception ex) { return new { ok = false, error = ex.Message }; }
     }

@@ -61,7 +61,7 @@
       <section class="card tile">
         <header class="tile-head">
           <div class="tile-icon"><Icon name="server" :size="17" /></div>
-          <div class="grow"><div class="tile-title">固定服务器</div><div class="tiny muted">实时在线人数 · 开服 / 关服状态（每 20 秒刷新）</div></div>
+          <div class="grow"><div class="tile-title">固定服务器</div><div class="tiny muted">实时在线人数 · 开服 / 无法连接（支持 SRV 解析，每 20 秒刷新）</div></div>
           <button class="btn sm ghost" @click="pingAll"><Icon name="refresh" :size="13" :class="{ spin: pinging }" /> 刷新</button>
         </header>
         <div v-if="shownServers.length" class="list">
@@ -75,11 +75,12 @@
               <span class="tiny muted ellipsis">{{ s.ip }}</span>
               <span class="tiny srv-line">
                 <template v-if="statusOf(s).state === 'ok'">
-                  <b :class="statusOf(s).cls === 'on' ? 'ok-text' : 'off-text'">{{ statusOf(s).cls === 'on' ? '开服' : '关服' }}</b>
+                  <b class="ok-text">开服</b>
                   · 在线 <b class="num">{{ statusOf(s).online }}</b>/{{ statusOf(s).max }} · {{ statusOf(s).latency }} ms
+                  <template v-if="statusOf(s).srv"> · SRV → {{ statusOf(s).resolvedHost }}:{{ statusOf(s).resolvedPort }}</template>
                 </template>
                 <template v-else-if="statusOf(s).state === 'loading'">正在检测…</template>
-                <template v-else><b class="off-text">关服</b> · {{ statusOf(s).error || '无法连接' }}</template>
+                <template v-else><b class="off-text">无法连接</b> · {{ statusOf(s).error || '连接失败' }}</template>
               </span>
             </span>
             <span class="star" :class="{ on: pinnedServerKeys.includes(s.key) }" title="固定 / 取消" @click.stop="togglePin('server', s.key)">★</span>
@@ -232,9 +233,13 @@ function togglePin(kind: 'world' | 'server', key: string) {
 function statusOf(s: any) {
   const p = pings[s.ip];
   if (!p) return { state: 'loading', cls: 'unknown' };
-  if (!p.ok) return { state: 'fail', cls: 'off', error: p.error || '无法连接' };
-  const on = (p.online ?? 0) > 0 || (p.max ?? 0) > 0;
-  return { state: 'ok', cls: on ? 'on' : 'off', online: p.online ?? 0, max: p.max ?? 0, latency: p.latencyMs ?? 0, version: p.version, motd: p.motd };
+  // 连接失败 ≠ 关服：只说「无法连接」并附上原因（超时 / 域名解析失败 / 被拒绝 …），不做武断判断
+  if (!p.ok) return { state: 'fail', cls: 'off', error: p.error || '连接失败' };
+  // 能完成 SLP 握手就说明服务器在线；online 为 0 只表示此刻没人，不代表关服
+  return {
+    state: 'ok', cls: 'on', online: p.online ?? 0, max: p.max ?? 0, latency: p.latencyMs ?? 0, version: p.version, motd: p.motd,
+    srv: !!p.srv, resolvedHost: p.resolvedHost || '', resolvedPort: p.resolvedPort ?? 0,
+  };
 }
 let pingTimer = 0;
 async function pingAll() {

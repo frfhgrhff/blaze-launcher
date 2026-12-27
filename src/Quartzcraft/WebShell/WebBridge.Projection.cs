@@ -115,6 +115,8 @@ public sealed partial class WebBridge
             colors,
             blocks = blocksGz,
             counts = top,
+            entities = Array.Empty<object>(),
+            entityCount = 0,
             path,
         };
     }
@@ -144,9 +146,22 @@ public sealed partial class WebBridge
             }
         }
 
+        // 实体（只保留 id 与投影内坐标；前端用标记盒绘制，不画真实模型）
+        var entities = new List<object>();
+        if (nv.TryGetProperty("entities", out var ents) && ents.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var e in ents.EnumerateArray())
+            {
+                double D(string k) => e.TryGetProperty(k, out var d) && d.ValueKind == JsonValueKind.Number ? d.GetDouble() : 0;
+                var id = e.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() ?? "" : "";
+                if (id.Length == 0) continue;
+                entities.Add(new { id, x = D("x"), y = D("y"), z = D("z") });
+            }
+        }
+
         var format = S("format");
         var formatName = Enum.TryParse<ProjectionFormat>(format, out var fmt) ? ProjectionFormatVersion.FormatName(fmt) : "未知";
-        Log.Info("WebBridge", $"投影已加载（Rust 核心）：{S("name")} {I("sizeX")}×{I("sizeY")}×{I("sizeZ")} 非空气 {L("nonAir")}（{sw.ElapsedMilliseconds}ms）");
+        Log.Info("WebBridge", $"投影已加载（Rust 核心）：{S("name")} {I("sizeX")}×{I("sizeY")}×{I("sizeZ")} 非空气 {L("nonAir")} 实体 {entities.Count}（{sw.ElapsedMilliseconds}ms）");
         return new
         {
             ok = true,
@@ -163,6 +178,8 @@ public sealed partial class WebBridge
             colors,
             blocks = S("blocksGz"),
             counts = top.ToArray(),
+            entities = entities.ToArray(),
+            entityCount = entities.Count,
             path,
             engine = "rust",
         };

@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Quartzcraft.Core;
 using Quartzcraft.Models;
+using Quartzcraft.WebShell;
 
 namespace Quartzcraft.Services;
 
@@ -1397,7 +1398,17 @@ public sealed class LaunchService
         }
     }
 
-    private static List<string> ExpandArguments(List<JsonArgument> args, Dictionary<string, string> tokens)    {
+    internal static List<string> ExpandArguments(List<JsonArgument> args, Dictionary<string, string> tokens)    {
+        // 优先 Rust 原生核心：规则求值（os / arch / features）+ 占位符展开（含 ${key:-默认值}）都在 breeze_core 里做；
+        // 原生不可用 / 返回 null（QC_NO_RUST_CORE=1、DLL 缺失）时回退下面的 C# 实现，两边逐字一致。
+        if (args.Count == 0) return new List<string>();
+        var viaNative = BreezeCore.TryExpandArguments(
+            JsonSerializer.Serialize(args, Json.Compact),
+            JsonSerializer.Serialize(tokens, Json.Compact),
+            GameService.PlatformName,
+            GameService.PlatformArch);
+        if (viaNative is not null) return viaNative;
+
         var result = new List<string>();
         foreach (var arg in args)
         {

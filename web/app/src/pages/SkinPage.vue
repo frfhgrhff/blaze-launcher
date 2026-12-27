@@ -3,7 +3,7 @@
     <div class="head">
       <div>
         <div class="page-title">皮肤</div>
-        <div class="page-sub">内置与本地导入的皮肤 · 可旋转的 3D 角色预览（头 / 身体 / 四肢 + 第二层帽子 / 衣服 / 袖子）+ 原始 64×64 贴图</div>
+        <div class="page-sub">内置与本地导入的皮肤 · 可旋转的 3D 角色预览（头 / 身体 / 四肢 + 第二层帽子 / 衣服 / 袖子，手臂粗细可调）+ 原始 64×64 贴图</div>
       </div>
       <div class="row" style="gap: 8px">
         <button class="btn" @click="importSkin"><Icon name="folder" :size="14" /> 导入皮肤 PNG…</button>
@@ -52,6 +52,14 @@
           <button class="btn primary" :disabled="selected < 0 || selected === activeIndex" @click="useSkin"><Icon name="check" :size="14" /> {{ selected === activeIndex ? '当前正在使用' : '使用这个皮肤' }}</button>
           <button class="btn" :disabled="selected < 0 || busyApply" title="把获取到的正版皮肤 URL / 披风 / 模型写入当前账号" @click="applyAccount"><Icon name="user" :size="14" /> 应用到当前账号</button>
         </div>
+        <div class="arm-model">
+          <span class="tiny muted">手臂粗细</span>
+          <div class="arm-seg">
+            <button class="btn sm ghost" :class="{ soft: armModel === 'classic' }" :disabled="selected < 0 || !previewUrl" title="经典模型：手臂 4px 宽（Steve / 默认）" @click="setArmModel('classic')">粗臂 · 经典 4px</button>
+            <button class="btn sm ghost" :class="{ soft: armModel === 'slim' }" :disabled="selected < 0 || !previewUrl" title="纤细模型：手臂 3px 宽（Alex）" @click="setArmModel('slim')">细臂 · Alex 3px</button>
+          </div>
+        </div>
+        <div class="tiny muted" style="margin-top: 5px; line-height: 1.6">史蒂夫、Alex 或任何导入的皮肤都能单独切换手臂粗细；选择按皮肤记住，预览立即生效，应用到当前账号时也会带上这个模型。</div>
         <div class="row" style="gap: 8px; margin-top: 8px">
           <button class="btn" :disabled="selected < 0 || busyPack" @click="createPack"><Icon name="box" :size="14" /> {{ busyPack ? '生成中…' : '生成离线皮肤资源包' }}</button>
           <span class="tiny muted" style="align-self: center">写进当前实例的 resourcepacks</span>
@@ -109,6 +117,8 @@ const paletteColors = ['#1a1a1a', '#4b4b4b', '#8b8b8b', '#d9d9d9', '#ffffff', '#
 const undoStack = ref<ImageData[]>([]);
 const editName = ref('');
 const editSaving = ref(false);
+/** 手臂模型：classic = 粗臂（4px，Steve）；slim = 细臂（3px，Alex）。任何皮肤都能切换，结果按皮肤保存在设置里。 */
+const armModel = ref<'classic' | 'slim'>('classic');
 let painting = false, lastPx = -1, lastPy = -1;
 
 // ================= 可旋转的 3D 角色皮肤预览（Canvas 2D 软件光栅；真实 64×64 皮肤 UV） =================
@@ -135,14 +145,28 @@ const RLEG_OVER: Record<string, Tex> = { top: [4, 32, 4, 4], bottom: [8, 32, 4, 
 const LLEG_BASE: Record<string, Tex> = { top: [20, 48, 4, 4], bottom: [24, 48, 4, 4], right: [16, 52, 4, 12], front: [20, 52, 4, 12], left: [24, 52, 4, 12], back: [28, 52, 4, 12] };
 const LLEG_OVER: Record<string, Tex> = { top: [4, 48, 4, 4], bottom: [8, 48, 4, 4], right: [0, 52, 4, 12], front: [4, 52, 4, 12], left: [8, 52, 4, 12], back: [12, 52, 4, 12] };
 
-const PARTS: Part[] = [
-  { name: 'rleg', cx: -2, cy: 6, cz: 0, w: 4, h: 12, d: 4, base: RLEG_BASE, over: RLEG_OVER },
-  { name: 'lleg', cx: 2, cy: 6, cz: 0, w: 4, h: 12, d: 4, base: LLEG_BASE, over: LLEG_OVER },
-  { name: 'body', cx: 0, cy: 18, cz: 0, w: 8, h: 12, d: 4, base: BODY_BASE, over: BODY_OVER },
-  { name: 'rarm', cx: -6, cy: 18, cz: 0, w: 4, h: 12, d: 4, base: RARM_BASE, over: RARM_OVER },
-  { name: 'larm', cx: 6, cy: 18, cz: 0, w: 4, h: 12, d: 4, base: LARM_BASE, over: LARM_OVER },
-  { name: 'head', cx: 0, cy: 28, cz: 0, w: 8, h: 8, d: 8, base: HEAD_BASE, over: HEAD_OVER },
-];
+// 细臂（Alex / slim，3px 宽）贴图 UV：手臂宽 3、厚 4，与粗臂（4×4）的展开长度不同，坐标整体前移 1px
+const RARM_SLIM_BASE: Record<string, Tex> = { top: [44, 16, 3, 4], bottom: [47, 16, 3, 4], right: [40, 20, 4, 12], front: [44, 20, 3, 12], left: [47, 20, 4, 12], back: [51, 20, 3, 12] };
+const RARM_SLIM_OVER: Record<string, Tex> = { top: [44, 32, 3, 4], bottom: [47, 32, 3, 4], right: [40, 36, 4, 12], front: [44, 36, 3, 12], left: [47, 36, 4, 12], back: [51, 36, 3, 12] };
+const LARM_SLIM_BASE: Record<string, Tex> = { top: [36, 48, 3, 4], bottom: [39, 48, 3, 4], right: [32, 52, 4, 12], front: [36, 52, 3, 12], left: [39, 52, 4, 12], back: [43, 52, 3, 12] };
+const LARM_SLIM_OVER: Record<string, Tex> = { top: [52, 48, 3, 4], bottom: [55, 48, 3, 4], right: [48, 52, 4, 12], front: [52, 52, 3, 12], left: [55, 52, 4, 12], back: [59, 52, 3, 12] };
+
+/** 按手臂粗细返回身体部件：粗臂手臂中心 ±6、宽 4；细臂中心 ±5.5、宽 3（贴到身体两侧，不悬空）。 */
+function partsFor(slim: boolean): Part[] {
+  const rArm: Part = slim
+    ? { name: 'rarm', cx: -5.5, cy: 18, cz: 0, w: 3, h: 12, d: 4, base: RARM_SLIM_BASE, over: RARM_SLIM_OVER }
+    : { name: 'rarm', cx: -6, cy: 18, cz: 0, w: 4, h: 12, d: 4, base: RARM_BASE, over: RARM_OVER };
+  const lArm: Part = slim
+    ? { name: 'larm', cx: 5.5, cy: 18, cz: 0, w: 3, h: 12, d: 4, base: LARM_SLIM_BASE, over: LARM_SLIM_OVER }
+    : { name: 'larm', cx: 6, cy: 18, cz: 0, w: 4, h: 12, d: 4, base: LARM_BASE, over: LARM_OVER };
+  return [
+    { name: 'rleg', cx: -2, cy: 6, cz: 0, w: 4, h: 12, d: 4, base: RLEG_BASE, over: RLEG_OVER },
+    { name: 'lleg', cx: 2, cy: 6, cz: 0, w: 4, h: 12, d: 4, base: LLEG_BASE, over: LLEG_OVER },
+    { name: 'body', cx: 0, cy: 18, cz: 0, w: 8, h: 12, d: 4, base: BODY_BASE, over: BODY_OVER },
+    rArm, lArm,
+    { name: 'head', cx: 0, cy: 28, cz: 0, w: 8, h: 8, d: 8, base: HEAD_BASE, over: HEAD_OVER },
+  ];
+}
 
 function rot(x: number, y: number, z: number): [number, number, number] {
   const cy = Math.cos(yaw), sy = Math.sin(yaw);
@@ -198,7 +222,7 @@ function drawSkin() {
   // 脚底在画布下方约 80% 处（皮肤坐标 y=0 是脚底，头顶 y=32）
   const cx = W / 2, cyy = H * 0.80;
   pending = [];
-  for (const part of PARTS) {
+  for (const part of partsFor(armModel.value === 'slim')) {
     const center: [number, number, number] = [part.cx, part.cy, part.cz];
     const half: [number, number, number] = [part.w / 2, part.h / 2, part.d / 2];
     addFace(part, part.base, half, center, 0, false);
@@ -274,10 +298,23 @@ async function select(i: number) {
     const res = await invoke<any>('skin.preview', { index: i });
     if (res?.ok) {
       previewUrl.value = res.dataUrl || ''; previewLabel.value = res.label || ''; previewOrigin.value = res.originText || '';
+      armModel.value = res.model === 'slim' ? 'slim' : 'classic';
       await nextTick(); if (previewUrl.value) loadSkinImage(previewUrl.value);
       if (editorOpen.value) { await nextTick(); initEditor(); }
     }
   } catch { /* ignore */ }
+}
+async function setArmModel(m: 'classic' | 'slim') {
+  if (selected.value < 0 || armModel.value === m) return;
+  const prev = armModel.value;
+  armModel.value = m;            // 预览先行，界面立即变粗细
+  scheduleDraw();
+  try {
+    const res = await invoke<any>('skin.setModel', { index: selected.value, model: m });
+    if (!res?.ok) { armModel.value = prev; scheduleDraw(); toast(res?.error || '保存手臂粗细失败', 'error', 5000); return; }
+    if (res.list) apply(res.list);
+    toast(m === 'slim' ? '已切换为细臂（Alex 3px）' : '已切换为粗臂（经典 4px）', 'ok', 2500);
+  } catch (e: any) { armModel.value = prev; scheduleDraw(); toast(e.message, 'error', 5000); }
 }
 async function useSkin() {
   if (selected.value < 0) return;
@@ -446,6 +483,8 @@ onUnmounted(() => {
 .raw-box { margin-top: 8px; border-radius: 10px; border: 1px solid var(--border); padding: 8px; display: flex; justify-content: center; }
 .raw-img { width: 180px; height: 180px; object-fit: contain; image-rendering: pixelated; }
 .skin-name { font-size: 13.5px; font-weight: 600; }
+.arm-model { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.arm-seg { display: inline-flex; gap: 4px; }
 .entries { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
 .mojang-card { grid-column: 1 / -1; padding: 14px 16px; }
 .entry { display: flex; align-items: center; gap: 10px; padding: 12px 14px; cursor: pointer; transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }

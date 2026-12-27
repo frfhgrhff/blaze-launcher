@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Quartzcraft.Core;
 
 namespace Quartzcraft.WebShell;
 
@@ -19,6 +20,40 @@ public sealed partial class WebBridge
     {
         var address = Str(p, "address").Trim();
         if (address.Length == 0) return new { ok = false, error = "请输入服务器地址" };
+
+        // 优先走 Rust 原生核心（breeze_server_ping）：带 DNS SRV 查询（_minecraft._tcp.域名）+ SLP 握手。
+        // 只直连 域名:25565 会把靠 SRV 指向真实主机 / 端口的在线服务器误判成「关服」。
+        // 原生不可用（或 QC_NO_RUST_CORE=1）时回退到下面的 C# 直连实现。
+        if (BreezeCore.TryServerPing(address) is { } native)
+        {
+            string NS(string k) => native.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            int? NI(string k) => native.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : (int?)null;
+            bool NB(string k) => native.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+            if (!NB("ok"))
+            {
+                Log.Warn("WebBridge", $"服务器探测失败（Rust 核心）：{address} → {NS("error")}（{NI("latencyMs") ?? 0}ms）");
+                return new { ok = false, address, host = NS("host"), port = NI("port") ?? 25565, srv = NB("srv"), error = NS("error"), online = (int?)null, latencyMs = NI("latencyMs") ?? 0, engine = BreezeCore.Version };
+            }
+            Log.Info("WebBridge", $"服务器在线（Rust 核心）：{address} → {NS("resolvedHost")}:{NI("resolvedPort") ?? 25565}{(NB("srv") ? "（SRV）" : "")} 在线 {NI("online")}/{NI("max")}，{NI("latencyMs") ?? 0}ms");
+            return new
+            {
+                ok = true,
+                address,
+                host = NS("host"),
+                port = NI("port") ?? 25565,
+                resolvedHost = NS("resolvedHost"),
+                resolvedPort = NI("resolvedPort") ?? 25565,
+                srv = NB("srv"),
+                online = NI("online"),
+                max = NI("max"),
+                version = NS("version"),
+                motd = NS("motd"),
+                protocol = NI("protocol"),
+                latencyMs = NI("latencyMs") ?? 0,
+                engine = BreezeCore.Version,
+            };
+        }
+
         try
         {
             var (host, port) = SplitAddress(address);

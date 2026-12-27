@@ -366,21 +366,33 @@ public sealed partial class WebBridge
         path = kv.Value,
     }).ToArray();
 
-    private ChunkMap RequireChunkMap(string instanceName, string worldFolder, int dim, out McInstance instance, out string worldPath)
+    private string ResolveWorldPath(string instanceName, string worldFolder, out McInstance instance)
     {
         if (!string.IsNullOrEmpty(worldFolder) && _importedWorlds.TryGetValue(worldFolder, out var importedPath))
         {
             // 导入的存档：直接按目录打开，不去找实例 / 版本，也不要求「已安装」
             instance = null!;
-            worldPath = importedPath;
+            return importedPath;
         }
-        else
-        {
-            instance = RequireInstance(instanceName);
-            var world = _app.Worlds.Scan(instance).FirstOrDefault(w => w.Folder == worldFolder || w.Name == worldFolder)
-                        ?? throw new InvalidOperationException("找不到存档：" + worldFolder);
-            worldPath = world.Path;
-        }
+        instance = RequireInstance(instanceName);
+        var world = _app.Worlds.Scan(instance).FirstOrDefault(w => w.Folder == worldFolder || w.Name == worldFolder)
+                    ?? throw new InvalidOperationException("找不到存档：" + worldFolder);
+        return world.Path;
+    }
+
+    /// <summary>解析世界目录与该维度的 region 目录（区块编辑的 Java / C# 两条引擎共用）。</summary>
+    private string RequireRegionDir(string instanceName, string worldFolder, int dim, out string worldPath)
+    {
+        worldPath = ResolveWorldPath(instanceName, worldFolder, out _);
+        var regionDir = ChunkMap.DimRegionDir(worldPath, dim);
+        if (!Directory.Exists(regionDir))
+            throw new InvalidOperationException("这个维度还没有生成过（缺少 region 目录）");
+        return regionDir;
+    }
+
+    private ChunkMap RequireChunkMap(string instanceName, string worldFolder, int dim, out McInstance instance, out string worldPath)
+    {
+        worldPath = ResolveWorldPath(instanceName, worldFolder, out instance);
         var regionDir = ChunkMap.DimRegionDir(worldPath, dim);
         if (!Directory.Exists(regionDir))
             throw new InvalidOperationException("这个维度还没有生成过（缺少 region 目录）");
@@ -437,6 +449,10 @@ public sealed partial class WebBridge
         var dim = Int(p, "dim", 0);
         try
         {
+            // 优先 Java 引擎（会话内缓存摘要、撤销栈、剪贴板）；Java 不可用时回退 C# ChunkMap
+            var regionDir = RequireRegionDir(instanceName, worldFolder, dim, out var worldPath);
+            var viaJava = await ChunkLoadJavaAsync(regionDir, worldPath);
+            if (viaJava is not null) return viaJava;
             var map = await Task.Run(() => RequireChunkMap(instanceName, worldFolder, dim, out _, out _));
             return ChunksPayload(map);
         }
@@ -476,6 +492,11 @@ public sealed partial class WebBridge
 
         try
         {
+            var regionDir = RequireRegionDir(instanceName, worldFolder, dim, out var worldPath);
+            // 优先 Java 引擎；返回 null 表示交给下面的 C# ChunkMap（Java 不可用 / 剪贴板在 C# 手里）
+            var viaJava = await ChunkOpJavaAsync(regionDir, worldPath, worldFolder, op, chunks, p, yMin, yMax);
+            if (viaJava is not null) return viaJava;
+
             var map = await Task.Run(() => RequireChunkMap(instanceName, worldFolder, dim, out _, out _));
             var label = worldFolder;
 
@@ -486,6 +507,7 @@ public sealed partial class WebBridge
                     if (chunks.Count == 0) return new { ok = false, error = "先左键选中要复制的区块" };
                     var clip = await Task.Run(() => map.CopyChunks(chunks, yMin, yMax, label));
                     if (!clip.Ok) return new { ok = false, error = clip.Error ?? "复制失败" };
+                    _javaClip = null;
                     _clipboard = clip;
                     return new { ok = true, message = $"已复制 {clip.Count} 个区块（Y {clip.YMin}…{clip.YMax}）", clipboard = ChunkClipboardInfo() };
                 }
@@ -494,10 +516,12 @@ public sealed partial class WebBridge
                     if (chunks.Count == 0) return new { ok = false, error = "先左键选中要剪切的区块" };
                     var clip = await Task.Run(() => map.CopyChunks(chunks, yMin, yMax, label));
                     if (!clip.Ok) return new { ok = false, error = clip.Error ?? "复制失败，未删除任何区块" };
+                    _javaClip = null;
                     _clipboard = clip;
                     var res = await Task.Run(() => map.DeleteChunks(chunks));
                     if (!res.Ok) return new { ok = false, error = res.Error ?? "剪切失败" };
-                    return new { ok = true, message = $"已剪切 {clip.Count} 个区块并写入存档", clipboard = ChunkClipboardInfo(), chunks = ChunkArray(map) };
+                    DropJavaChunkSession(regionDir);   // 磁盘已由 C# 改写，Java 会话内存里的区域文件作废
+                    return new { ok = true, message = $"已剪切 {clip.Count} 个区块并写入存档", clipboard = ChunkClipboardInfo(), chunks = ChunkArray(map), canUndo = map.CanUndo, undoDepth = map.UndoDepth };
                 }
                 case "paste":
                 {
@@ -508,16 +532,18 @@ public sealed partial class WebBridge
                     var transform = Str(p, "transform", "none");
                     var res = await Task.Run(() => map.Paste(_clipboard, tx, tz, transform));
                     if (!res.Ok) return new { ok = false, error = res.Error ?? "粘贴失败" };
+                    DropJavaChunkSession(regionDir);
                     var tLabel = ChunkNbt.TransformLabel(transform);
-                    return new { ok = true, message = $"已粘贴 {_clipboard.Count} 个区块到 ({tx}, {tz})" + (transform != "none" ? $"（{tLabel}）" : ""), chunks = ChunkArray(map) };
+                    return new { ok = true, message = $"已粘贴 {_clipboard.Count} 个区块到 ({tx}, {tz})" + (transform != "none" ? $"（{tLabel}）" : ""), chunks = ChunkArray(map), canUndo = map.CanUndo, undoDepth = map.UndoDepth };
                 }
                 case "regen":
                 {
                     if (chunks.Count == 0) return new { ok = false, error = "先左键选中要重新生成的区块" };
                     var res = await Task.Run(() => map.Regenerate(chunks, yMin, yMax));
                     if (!res.Ok) return new { ok = false, error = res.Error ?? "重新生成失败" };
+                    DropJavaChunkSession(regionDir);
                     var full = ChunkNbt.CoversFullHeight(yMin, yMax);
-                    return new { ok = true, message = full ? $"已移除 {res.Removed} 个区块，下次进游戏会按种子重新生成" : $"已清空 {chunks.Count} 个区块的 Y {yMin}…{yMax} 段", chunks = ChunkArray(map) };
+                    return new { ok = true, message = full ? $"已移除 {res.Removed} 个区块，下次进游戏会按种子重新生成" : $"已清空 {chunks.Count} 个区块的 Y {yMin}…{yMax} 段", chunks = ChunkArray(map), canUndo = map.CanUndo, undoDepth = map.UndoDepth };
                 }
                 case "air":
                 {
@@ -530,7 +556,8 @@ public sealed partial class WebBridge
                     if (ChunkNbt.CoversFullHeight(airMin, airMax)) airMax = ChunkNbt.WorldMaxY - 1;
                     var res = await Task.Run(() => map.Regenerate(chunks, airMin, airMax));
                     if (!res.Ok) return new { ok = false, error = res.Error ?? "替换为空气失败" };
-                    return new { ok = true, message = $"已把 {chunks.Count} 个区块的方块替换为空气（Y {airMin}…{airMax}）", chunks = ChunkArray(map) };
+                    DropJavaChunkSession(regionDir);
+                    return new { ok = true, message = $"已把 {chunks.Count} 个区块的方块替换为空气（Y {airMin}…{airMax}）", chunks = ChunkArray(map), canUndo = map.CanUndo, undoDepth = map.UndoDepth };
                 }
                 default:
                     return new { ok = false, error = "未知的区块操作：" + op };
@@ -550,11 +577,16 @@ public sealed partial class WebBridge
         var dim = Int(p, "dim", 0);
         try
         {
+            var regionDir = RequireRegionDir(instanceName, worldFolder, dim, out var worldPath);
+            var viaJava = await ChunkUndoJavaAsync(regionDir, worldPath);
+            if (viaJava is not null) return viaJava;
+
             var map = await Task.Run(() => RequireChunkMap(instanceName, worldFolder, dim, out _, out _));
             var had = map.CanUndo;
             // ChunkMap.Undo()：成功返回 null，失败返回错误文案；之前把返回值当成功标志写反了
             var msg = await Task.Run(() => map.Undo());
             var ok = had && msg is null;
+            if (ok) DropJavaChunkSession(regionDir);   // 磁盘已还原，Java 会话内存里的区域文件作废
             return new
             {
                 ok,
@@ -569,6 +601,7 @@ public sealed partial class WebBridge
 
     private object? ChunkClipboardInfo()
     {
+        if (_javaClip is not null) return _javaClip.Info;   // Java 会话持有的剪贴板（字段与 C# 版一致）
         if (_clipboard is null || !_clipboard.Ok) return null;
         return new
         {

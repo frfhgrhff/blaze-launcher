@@ -23,6 +23,7 @@
             <span class="chip accent">{{ proj.formatName }}</span>
             <span class="chip">{{ proj.sizeX }} × {{ proj.sizeY }} × {{ proj.sizeZ }}</span>
             <span class="chip">{{ proj.nonAir }} 个方块</span>
+            <span v-if="proj.entityCount" class="chip" :title="'投影里有 ' + proj.entityCount + ' 个实体：3D 里用彩色标记盒标出位置（不绘制生物模型）'">实体 {{ proj.entityCount }}</span>
             <span v-if="texLoaded" class="chip ok" :title="texNote">官方材质 {{ texLoaded }} 种 · 缺 {{ texMissing }}</span>
             <span v-if="proj.author" class="tiny muted">by {{ proj.author }}</span>
             <div class="grow"></div>
@@ -63,6 +64,18 @@
       </div>
 
       <aside class="side">
+        <div class="card side-card" v-if="proj && entityKinds.length">
+          <div class="section-title"><Icon name="users" :size="15" /> 投影实体 · {{ proj.entityCount }}</div>
+          <div class="mat-list">
+            <div v-for="e in entityKinds" :key="e.id" class="mat-row">
+              <span class="mat-color" :style="{ background: argb(e.color) }"></span>
+              <span class="grow ellipsis" :title="e.id">{{ shortName(e.id) }}</span>
+              <span class="tiny muted num">{{ e.count.toLocaleString() }}</span>
+            </div>
+          </div>
+          <div class="tiny muted" style="margin-top: 6px">标记盒颜色：金＝展示类（物品展示框 / 画 / 掉落物 / 船 / 矿车），蓝＝盔甲架与玩家，绿＝友好生物，紫＝水生 / 史莱姆，红＝其它生物。</div>
+        </div>
+
         <div class="card side-card" v-if="proj">
           <div class="section-title"><Icon name="package" :size="15" /> 主要材料</div>
           <div class="mat-list">
@@ -159,7 +172,9 @@
       <ul class="tiny muted note-list">
         <li>投影列表直接来自 <b>MCS 蓝图站</b> 的公开接口，不再走 CurseForge。</li>
         <li>选定实例后，<b>高于实例版本的投影会被隐藏</b>：低版本游戏打不开高版本的结构文件。</li>
-        <li>3D 预览用方块的代表色渲染（不是游戏贴图）；<b>WASD</b> 移动、<b>空格 / E</b> 上升、<b>Shift / Q</b> 下降、点击画面后移动鼠标转视角、滚轮调速、Esc 释放鼠标。</li>
+        <li>3D 预览优先使用官方方块贴图（取不到时用代表色）；<b>不透明方块先画，半透明液体 / 玻璃 / 冰后画并按到镜头的距离从远到近逐帧重排</b>，避免水中远近视差错乱。</li>
+        <li>投影里的<b>实体用彩色标记盒</b>标出位置与种类（不绘制生物模型；方块实体如箱子 / 告示牌只画方块本身）。标记盒不参与贴图，按类别着色。</li>
+        <li><b>WASD</b> 移动、<b>空格 / E</b> 上升、<b>Shift / Q</b> 下降、<b>R</b> 重置视角、点击画面后移动鼠标转视角、滚轮调速、Esc 释放鼠标。</li>
       </ul>
     </div>
   </div>
@@ -252,6 +267,21 @@ let texAtlas: HTMLCanvasElement | null = null, glTexVal: WebGLTexture | null = n
 let texTint: number[] = [];
 const texLoaded = ref(0), texMissing = ref(0), texNote = ref("");
 let indexCount = 0;
+// —— 半透明排序（水 / 玻璃 / 冰…）：不透明四边形在前、半透明在后；半透明每帧按到镜头距离降序重排索引 ——
+let opaqueIndexCount = 0;
+let transQuadCount = 0;
+let transCentroids = new Float32Array(0);   // 每个半透明四边形质心 (x,y,z)
+let transOrder = new Uint32Array(0);
+let transDist = new Float32Array(0);
+let transIdxScratch = new Uint32Array(0);
+let sortCamX = NaN, sortCamY = NaN, sortCamZ = NaN;
+let transSorted = false;
+// —— 实体标记盒（独立 VAO / 缓冲，绘制时不采样方块贴图）——
+let entVao: WebGLVertexArrayObject | null = null;
+let entPosBuf: WebGLBuffer | null = null, entColBuf: WebGLBuffer | null = null, entNrmBuf: WebGLBuffer | null = null, entUvBuf: WebGLBuffer | null = null, entAlphaBuf: WebGLBuffer | null = null, entIdxBuf: WebGLBuffer | null = null;
+let entityIndexCount = 0;
+let entityShown = 0;
+const entities = ref<any[]>([]);
 let raf = 0, lastT = 0;
 let camX = 0, camY = 0, camZ = 0, yaw = 0, pitch = 0;
 const keys = new Set<string>();
@@ -276,6 +306,21 @@ function blockAlpha(name: string): number {
 }
 let projSizeX = 0, projSizeY = 0, projSizeZ = 0;
 let meshSpan = 1;
+
+/** 实体标记盒颜色（按类别）：金＝展示类，蓝＝盔甲架 / 玩家，绿＝友好生物，紫＝水生 / 史莱姆，红＝其它生物。 */
+function entityColor(id: string): number {
+  const n = String(id || '').replace(/^minecraft:/, '').toLowerCase();
+  if (/item_frame|painting|^item$|^arrow$|spectral_arrow|trident|experience_orb|eye_of_ender|firework|boat|minecart|leash_knot|falling_block|tnt|end_crystal/.test(n)) return 0xF0C23A;
+  if (/armor_stand|^player$|npc|mannequin/.test(n)) return 0x3FB2F0;
+  if (/slime|magma_cube|squid|glow_squid|dolphin|axolotl|tadpole|fish|pufferfish|cod$|salmon|tropical_fish|glow_item|strider/.test(n)) return 0xC56BF0;
+  if (/villager|trader|golem|allay|wolf|cat$|ocelot|horse|donkey|mule|llama|camel|parrot|fox|rabbit|bee|panda|turtle|frog|goat|sniffer|sheep|cow|pig|chicken|mooshroom|sheep|polar_bear|strider|bat|snow_golem/.test(n)) return 0x5CD06E;
+  return 0xE85A55;
+}
+const entityKinds = computed(() => {
+  const m = new Map<string, number>();
+  for (const e of entities.value) { const id = String(e?.id || 'minecraft:unknown'); m.set(id, (m.get(id) || 0) + 1); }
+  return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([id, count]) => ({ id, count, color: entityColor(id) }));
+});
 
 function shortName(n: string) { return n.replace(/^minecraft:/, '').replace(/_/g, ' '); }
 function argb(c: number) { const u = c >>> 0; return `rgb(${(u >> 16) & 255},${(u >> 8) & 255},${u & 255})`; }
@@ -339,6 +384,7 @@ async function acceptProjection(res: any) {
   paletteBoxes = (res.palette || []).map((n: string) => blockBoxes(n));
   paletteOpaque = (res.palette || []).map((n: string) => isOpaqueName(n));
   paletteAlpha = (res.palette || []).map((n: string) => blockAlpha(n));
+  entities.value = Array.isArray(res.entities) ? res.entities : [];
   // gzip 解压方块数组（ushort 小端）
   const bin = atob(res.blocks || '');
   const bytes = new Uint8Array(bin.length);
@@ -448,7 +494,7 @@ const FACES: [number, number, number, number[][]][] = [
   [0, 0, -1, [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]]],
 ];
 
-// ===== 不完整方块 / 流体的近似几何（投影预览用；方块实体与实体仍只保留数据、不绘制模型）=====
+// ===== 不完整方块 / 流体的近似几何（投影预览用；实体用上面的标记盒表示，不绘制生物模型）=====
 const CUBE_BOX: number[][] = [[0, 0, 0, 1, 1, 1]];
 function parseStateName(name: string): { id: string; props: Record<string, string> } {
   const s = String(name || '').replace(/^minecraft:/, '');
@@ -510,6 +556,93 @@ function blockBoxes(name: string): number[][] {
   if (/_sapling$/.test(id) || /_tulip$/.test(id) || id === 'dandelion' || id === 'poppy' || id === 'blue_orchid' || id === 'allium' || id === 'oxeye_daisy' || id === 'cornflower' || id === 'lily_of_the_valley' || id === 'short_grass' || id === 'grass' || id === 'fern' || id === 'dead_bush' || id === 'sweet_berry_bush') return [[0.3125, 0, 0.3125, 0.6875, 0.8125, 0.6875]];
   return CUBE_BOX;
 }
+/** 生成实体标记盒网格（每个实体一个 0.6×0.8×0.6 的彩色小盒，底在实体坐标处），上传到独立 VAO（绘制时不采样方块贴图）。返回四边形数。 */
+function buildEntityMesh(y0: number, y1: number, sx: number, sz: number): number {
+  const ctx = gl;
+  entityIndexCount = 0; entityShown = 0;
+  if (!ctx) return 0;
+  const list = entities.value.filter((e: any) => {
+    const ex = Number(e?.x), ey = Number(e?.y), ez = Number(e?.z);
+    if (!isFinite(ex) || !isFinite(ey) || !isFinite(ez)) return false;
+    const fy = Math.floor(ey);
+    return fy >= y0 && fy <= y1 && ex >= -1 && ez >= -1 && ex <= sx + 1 && ez <= sz + 1;
+  }).slice(0, 4000);
+  if (!list.length) return 0;
+  const quads = list.length * 6;
+  const pos = new Float32Array(quads * 4 * 3), col = new Float32Array(quads * 4 * 3), nrm = new Float32Array(quads * 4 * 3);
+  const uvs = new Float32Array(quads * 4 * 2), alphas = new Float32Array(quads * 4), idx = new Uint32Array(quads * 6);
+  const ox = sx / 2, oz = sz / 2;
+  let v = 0, k = 0;
+  for (const e of list) {
+    const c = entityColor(e.id);
+    const cr = ((c >> 16) & 255) / 255, cg = ((c >> 8) & 255) / 255, cb = (c & 255) / 255;
+    const x0 = Number(e.x) - 0.3 - ox, yb = Number(e.y) + 0.05, z0 = Number(e.z) - 0.3 - oz;
+    const wx = 0.6, hy = 0.8, wz = 0.6;
+    for (let f = 0; f < 6; f++) {
+      const [nx, ny, nz, corners] = FACES[f];
+      const shade = ny === 1 ? 1.0 : ny === -1 ? 0.55 : ny !== 0 ? 0.82 : (nz !== 0 ? 0.7 : 0.86);
+      for (let q = 0; q < 4; q++) {
+        const co = corners[q];
+        pos[v * 3] = x0 + co[0] * wx; pos[v * 3 + 1] = yb + co[1] * hy; pos[v * 3 + 2] = z0 + co[2] * wz;
+        col[v * 3] = cr * shade; col[v * 3 + 1] = cg * shade; col[v * 3 + 2] = cb * shade;
+        nrm[v * 3] = nx; nrm[v * 3 + 1] = ny; nrm[v * 3 + 2] = nz;
+        alphas[v] = 1;
+        v++;
+      }
+      const base = v - 4;
+      idx[k++] = base; idx[k++] = base + 1; idx[k++] = base + 2; idx[k++] = base; idx[k++] = base + 2; idx[k++] = base + 3;
+    }
+  }
+  if (!entVao) {
+    entVao = ctx.createVertexArray();
+    entPosBuf = ctx.createBuffer(); entColBuf = ctx.createBuffer(); entNrmBuf = ctx.createBuffer();
+    entUvBuf = ctx.createBuffer(); entAlphaBuf = ctx.createBuffer(); entIdxBuf = ctx.createBuffer();
+    ctx.bindVertexArray(entVao);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, entPosBuf); ctx.enableVertexAttribArray(0); ctx.vertexAttribPointer(0, 3, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, entColBuf); ctx.enableVertexAttribArray(1); ctx.vertexAttribPointer(1, 3, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, entNrmBuf); ctx.enableVertexAttribArray(2); ctx.vertexAttribPointer(2, 3, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, entUvBuf); ctx.enableVertexAttribArray(3); ctx.vertexAttribPointer(3, 2, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ARRAY_BUFFER, entAlphaBuf); ctx.enableVertexAttribArray(4); ctx.vertexAttribPointer(4, 1, ctx.FLOAT, false, 0, 0);
+    ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, entIdxBuf);
+    ctx.bindVertexArray(null);
+  }
+  ctx.bindVertexArray(entVao);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, entPosBuf); ctx.bufferData(ctx.ARRAY_BUFFER, pos, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, entColBuf); ctx.bufferData(ctx.ARRAY_BUFFER, col, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, entNrmBuf); ctx.bufferData(ctx.ARRAY_BUFFER, nrm, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, entUvBuf); ctx.bufferData(ctx.ARRAY_BUFFER, uvs, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ARRAY_BUFFER, entAlphaBuf); ctx.bufferData(ctx.ARRAY_BUFFER, alphas, ctx.STATIC_DRAW);
+  ctx.bindBuffer(ctx.ELEMENT_ARRAY_BUFFER, entIdxBuf); ctx.bufferData(ctx.ELEMENT_ARRAY_BUFFER, idx, ctx.STATIC_DRAW);
+  ctx.bindVertexArray(null);
+  entityIndexCount = idx.length;
+  entityShown = list.length;
+  return quads;
+}
+
+/** 把半透明四边形按质心到镜头的距离从远到近排序，只重写索引缓冲里的半透明段（不重传顶点）。 */
+function sortTransparent() {
+  if (!gl || transQuadCount === 0) return;
+  const n = transQuadCount;
+  const cx = camX, cy = camY, cz = camZ;
+  const cen = transCentroids, dist = transDist, order = transOrder, out = transIdxScratch;
+  const vbase = (opaqueIndexCount / 6) * 4;
+  for (let i = 0; i < n; i++) {
+    const dx = cen[i * 3] - cx, dy = cen[i * 3 + 1] - cy, dz = cen[i * 3 + 2] - cz;
+    dist[i] = dx * dx + dy * dy + dz * dz;
+    order[i] = i;
+  }
+  order.sort((a, b) => dist[b] - dist[a]);   // 远 → 近
+  for (let i = 0; i < n; i++) {
+    const base = vbase + order[i] * 4;
+    const o = i * 6;
+    out[o] = base; out[o + 1] = base + 1; out[o + 2] = base + 2; out[o + 3] = base; out[o + 4] = base + 2; out[o + 5] = base + 3;
+  }
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+  gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, opaqueIndexCount * 4, out);
+  transSorted = true;
+  sortCamX = cx; sortCamY = cy; sortCamZ = cz;
+}
+
 function buildMesh() {
   if (!gl || !prog || !proj.value || !blocksCache) return;
   const blocks = blocksCache, sx = projSizeX, sy = projSizeY, sz = projSizeZ;
@@ -524,19 +657,30 @@ function buildMesh() {
     const p = blocks[(y * sz + z) * sx + x] - 1;
     return p >= 0 && paletteOpaque[p] === true;
   };
-  let quads = 0;
+  let opaqueQuads = 0, transQuads = 0;
   for (let y = y0; y <= y1; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) {
     const idx = (y * sz + z) * sx + x;
     const p = blocks[idx] - 1;
     if (p < 0 || paletteAir[p] !== false) continue;
     const boxes = paletteBoxes[p] || CUBE_BOX;
+    const translucent = (paletteAlpha[p] ?? 1) < 1;
     for (const bx of boxes) for (let f = 0; f < 6; f++) {
       const [nx, ny, nz] = FACES[f];
       if (isOpaque(x + nx, y + ny, z + nz)) continue;
-      quads++;
+      if (translucent) transQuads++; else opaqueQuads++;
     }
   }
-  if (quads === 0) { indexCount = 0; triangles.value = 0; meshBuilding.value = false; projError.value = '这个 Y 范围里没有方块'; drawGl(); return; }
+  // 实体标记盒（独立缓冲；返回四边形数）
+  const entQuads = buildEntityMesh(y0, y1, sx, sz);
+  opaqueIndexCount = opaqueQuads * 6;
+  transQuadCount = transQuads;
+  transCentroids = new Float32Array(transQuads * 3);
+  transOrder = new Uint32Array(transQuads);
+  transDist = new Float32Array(transQuads);
+  transIdxScratch = new Uint32Array(transQuads * 6);
+  transSorted = false; sortCamX = NaN; sortCamY = NaN; sortCamZ = NaN;
+  const quads = opaqueQuads + transQuads;
+  if (quads === 0 && entQuads === 0) { indexCount = 0; opaqueIndexCount = 0; transQuadCount = 0; triangles.value = 0; meshBuilding.value = false; projError.value = '这个 Y 范围里没有方块，也没有实体'; drawGl(); return; }
   triangles.value = quads * 2;
   const pos = new Float32Array(quads * 4 * 3);
   const col = new Float32Array(quads * 4 * 3);
@@ -545,7 +689,8 @@ function buildMesh() {
   const alphas = new Float32Array(quads * 4);
   const idx = new Uint32Array(quads * 6);
   const useTex = !!(texAtlas && glTexVal);
-  let v = 0, k = 0;
+  let v = 0, k = 0;                  // 不透明顶点 / 索引游标（从前向后）
+  let tv = opaqueQuads * 4, tk = opaqueQuads * 6, ti = 0;   // 半透明顶点 / 索引游标（接在不透明之后）
   const ox = sx / 2, oz = sz / 2;
   for (let y = y0; y <= y1; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) {
     const pi = (y * sz + z) * sx + x;
@@ -557,6 +702,7 @@ function buildMesh() {
     const tint = texTint[p] ?? 0xFFFFFF;
     const tr = ((tint >> 16) & 255) / 255, tg = ((tint >> 8) & 255) / 255, tb = (tint & 255) / 255;
     const palA = paletteAlpha[p] ?? 1;
+    const translucent = palA < 1;
     for (const bx of boxes) {
       const bx0 = bx[0], by0 = bx[1], bz0 = bx[2], bx1 = bx[3], by1 = bx[4], bz1 = bx[5];
       const dx = bx1 - bx0, dy = by1 - by0, dz = bz1 - bz0;
@@ -567,25 +713,35 @@ function buildMesh() {
         const slot = f === 0 ? 1 : f === 1 ? 2 : 0;   // 顶 / 底 / 侧面
         const kTile = p * 3 + slot;
         const tc = kTile % ATLAS_COLS, trw = Math.floor(kTile / ATLAS_COLS);
+        // 不透明四边形写在前段，半透明写在后段（之后整段先画不透明、再画半透明）
+        let wv = translucent ? tv : v;
+        const wk = translucent ? tk : k;
+        let cx = 0, cy = 0, cz = 0;
         for (let q = 0; q < 4; q++) {
           const co = corners[q];
-          pos[v * 3] = x + bx0 + co[0] * dx - ox; pos[v * 3 + 1] = y + by0 + co[1] * dy; pos[v * 3 + 2] = z + bz0 + co[2] * dz - oz;
-          if (useTex) { col[v * 3] = tr * shade; col[v * 3 + 1] = tg * shade; col[v * 3 + 2] = tb * shade; }
-          else { col[v * 3] = r * shade; col[v * 3 + 1] = g * shade; col[v * 3 + 2] = b * shade; }
-          nrm[v * 3] = nx; nrm[v * 3 + 1] = ny; nrm[v * 3 + 2] = nz;
-          alphas[v] = palA;
+          pos[wv * 3] = x + bx0 + co[0] * dx - ox; pos[wv * 3 + 1] = y + by0 + co[1] * dy; pos[wv * 3 + 2] = z + bz0 + co[2] * dz - oz;
+          if (translucent) { cx += pos[wv * 3]; cy += pos[wv * 3 + 1]; cz += pos[wv * 3 + 2]; }
+          if (useTex) { col[wv * 3] = tr * shade; col[wv * 3 + 1] = tg * shade; col[wv * 3 + 2] = tb * shade; }
+          else { col[wv * 3] = r * shade; col[wv * 3 + 1] = g * shade; col[wv * 3 + 2] = b * shade; }
+          nrm[wv * 3] = nx; nrm[wv * 3 + 1] = ny; nrm[wv * 3 + 2] = nz;
+          alphas[wv] = palA;
           let fu = 0, fv = 0;
           if (useTex) {
             if (f === 0 || f === 1) { fu = co[0]; fv = co[2]; }
             else if (f === 2 || f === 3) { fu = co[2]; fv = 1 - co[1]; }
             else { fu = co[0]; fv = 1 - co[1]; }
           }
-          uvs[v * 2] = (tc + fu) / ATLAS_COLS;
-          uvs[v * 2 + 1] = (trw + fv) / texRows;
-          v++;
+          uvs[wv * 2] = (tc + fu) / ATLAS_COLS;
+          uvs[wv * 2 + 1] = (trw + fv) / texRows;
+          wv++;
         }
-        const base = v - 4;
-        idx[k++] = base; idx[k++] = base + 1; idx[k++] = base + 2; idx[k++] = base; idx[k++] = base + 2; idx[k++] = base + 3;
+        const base = wv - 4;
+        idx[wk] = base; idx[wk + 1] = base + 1; idx[wk + 2] = base + 2; idx[wk + 3] = base; idx[wk + 4] = base + 2; idx[wk + 5] = base + 3;
+        if (translucent) {
+          // 记录质心（当前相机空间同坐标）用于每帧从远到近排序
+          transCentroids[ti * 3] = cx / 4; transCentroids[ti * 3 + 1] = cy / 4; transCentroids[ti * 3 + 2] = cz / 4;
+          ti++; tv = wv; tk = wk + 6;
+        } else { v = wv; k = wk + 6; }
       }
     }
   }
@@ -600,6 +756,7 @@ function buildMesh() {
   ctx.bindVertexArray(null);
   indexCount = idx.length;
   meshSpan = Math.max(sx, sy, sz);
+  transSorted = false;
   meshBuilding.value = false;
   drawGl();
 }
@@ -750,7 +907,7 @@ function drawGl() {
   gl.viewport(0, 0, cv.width, cv.height);
   gl.clearColor(0.80, 0.86, 0.93, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  if (indexCount === 0) return;
+  if (indexCount === 0 && entityIndexCount === 0) return;
   const aspect = cv.width / Math.max(1, cv.height);
   const span = meshSpan || 16;
   const projM = perspective(Math.PI / 3, aspect, Math.max(0.05, span / 2000), Math.max(400, span * 8));
@@ -764,8 +921,26 @@ function drawGl() {
   gl.uniform1f(gl.getUniformLocation(prog, 'uSpan'), span);
   if (glTexVal) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, glTexVal); gl.uniform1i(gl.getUniformLocation(prog, 'uTex'), 0); }
   gl.uniform1f(gl.getUniformLocation(prog, 'uUseTex'), glTexVal && texAtlas ? 1 : 0);
+  // ① 不透明方块（写深度）
+  gl.depthMask(true);
   gl.bindVertexArray(vao);
-  gl.drawElements(gl.TRIANGLES, indexCount, gl.UNSIGNED_INT, 0);
+  if (opaqueIndexCount > 0) gl.drawElements(gl.TRIANGLES, opaqueIndexCount, gl.UNSIGNED_INT, 0);
+  // ② 实体标记盒（独立 VAO，不采样贴图）
+  if (entityIndexCount > 0 && entVao) {
+    gl.uniform1f(gl.getUniformLocation(prog, 'uUseTex'), 0);
+    gl.bindVertexArray(entVao);
+    gl.drawElements(gl.TRIANGLES, entityIndexCount, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(vao);
+    gl.uniform1f(gl.getUniformLocation(prog, 'uUseTex'), glTexVal && texAtlas ? 1 : 0);
+  }
+  // ③ 半透明（水 / 玻璃 / 冰…）：相机移动后按质心到镜头的距离从远到近重排索引；
+  //    关闭深度写入，避免远近半透明面互相写深度导致排序失效
+  if (transQuadCount > 0) {
+    if (!transSorted || camX !== sortCamX || camY !== sortCamY || camZ !== sortCamZ) sortTransparent();
+    gl.depthMask(false);
+    gl.drawElements(gl.TRIANGLES, transQuadCount * 6, gl.UNSIGNED_INT, opaqueIndexCount * 4);
+    gl.depthMask(true);
+  }
   gl.bindVertexArray(null);
 }
 

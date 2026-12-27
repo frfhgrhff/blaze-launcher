@@ -59,6 +59,16 @@ struct Projection {
     counts: Vec<(String, i32)>,
     unsupported: Vec<(String, i32)>,
     non_air: i64,
+    entities: Vec<EntityInfo>,
+}
+
+/// 投影里的实体（只保留 id 与相对方块坐标；模型由前端用标记盒绘制）。
+#[derive(Debug, Clone)]
+struct EntityInfo {
+    id: String,
+    x: f64,
+    y: f64,
+    z: f64,
 }
 
 // ---------------------------------------------------------------------------
@@ -378,6 +388,7 @@ fn read_litematica(root: &Tag) -> Result<Projection, String> {
         counts: Vec::new(),
         unsupported: Vec::new(),
         non_air: 0,
+        entities: Vec::new(),
     };
 
     let meta = root.get("Metadata");
@@ -394,6 +405,39 @@ fn read_litematica(root: &Tag) -> Result<Projection, String> {
             proj.data_version = dv;
         }
     }
+    // 实体：根级 Entities 列表（pos 是相对投影原点的世界坐标，减去最小角换算成投影内坐标）
+    let mut ents = Vec::new();
+    push_entities(&mut ents, list_items(root.get("Entities")), min_x as f64, min_y as f64, min_z as f64, "pos", "blockPos");
+    // 也有工具把 Entities 放在各个 Region 里（pos 相对该区域最小角）：先加回区域原点，再减去投影最小角
+    for (_, region) in compound_items(regions_root) {
+        if !matches!(region, Tag::Compound(_)) {
+            continue;
+        }
+        let pos = region.get("Position");
+        let size = region.get("Size");
+        let px = int_of(pos, "x").unwrap_or(0);
+        let py = int_of(pos, "y").unwrap_or(0);
+        let pz = int_of(pos, "z").unwrap_or(0);
+        let rsx = int_of(size, "x").unwrap_or(0);
+        let rsy = int_of(size, "y").unwrap_or(0);
+        let rsz = int_of(size, "z").unwrap_or(0);
+        if rsx == 0 || rsy == 0 || rsz == 0 {
+            continue;
+        }
+        let rx0 = if rsx >= 0 { px } else { px + rsx + 1 };
+        let ry0 = if rsy >= 0 { py } else { py + rsy + 1 };
+        let rz0 = if rsz >= 0 { pz } else { pz + rsz + 1 };
+        push_entities(
+            &mut ents,
+            list_items(region.get("Entities")),
+            (min_x - rx0) as f64,
+            (min_y - ry0) as f64,
+            (min_z - rz0) as f64,
+            "pos",
+            "blockPos",
+        );
+    }
+    proj.entities = ents;
     Ok(proj)
 }
 
@@ -460,6 +504,7 @@ fn read_sponge(root: &Tag) -> Result<Projection, String> {
         counts: Vec::new(),
         unsupported: Vec::new(),
         non_air: 0,
+        entities: Vec::new(),
     };
     if let Some(dv) = int_of(Some(root), "DataVersion") {
         if dv > 0 {
@@ -498,6 +543,10 @@ fn read_sponge(root: &Tag) -> Result<Projection, String> {
         let y = (rest / l as i64) as usize;
         proj.blocks[(y * l as usize + z) * w as usize + x] = id;
     }
+    // 实体：Sponge 的 Entities 列表（Id + Pos，已是相对最小角的坐标）
+    let mut ents = Vec::new();
+    push_entities(&mut ents, list_items(root.get("Entities")), 0.0, 0.0, 0.0, "Pos", "pos");
+    proj.entities = ents;
     Ok(proj)
 }
 
@@ -545,6 +594,7 @@ fn read_structure(root: &Tag) -> Result<Projection, String> {
         counts: Vec::new(),
         unsupported: Vec::new(),
         non_air: 0,
+        entities: Vec::new(),
     };
     if let Some(dv) = int_of(Some(root), "DataVersion") {
         if dv > 0 {
@@ -576,6 +626,10 @@ fn read_structure(root: &Tag) -> Result<Projection, String> {
         }
         proj.blocks[((y as i64 * l as i64 + z as i64) * w as i64 + x as i64) as usize] = id;
     }
+    // 实体：结构方块 NBT 的 entities 列表（pos 相对结构原点，id 在 nbt.id 里）
+    let mut ents = Vec::new();
+    push_entities(&mut ents, list_items(root.get("entities")), 0.0, 0.0, 0.0, "pos", "blockPos");
+    proj.entities = ents;
     Ok(proj)
 }
 
@@ -764,6 +818,7 @@ fn read_mcedit(root: &Tag) -> Result<Projection, String> {
         counts: Vec::new(),
         unsupported: Vec::new(),
         non_air: 0,
+        entities: Vec::new(),
     };
 
     let mut names: Vec<String> = Vec::new();
@@ -819,6 +874,59 @@ fn read_mcedit(root: &Tag) -> Result<Projection, String> {
         .map(|(id, count)| (format!("minecraft:unknown_legacy_{id}（旧版数字 ID {id}，元数据 0）"), count))
         .collect();
     Ok(proj)
+}
+
+const MAX_ENTITIES: usize = 4000;
+
+fn tag_f64(t: &Tag) -> Option<f64> {
+    match t {
+        Tag::Double(v) => Some(*v),
+        Tag::Float(v) => Some(*v as f64),
+        Tag::Int(v) => Some(*v as f64),
+        Tag::Long(v) => Some(*v as f64),
+        Tag::Short(v) => Some(*v as f64),
+        _ => None,
+    }
+}
+
+/// 读 3 个数字：List<Double/Int…> 或 IntArray。
+fn vec3_of(t: Option<&Tag>) -> Option<(f64, f64, f64)> {
+    match t? {
+        Tag::List(items) if items.len() >= 3 => Some((tag_f64(&items[0])?, tag_f64(&items[1])?, tag_f64(&items[2])?)),
+        Tag::IntArray(v) if v.len() >= 3 => Some((v[0] as f64, v[1] as f64, v[2] as f64)),
+        _ => None,
+    }
+}
+
+fn entity_id_of(entry: &Tag) -> String {
+    let pick = |k: &str| entry.get(k).and_then(|v| v.as_str()).map(|s| s.to_string());
+    pick("Id")
+        .or_else(|| pick("id"))
+        .or_else(|| entry.get("nbt").and_then(|n| n.get("id")).and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_else(|| "minecraft:unknown".to_string())
+}
+
+/// 从实体列表提取 (id, x, y, z)，坐标减去投影最小角（min_x / min_y / min_z）。
+fn push_entities(out: &mut Vec<EntityInfo>, list: &[Tag], off_x: f64, off_y: f64, off_z: f64, pos_key: &str, block_key: &str) {
+    for e in list {
+        if out.len() >= MAX_ENTITIES {
+            break;
+        }
+        if !matches!(e, Tag::Compound(_)) {
+            continue;
+        }
+        let (x, y, z) = match vec3_of(e.get(pos_key)) {
+            Some(p) => p,
+            None => match vec3_of(e.get(block_key)) {
+                Some((bx, by, bz)) => (bx + 0.5, by, bz + 0.5),
+                None => continue,
+            },
+        };
+        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+            continue;
+        }
+        out.push(EntityInfo { id: entity_id_of(e), x: x - off_x, y: y - off_y, z: z - off_z });
+    }
 }
 
 static EMPTY: Tag = Tag::Compound(Vec::new());
@@ -897,6 +1005,7 @@ pub fn projection_load_json(path: &str) -> String {
             let blocks_gz = blocks_gz_base64(&proj.blocks);
             let counts: Vec<Value> = proj.counts.iter().map(|(name, count)| json!({ "name": name, "count": count })).collect();
             let unsupported: Vec<Value> = proj.unsupported.iter().map(|(name, count)| json!({ "name": name, "count": count })).collect();
+            let entities: Vec<Value> = proj.entities.iter().map(|e| json!({ "id": e.id, "x": e.x, "y": e.y, "z": e.z })).collect();
             json!({
                 "ok": true,
                 "name": proj.name,
@@ -912,6 +1021,8 @@ pub fn projection_load_json(path: &str) -> String {
                 "palette": proj.palette,
                 "counts": counts,
                 "unsupported": unsupported,
+                "entities": entities,
+                "entityCount": proj.entities.len(),
                 "blocksGz": blocks_gz,
                 "engine": "rust",
                 "elapsedMs": started.elapsed().as_millis() as u64,

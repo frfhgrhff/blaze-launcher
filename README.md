@@ -91,6 +91,32 @@
   - 登录码复制失败时回退到 `execCommand`（之前误发一个后端不存在的 `clipboard` action）；等待复制完成再提示；
   - 安装事件：重新进入安装页时通过 `install.started` 恢复安装中状态；导入版本失败时给出提示；
   - 实例卡片「当前」标记在设为当前后同步更新；`Modal` 的 Esc 监听去重；文案与现状对齐。
+### 5.3.0
+
+**区块编辑器迁到 Java 引擎（对标 MCA Selector 的方块编辑）· Rust 原生核心扩到服务器 SRV 探测与启动参数展开 · Alex 细臂补全 · 缓存一致性修复**
+
+- **区块编辑器：真正的 Java 引擎（`native/java/qc-mca` → `Assets/java/qc-mca.jar`）**
+  - 纯 Java 8 兼容、**零第三方依赖**：自写 Anvil `RegionFile`、`Nbt` 读写、`Json`、`ChunkEngine`（常驻会话）、`ChunkOps`（区块操作）。逻辑与 MCA Selector 同类：按 region 读写区块、按 section 调色板 / 压缩位数据改方块与 NBT、写前备份到 `<存档>/backups/`、出错回滚、多步撤销栈、剪贴板可旋转 / 镜像。
+  - 常驻进程协议：`qc-mca.jar session <regionDir> <worldDir>`，stdin/stdout 按行 JSON。C# 侧 `McaJavaSession`（`WebShell/McaJava.cs`）按“维度 region 目录”维护持久 Java 会话，`WebBridge.ChunkJava.cs` 把桥接动作路由过去：`chunk.load`、`chunk.op`（copy / cut / paste + 旋转镜像 / regen / air）、`chunk.undo`、`chunk.filter`、`chunk.transform`（全部 14 种字段修改）。
+  - 回退与一致性：找不到 Java / jar 缺失 / `QC_NO_MCA_JAVA=1` / 请求发出前会话已失联时安全回退 C# `ChunkMap`；两个引擎各自缓存，Java 写盘后作废 C# 缓存，C# 写盘后关闭 Java 会话；C# 手里还有未撤销历史时优先让 C# 走完撤销，避免丢历史。
+  - **实测（QC-Test-World 测试副本，5.3.0 构建）**：`chunk.load` 返回 `engine=java`、2023 个区块；`chunk.filter`（status=full）返回 `engine=java`、534 个；`chunk.transform` `inhabitedTime=123456` 对 2 个区块返回 `engine=java, changed=2, canUndo=true`，再 filter 命中 2 个，`chunk.undo` 后命中 0 个；`chunk.op` copy 1 个区块 → 粘贴到 (-4,-12) `rot90` → `engine=java` 顺时针旋转 90° 成功 → 继续 transform → 连续两次 undo 均 `engine=java` 成功。C# 回退路径 `--chunk-selftest` 仍 exit 0（10 步全过）。
+  - 重新编译：`pwsh -File native\java\qc-mca\build.ps1`（要求 `javac` / `jar`，`--release 8`），产出自动复制到 `src\Quartzcraft\Assets\java\qc-mca.jar`；中间 `.class` / `dist` 已加入 `.gitignore`。
+- **Rust 原生核心 `breeze-core` 0.4.0（`native/breeze-core` → `breeze_core.dll`，随 exe 发布）**
+  - 已有（5.2.3）：真实存档选区分析（矿石 / 容器 / 战利品表 / 物品 / 实体统计，`engine:"rust"`）；投影解析（Litematica / Sponge v1–v3 / 结构方块 / MCEdit，含实体列表，前端用彩色标记盒显示实体位置）。
+  - **服务器探测 `breeze_server_ping`（新增）**：自行组装 DNS SRV 查询（`_minecraft._tcp.<域名>`，UDP 优先 223.5.5.5 / 119.29.29.29 / 8.8.8.8 / 1.1.1.1，单解析器 2×450ms）→ 取 SRV 目标主机与端口；无 SRV 回退 A/AAAA。TCP 解析 **IPv4 优先**、多个地址分摊剩余预算，整个探测放进工作线程做**硬超时**（`probe_with_hard_timeout`，总预算 8 秒），避免系统 DNS 或首个不可达 IPv6 把在线服务器误判成超时/关服。错误分类中文说明（超时 / 拒绝连接 / 域名解析失败 / 服务器关闭连接…）。C# `servers.ping` 优先走 Rust，失败回退旧 C# 直连（无 SRV）。
+  - **实测**：`qc-ping.exe "www.hypixel.net"` → `ok=true, srv=true, resolvedHost=mc.hypixel.net:25565, online=23197/200000, version=Requires MC 1.8 / 1.21, latency≈0.7s`；应用桥 `servers.ping {address:"www.hypixel.net"}` 返回 `engine:"breeze-core 0.4.0 (rust)"`、`online=23211`。首页「固定服务器」实测显示 `www.hypixel.net 开服 · 在线 23206/200000 · 731 ms · SRV → mc.hypixel.net:25565`。
+  - **关于另外两台保存的服务器（如实）**：`服务器列表.dat` 里保存的原文是 `mcserverximu.xyz`（没有 `mcserver` 后面的点）和 `mc.mchsj.top`。前者本机 DNS 返回 NXDOMAIN / SERVFAIL；后者没有 A 记录，SRV 指向 `be.mchsj.top:21328`，TCP 连接被拒绝（`ECONNREFUSED`，本机网络与该主机之间连不上，Node 独立探测结果一致）。这两台在本机网络下确实无法完成 SLP 握手，不是显示逻辑把在线当关服；界面现在只在 SLP 真正返回时显示「开服 · 在线 N/M」，连不上时明确显示**「无法连接 · 具体原因」**（不再武断写「关服」）。若你那边能直连它们（或把地址改成带点的 `mcserver.ximu.xyz`），状态会自动变为开服。
+  - **启动参数展开 `breeze_expand_arguments`（新增）**：`LaunchService.ExpandArguments` 优先调用 Rust 做 `rules` 求值（os.name / os.version / os.arch / features allow+disallow）与 `${key}` / `${key:-默认值}` / 嵌套 / 非法 key / 大小写敏感等占位符展开；原生不可用或 `QC_NO_RUST_CORE=1` 时回退原 C# 实现。新增 `--args-selftest` 对照自检：6 组用例（典型 JVM 参数 13 项、典型游戏参数 25 项、占位符边界 24 项、规则边界 10 项、空列表、全部被规则挡掉）**Rust 与 C# 逐项一致，6 通过 / 0 失败**。
+  - `cargo test --release`：**14 个单元测试全部通过**（args 6、ping 地址解析 / SRV 组包与解析 4、projection 2、area 2 等）；`qc-area` / `qc-proj` / `qc-ping` 三个独立 CLI 可直接验证。Rust 0.4.0 目前源码约 2,510 行（`lib.rs` 607、`projection.rs` 993、`ping.rs` 569、`args.rs` 236 + 3 个 CLI 105）。
+- **皮肤：Alex 细臂（3px）补全**：预览支持粗臂（经典 4px，手臂中心 ±6）/ 细臂（纤细 3px，中心 ±5.5），细臂贴图 UV 按 3×4 展开重新计算；每张皮肤可单独切换并持久化到 `Settings.SkinModels`；`skin.setModel` 桥接、应用到账号时使用皮肤当前粗细（覆盖 Mojang variant）；`skin.list / skin.preview` 返回 `model`。实测把内置史蒂夫切 slim 后 `skin.list` 回读 `史蒂夫[slim]`，再切回 classic 成功；各页面巡览无 console error。
+- **投影**：半透明四边形单独通道，每帧按到相机距离从远到近重排索引（修复水中 / 玻璃重叠视差错乱）；Rust 解析的实体用彩色标记盒 + 实体种类统计面板显示（金＝展示类、蓝＝盔甲架/玩家、绿＝友好生物、紫＝水生/史莱姆、红＝其它；最多 4000 个标记，不绘制生物模型）。
+- **区块编辑缓存一致性（重要修复）**：`ChunkMap` 摘要缓存升级 **QCC4**：之前缓存只存 `full/partial` 一位，命中缓存后状态被压成 `minecraft:partial`、实体数 / 方块实体数归零、最后更新 / 数据版本丢失，导致撤销 / 二次打开与真实区块不符。现按原文保存状态字符串表 + dataVersion + entityCount + blockEntityCount；每次 Save / Restore / 回滚后按 region 删除旧缓存文件（避免 Windows 时间戳粒度导致同长度文件撞旧键）。
+- **按用户反馈修正图标语义与加载器图标**
+  - 首页四张卡（最近游玩 / 固定世界 / 固定服务器 / 游戏日历）恢复为通用功能图标，不再把版本类型方块贴到功能卡上。
+  - 版本类型图标按指定语义使用旧版自带的等距方块：**草方块 = 正式版、金块 = 愚人节版（2.0 / 15w14a / 1.RV-Pre1 / 3D Shareware v1.34 / 20w14infinite / 22w13oneblockatatime / 23w13a_or_b / 24w14potato / 25w14craftmine 等）、命令方块 = 快照、原石 = 远古版（alpha / beta / infdev 等）**；`versionIcons.ts` 统一判定，安装版本列表每个版本显示对应方块图标 + 中文类型徽章（愚人节版 / 快照 / 远古版 / 正式版），实例库卡片版本号旁显示对应方块图标。
+  - **Fabric 图标显示不全修复**：之前 `.inst-icon img` 规则因样式文本里的换行被写成了字面 `\n` 没有生效，128×128 的 Fabric 图标在 40×40 的图标框里被裁剪；现拆成真实规则（30×30，详情大头像 36×36，`object-fit: contain`），三个实例卡片图标完整显示；安装页加载器按钮也带旧版迁来的 Fabric / Quilt / Forge / NeoForge / 原版（草方块）图标。
+
+**语言占比现状（如实）**：Rust 约 2,510 行 / 约 3%，Java 约 2,760 行 / 约 3.3%，C# 仍约 84%（包含大量保留的旧 Avalonia 界面），Vue 约 8.7%，TS/CSS/C 等其余。距离 Axolotl 的 Rust ~40% 仍很远；本次把区块编辑器核心与计算密集模块（选区分析、投影解析、服务器探测、参数展开）搬出了 C#，但**启动、账号、下载、实例管理、服务器管理、助手等主体服务仍未迁移到 Rust**，宿主仍是 C# Avalonia + WebView2 + Vue（GPU 渲染由 WebView2/ANGLE 硬件加速承担，5.2.3 已实测 NVIDIA D3D11）。完整迁移见后续路线：先把无 UI 的服务做成 Rust 库（HTTP/下载 / 认证 / 实例），再替换 Avalonia 壳为 Tauri。
 ### 5.2.3
 
 **Java 安装改回 JDK · Rust 原生核心接手选区分析与投影解析 · 硬件 GPU 渲染实测 · 首帧就绪后才显示窗口**

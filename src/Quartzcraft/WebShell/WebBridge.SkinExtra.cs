@@ -52,10 +52,10 @@ public sealed partial class WebBridge
             if (account is null) return new { ok = false, error = "还没有当前账号，先在账号管理里添加并选中一个账号" };
             account.SkinUrl = profile.SkinUrl;
             account.CapeUrl = profile.CapeUrl;
-            account.SkinModel = profile.Model;
+            account.SkinModel = SkinModelOf(e);   // 用户在皮肤页选过的粗细优先，否则用 Mojang 的 variant
             _app.Accounts.Save();
             _app.Skins.SetActive(e);
-            return new { ok = true, message = $"已把 {profile.Name} 的正版皮肤应用到账号 {account.Name}（模型 {profile.ModelText}）", accounts = AccountsInfo(), list = SkinList() };
+            return new { ok = true, message = $"已把 {profile.Name} 的正版皮肤应用到账号 {account.Name}（模型 {(account.SkinModel == "slim" ? "纤细（Alex 细臂）" : "经典（Steve 粗臂）")}）", accounts = AccountsInfo(), list = SkinList() };
         }
         catch (Exception ex) { return new { ok = false, error = ex.Message }; }
     }

@@ -17,6 +17,8 @@
     <!-- 示例投影要能作为真实文件被读取（自检 / 「看看示例」按钮），所以单独复制到输出目录 -->
     <Content Include="Assets\demo\house.schem" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\java\fabric-remap-agent.jar" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 区块编辑器的 Java 引擎（native/java/qc-mca 编译产物，构建脚本 native/java/qc-mca/build.ps1） -->
+    <Content Include="Assets\java\qc-mca.jar" CopyToOutputDirectory="PreserveNewest" Condition="Exists('Assets\java\qc-mca.jar')" />
     <!-- 种子地图用的 cubiomes 原生库，必须与 exe 同目录，否则 P/Invoke 找不到 -->
     <None Include="native\cubiomes.dll" CopyToOutputDirectory="PreserveNewest" Link="cubiomes.dll" />
     <!-- Rust 原生核心（native/breeze-core）：区块选区分析等方块级计算，需与 exe 同目录 -->

@@ -20,7 +20,9 @@ namespace Quartzcraft.Services.World;
 /// </summary>
 public sealed class ChunkMap
 {
-    private const string CacheMagic = "QCC3";   // QCC3：摘要里多了实体数量 / 方块实体数量
+    // QCC4：缓存里补全生成状态原文 / DataVersion / 实体数量 / 方块实体数量（QCC3 只存了 full/partial 一位，
+    // 命中缓存后摘要里的 status 会被压成 minecraft:partial、实体数归零 —— 撤销 / 二次打开后与真实区块对不上）。
+    private const string CacheMagic = "QCC4";
 
     /// <summary>一次复制最多读进内存的原始 NBT 字节数，防止误选超大区域把内存吃光。</summary>
     private const long MaxClipboardBytes = 512L * 1024 * 1024;
@@ -683,6 +685,7 @@ public sealed class ChunkMap
             foreach (var key in regionKeys.Distinct())
             {
                 _regions[key].Save();
+                DropCachesFor(_regions[key].FilePath);
                 touched++;
             }
         }
@@ -736,7 +739,7 @@ public sealed class ChunkMap
         }
     }
 
-    private static void RestoreSnapshot(Dictionary<string, byte[]?> snapshot)
+    private void RestoreSnapshot(Dictionary<string, byte[]?> snapshot)
     {
         foreach (var (path, bytes) in snapshot)
         {
@@ -755,6 +758,7 @@ public sealed class ChunkMap
             {
                 Log.Error("ChunkEdit", $"回滚 {Path.GetFileName(path)} 失败：{ex.Message}");
             }
+            DropCachesFor(path);
         }
     }
 
@@ -779,6 +783,7 @@ public sealed class ChunkMap
             {
                 failed.Add($"{Path.GetFileName(path)}：{ex.Message}");
             }
+            DropCachesFor(path);
         }
 
         Scan();
@@ -811,6 +816,28 @@ public sealed class ChunkMap
         }
     }
 
+    /// <summary>
+    /// 删掉某个 region 文件所有版本的缓存。文件刚被改写后调用：
+    /// 缓存键只有「长度 + 修改时间」，Windows 的文件时间戳按系统时钟粒度更新，
+    /// 同一刻内改写出的同长度文件会撞上旧键，读到上一种状态的摘要。
+    /// </summary>
+    private void DropCachesFor(string regionPath)
+    {
+        if (!Directory.Exists(_cacheDir)) return;
+        try
+        {
+            var stem = Path.GetFileNameWithoutExtension(regionPath);
+            foreach (var file in Directory.GetFiles(_cacheDir, stem + ".*.qcc"))
+            {
+                try { File.Delete(file); } catch { /* 删不掉就留着，下次再试 */ }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("ChunkMap", "作废旧缓存失败：" + ex.Message);
+        }
+    }
+
     private List<ChunkSnapshot>? TryReadCache(string regionPath, RegionFile region)
     {
         var path = CachePathFor(regionPath);
@@ -832,6 +859,16 @@ public sealed class ChunkMap
                 table[i] = Encoding.UTF8.GetString(reader.ReadBytes(len));
             }
 
+            // 生成状态字符串表：QCC4 起按原文保存，不再压成 full / partial
+            var statusCount = reader.ReadInt32();
+            if (statusCount < 0 || statusCount > 4096) return null;
+            var statuses = new string[statusCount];
+            for (var i = 0; i < statusCount; i++)
+            {
+                var len = reader.ReadByte();
+                statuses[i] = Encoding.UTF8.GetString(reader.ReadBytes(len));
+            }
+
             var count = reader.ReadInt32();
             // 一个 region 最多 1024 个区块，超出说明缓存文件被改过
             if (count < 0 || count > 1024) return null;
@@ -845,7 +882,11 @@ public sealed class ChunkMap
                 var inhabited = reader.ReadInt64();
                 var lastUpdate = reader.ReadInt64();
                 var blockIndex = reader.ReadInt32();
-                var flags = reader.ReadByte();
+                var statusIndex = reader.ReadInt32();
+                var dataVersion = reader.ReadInt32();
+                var entityCount = reader.ReadInt32();
+                var blockEntityCount = reader.ReadInt32();
+                _ = reader.ReadByte();   // flags：保留位（QCC3 的完整 / 未完成标记）
 
                 list.Add(new ChunkSnapshot
                 {
@@ -855,8 +896,10 @@ public sealed class ChunkMap
                     InhabitedTime = inhabited,
                     LastUpdate = lastUpdate,
                     SurfaceBlock = blockIndex >= 0 && blockIndex < table.Length ? table[blockIndex] : "",
-                    // 0 = 完整生成，1 = 未完成（只存这一位，地图上只区分「能不能用」）
-                    Status = (flags & 1) != 0 ? "minecraft:full" : "minecraft:partial",
+                    Status = statusIndex >= 0 && statusIndex < statuses.Length ? statuses[statusIndex] : "",
+                    DataVersion = dataVersion,
+                    EntityCount = entityCount,
+                    BlockEntityCount = blockEntityCount,
                 });
             }
             return list;
@@ -899,6 +942,25 @@ public sealed class ChunkMap
                 tableCount++;
             }
 
+            // 生成状态表：按原文字符串保存（超长异常值不进表，读回时为空字符串）
+            var statusTable = new List<string>();
+            var statusIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var chunk in chunks)
+            {
+                var status = chunk.Status ?? "";
+                if (statusIndex.ContainsKey(status)) continue;
+                if (Encoding.UTF8.GetByteCount(status) > 255) continue;
+                statusIndex[status] = statusTable.Count;
+                statusTable.Add(status);
+            }
+            writer.Write(statusTable.Count);
+            foreach (var status in statusTable)
+            {
+                var utf8 = Encoding.UTF8.GetBytes(status);
+                writer.Write((byte)utf8.Length);
+                writer.Write(utf8);
+            }
+
             writer.Write(chunks.Count);
             foreach (var chunk in chunks)
             {
@@ -908,6 +970,10 @@ public sealed class ChunkMap
                 writer.Write(chunk.InhabitedTime);
                 writer.Write(chunk.LastUpdate);
                 writer.Write(index.TryGetValue(chunk.SurfaceBlock, out var bi) ? bi : -1);
+                writer.Write(statusIndex.TryGetValue(chunk.Status ?? "", out var si) ? si : -1);
+                writer.Write(chunk.DataVersion);
+                writer.Write(chunk.EntityCount);
+                writer.Write(chunk.BlockEntityCount);
                 writer.Write((byte)(chunk.IsFull ? 1 : 0));
             }
 

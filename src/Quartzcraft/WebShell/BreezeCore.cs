@@ -26,6 +26,16 @@ internal static class BreezeCore
     [DllImport(Dll, EntryPoint = "breeze_projection_load", CallingConvention = CallingConvention.Cdecl)]
     private static extern IntPtr ProjectionLoadNative([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
 
+    [DllImport(Dll, EntryPoint = "breeze_server_ping", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr ServerPingNative([MarshalAs(UnmanagedType.LPUTF8Str)] string address);
+
+    [DllImport(Dll, EntryPoint = "breeze_expand_arguments", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr ExpandArgumentsNative(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string argsJson,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string tokensJson,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string platform,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string arch);
+
     [DllImport(Dll, EntryPoint = "breeze_free_string", CallingConvention = CallingConvention.Cdecl)]
     private static extern void FreeString(IntPtr p);
 
@@ -72,6 +82,68 @@ internal static class BreezeCore
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement.Clone();
             return root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True ? root : null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (ptr != IntPtr.Zero)
+            {
+                try { FreeString(ptr); } catch { }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 调用 Rust 核心展开启动参数：规则求值（os.name / os.arch / features）+ 占位符 ${key} / ${key:-默认值}。
+    /// 成功返回展开后的参数列表；原生不可用 / 调用失败 / 返回非法 JSON 返回 null，调用方回退 C# 实现。
+    /// </summary>
+    public static List<string>? TryExpandArguments(string argsJson, string tokensJson, string platform, string arch)
+    {
+        if (Environment.GetEnvironmentVariable("QC_NO_RUST_CORE") == "1") return null;
+        if (!Available || string.IsNullOrEmpty(argsJson) || string.IsNullOrEmpty(tokensJson)) return null;
+        var ptr = IntPtr.Zero;
+        try
+        {
+            ptr = ExpandArgumentsNative(argsJson, tokensJson, platform ?? "", arch ?? "");
+            if (ptr == IntPtr.Zero) return null;
+            var json = Marshal.PtrToStringUTF8(ptr);
+            if (string.IsNullOrEmpty(json)) return null;
+            return JsonSerializer.Deserialize<List<string>>(json);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (ptr != IntPtr.Zero)
+            {
+                try { FreeString(ptr); } catch { }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 调用 Rust 核心探测 Minecraft 服务器（DNS SRV 查询 _minecraft._tcp.域名 + SLP 握手）。
+    /// 返回原生 JSON（ok=true 成功 / ok=false 带 error）；原生不可用 / 调用失败返回 null，
+    /// 调用方回退到 C# 直连探测（不做 SRV）。
+    /// </summary>
+    public static JsonElement? TryServerPing(string address)
+    {
+        if (Environment.GetEnvironmentVariable("QC_NO_RUST_CORE") == "1") return null;
+        if (!Available || string.IsNullOrWhiteSpace(address)) return null;
+        var ptr = IntPtr.Zero;
+        try
+        {
+            ptr = ServerPingNative(address.Trim());
+            if (ptr == IntPtr.Zero) return null;
+            var json = Marshal.PtrToStringUTF8(ptr);
+            if (string.IsNullOrEmpty(json)) return null;
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
         }
         catch
         {

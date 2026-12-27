@@ -1,8 +1,8 @@
 [package]
 name = "breeze-core"
-version = "0.1.0"
+version = "0.4.0"
 edition = "2021"
-description = "Breeze Launcher 原生核心（Rust）：Anvil region 读取 + 方块级选区分析（矿石 / 容器 / 战利品 / 实体）+ 投影解析（Litematica / Sponge / 结构方块 / MCEdit）"
+description = "Breeze Launcher 原生核心（Rust）：Anvil region 读取 + 方块级选区分析 + 投影解析 + 服务器探测（SRV + SLP）+ 启动参数展开（规则求值 + 占位符）"
 license = "MIT"
 
 [lib]
@@ -16,6 +16,10 @@ path = "src/bin/qc_area.rs"
 [[bin]]
 name = "qc-proj"
 path = "src/bin/qc_proj.rs"
+
+[[bin]]
+name = "qc-ping"
+path = "src/bin/qc_ping.rs"
 
 [dependencies]
 flate2 = "1"

@@ -102,6 +102,23 @@ public sealed class SkinService
     /// <summary>由 AppServices 注入，避免服务之间互相 new。</summary>
     public Settings? AppSettings { get; set; }
 
+    /// <summary>
+    /// 这张皮肤的手臂模型：classic（粗臂 4px）/ slim（细臂 Alex 3px）。
+    /// 用户在皮肤页给这张皮肤选过就用选过的；否则用 fallback（正版获取的按 Mojang variant，其余 classic）。
+    /// </summary>
+    public string ModelOf(SkinEntry entry, string? fallback = "classic")
+    {
+        var key = entry.Builtin ? "" : entry.Path;
+        try
+        {
+            if (AppSettings?.SkinModels is { } map && map.TryGetValue(key, out var picked) &&
+                (picked == "slim" || picked == "classic"))
+                return picked;
+        }
+        catch { }
+        return fallback == "slim" ? "slim" : "classic";
+    }
+
     /// <summary>扫描所有游戏目录里 CustomSkinLoader 的本地皮肤。</summary>
     public static IEnumerable<string> DiscoverLocal(string gameDir)
     {

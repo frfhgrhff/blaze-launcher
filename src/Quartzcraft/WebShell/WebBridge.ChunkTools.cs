@@ -66,6 +66,11 @@ public sealed partial class WebBridge
 
         try
         {
+            // 优先 Java 引擎（会话内已有区块摘要缓存）；Java 不可用时回退 C# ChunkMap
+            var regionDir = RequireRegionDir(instanceName, worldFolder, dim, out var worldPath);
+            var viaJava = await ChunkFilterJavaAsync(regionDir, worldPath, matchAll, criteria, scope?.ToList());
+            if (viaJava is not null) return viaJava;
+
             var sw = Stopwatch.StartNew();
             var result = await Task.Run(() =>
             {
@@ -176,6 +181,11 @@ public sealed partial class WebBridge
 
         try
         {
+            // 优先 Java 引擎（写前备份/出错回滚/撤销栈语义与 C# 版一致）；Java 不可用时回退 C# ChunkMap
+            var regionDir = RequireRegionDir(instanceName, worldFolder, dim, out var worldPath);
+            var viaJava = await ChunkTransformJavaAsync(regionDir, worldPath, worldFolder, dim, field, label, value, fromId, toId, yMin, yMax, chunks);
+            if (viaJava is not null) return viaJava;
+
             var map = RequireChunkMap(instanceName, worldFolder, dim, out _, out _);
             var sw = Stopwatch.StartNew();
             var result = await Task.Run(() => map.Transform(chunks, (cx, cz, raw) =>
@@ -203,6 +213,7 @@ public sealed partial class WebBridge
                 return changed ? NbtIO.Serialize(root, gzip: false) : null;
             }));
 
+            DropJavaChunkSession(regionDir);   // C# 引擎已接管 / 可能改写磁盘：Java 会话内存里的区域文件作废
             if (!result.Ok) return new { ok = false, error = result.Error ?? "修改失败" };
             sw.Stop();
             var changedCount = result.Removed;

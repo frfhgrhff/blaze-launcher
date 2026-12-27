@@ -101,6 +101,12 @@ public static class Program
             return true;
         }
 
+        if (args.Contains("--args-selftest"))
+        {
+            Environment.Exit(Services.ArgsNativeSelfTest.Run());
+            return true;
+        }
+
         if (args.Contains("--crash-selftest"))
         {
             var idx = Array.IndexOf(args, "--crash-selftest");

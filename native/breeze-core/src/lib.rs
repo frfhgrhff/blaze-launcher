@@ -16,7 +16,11 @@
 //!   breeze_free_string(ptr)
 //!   breeze_version() -> 静态字符串
 
+mod args;
+mod ping;
 mod projection;
+pub use args::expand_arguments_json;
+pub use ping::ping_address_json;
 pub use projection::projection_load_json;
 
 use std::collections::HashMap;
@@ -573,7 +577,42 @@ pub extern "C" fn breeze_free_string(p: *mut c_char) {
     }
 }
 
-static VERSION_C: &[u8] = b"breeze-core 0.2.0 (rust)\0";
+/// 探测 Minecraft 服务器（SRV 查询 + SLP 握手），返回 UTF-8 JSON 字符串（需 breeze_free_string 释放）。
+#[no_mangle]
+pub extern "C" fn breeze_server_ping(address: *const c_char) -> *mut c_char {
+    let r = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_char> {
+        if address.is_null() {
+            return None;
+        }
+        let a = unsafe { CStr::from_ptr(address) }.to_str().ok()?.to_owned();
+        CString::new(ping_address_json(&a)).ok().map(|c| c.into_raw())
+    }));
+    r.ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+/// 展开启动参数（规则求值 + 占位符替换）：args_json / tokens_json 为 JSON 字符串，platform / arch 为平台名与架构。
+/// 返回 UTF-8 JSON 字符串数组（需用 breeze_free_string 释放）；参数非法 / 内部 panic 返回 null。
+#[no_mangle]
+pub extern "C" fn breeze_expand_arguments(
+    args_json: *const c_char,
+    tokens_json: *const c_char,
+    platform: *const c_char,
+    arch: *const c_char,
+) -> *mut c_char {
+    let r = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_char> {
+        if args_json.is_null() || tokens_json.is_null() || platform.is_null() || arch.is_null() {
+            return None;
+        }
+        let a = unsafe { CStr::from_ptr(args_json) }.to_str().ok()?;
+        let t = unsafe { CStr::from_ptr(tokens_json) }.to_str().ok()?;
+        let p = unsafe { CStr::from_ptr(platform) }.to_str().ok()?;
+        let ar = unsafe { CStr::from_ptr(arch) }.to_str().ok()?;
+        CString::new(expand_arguments_json(a, t, p, ar)?).ok().map(|c| c.into_raw())
+    }));
+    r.ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+static VERSION_C: &[u8] = b"breeze-core 0.4.0 (rust)\0";
 
 #[no_mangle]
 pub extern "C" fn breeze_version() -> *const c_char {
