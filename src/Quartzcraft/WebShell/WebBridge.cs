@@ -92,6 +92,10 @@ public sealed partial class WebBridge : IDisposable
             // 世界 / 服务器
             ["worlds.list"] = async p => WorldsInfo(Str(p, "name")),
             ["servers.ping"] = async p => await ServerPingAsync(p),
+            ["app.speedTest"] = async _ => await SpeedTestAsync(),
+            ["app.cleanCache"] = async p => await CleanCacheAsync(p),
+            ["app.checkUpdate"] = async _ => await CheckUpdateAsync(),
+            ["app.openDir"] = async p => OpenAppDir(p),
             ["servers.saved"] = async p => SavedServersInfo(Str(p, "name")),
             ["servers.local"] = async p => LocalServersInfo(Str(p, "name")),
 
@@ -725,7 +729,7 @@ public sealed partial class WebBridge : IDisposable
 
     private object InstanceDetail(McInstance i)
     {
-        var mods = ListFiles(i, "mods", new[] { ".jar", ".jar.disabled" });
+        var mods = ListMods(i);
         var worlds = SafeWorlds(i);
         var servers = SafeSavedServers(i);
         var local = SafeLocalServers(i);
@@ -755,6 +759,66 @@ public sealed partial class WebBridge : IDisposable
             // 「原理图」页签：实例目录下 schematics 文件夹里的投影 / 原理图（可直接在 3D 预览中打开）
             schematics = ListFiles(i, "schematics", new[] { ".litematic", ".schem", ".schematic", ".nbt" }),
         };
+    }
+
+    /// <summary>
+    /// 模组列表 = 文件信息 + Rust 原生核心解析出的 mod 元数据（Fabric / Quilt / Forge / NeoForge / 旧版 mcmod.info）。
+    /// 未识别的 jar 仍列出文件名；Rust 不可用时返回空元数据（与旧版行为一致）。
+    /// </summary>
+    private List<object> ListMods(McInstance i)
+    {
+        var list = new List<object>();
+        try
+        {
+            var dir = System.IO.Path.Combine(i.ContentRoot, "mods");
+            if (!System.IO.Directory.Exists(dir)) return list;
+            var meta = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+            var engine = "";
+            if (BreezeCore.TryScanMods(dir) is { } native && native.TryGetProperty("ok", out var nok) && nok.ValueKind == JsonValueKind.True &&
+                native.TryGetProperty("mods", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                engine = BreezeCore.Version;
+                foreach (var m in arr.EnumerateArray())
+                    if (m.TryGetProperty("file", out var f) && f.ValueKind == JsonValueKind.String) meta[f.GetString()!] = m.Clone();
+            }
+            string S(JsonElement e, string k) => e.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            foreach (var f in new System.IO.DirectoryInfo(dir).EnumerateFiles().OrderBy(f => f.Name))
+            {
+                var n = f.Name.ToLowerInvariant();
+                if (!(n.EndsWith(".jar") || n.EndsWith(".jar.disabled"))) continue;
+                var disabled = n.EndsWith(".disabled");
+                if (meta.TryGetValue(f.Name, out var m) && m.TryGetProperty("hasMeta", out var hm) && hm.ValueKind == JsonValueKind.True)
+                {
+                    var authors = new List<string>();
+                    if (m.TryGetProperty("authors", out var aa) && aa.ValueKind == JsonValueKind.Array)
+                        foreach (var a in aa.EnumerateArray()) if (a.ValueKind == JsonValueKind.String) authors.Add(a.GetString()!);
+                    var deps = new List<object>();
+                    if (m.TryGetProperty("dependencies", out var dd) && dd.ValueKind == JsonValueKind.Array)
+                        foreach (var d in dd.EnumerateArray())
+                            deps.Add(new { id = S(d, "id"), versionRange = S(d, "versionRange"), mandatory = d.TryGetProperty("mandatory", out var mm) && mm.ValueKind == JsonValueKind.True });
+                    var provides = new List<string>();
+                    if (m.TryGetProperty("provides", out var pp) && pp.ValueKind == JsonValueKind.Array)
+                        foreach (var pv in pp.EnumerateArray()) if (pv.ValueKind == JsonValueKind.String) provides.Add(pv.GetString()!);
+                    list.Add(new
+                    {
+                        file = f.Name, size = f.Length, modified = f.LastWriteTime, enabled = !disabled,
+                        hasMeta = true, id = S(m, "id"), name = S(m, "name"), version = S(m, "version"), loader = S(m, "loader"),
+                        description = S(m, "description"), authors = authors.ToArray(), dependencies = deps.ToArray(), provides = provides.ToArray(), engine,
+                    });
+                }
+                else
+                {
+                    list.Add(new
+                    {
+                        file = f.Name, size = f.Length, modified = f.LastWriteTime, enabled = !disabled,
+                        hasMeta = false, id = "", name = "", version = "", loader = "", description = "",
+                        authors = Array.Empty<string>(), dependencies = Array.Empty<object>(), provides = Array.Empty<string>(), engine = "",
+                    });
+                }
+            }
+        }
+        catch (Exception ex) { Log.Warn("WebBridge", "扫描模组元数据失败：" + ex.Message); }
+        return list;
     }
 
     private static List<object> ListFiles(McInstance i, string sub, string[] exts)

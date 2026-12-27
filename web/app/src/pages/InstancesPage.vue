@@ -154,12 +154,30 @@
 
         <!-- 模组 -->
         <template v-else-if="tab === 'mods'">
+          <div v-if="detail.mods?.length" class="card mod-health" :class="modHealth.missing.length ? 'warn' : 'ok-card'">
+            <div class="row" style="gap: 6px; align-items: center; flex-wrap: wrap">
+              <Icon :name="modHealth.missing.length ? 'alert' : 'check'" :size="15" />
+              <b>依赖检查</b>
+              <span class="tiny muted">已解析 {{ modHealth.checked }} 个启用模组的元数据<span v-if="modHealth.disabled">（另有 {{ modHealth.disabled }} 个已禁用）</span>，检查其中声明的必需前置</span>
+            </div>
+            <div v-if="modHealth.missing.length" class="row wrap" style="gap: 4px; margin-top: 6px">
+              <span v-for="(x, i) in modHealth.missing" :key="i" class="chip warn" style="height: 22px; font-size: 11px">{{ x.name || x.id }} 需要 {{ x.need.join('、') }}</span>
+            </div>
+            <div v-else class="tiny muted" style="margin-top: 4px">没有发现缺少的必需前置。<template v-if="modHealth.unknown">有 {{ modHealth.unknown }} 个 jar 没识别出 mod 元数据，未参与检查。</template></div>
+          </div>
           <div v-if="detail.mods?.length" class="list">
             <div v-for="m in detail.mods" :key="m.file" class="card list-row">
-              <div class="tile-icon"><Icon name="package" :size="17" /></div>
-              <div class="grow">
-                <div class="list-title ellipsis">{{ m.file }}</div>
-                <div class="tiny muted">{{ fmtBytes(m.size) }} · {{ m.enabled ? '已启用' : '已禁用' }}</div>
+              <div class="tile-icon" :title="m.description || m.file"><Icon name="package" :size="17" /></div>
+              <div class="grow" style="min-width: 0">
+                <div class="row" style="gap: 6px; align-items: center; flex-wrap: wrap">
+                  <span class="list-title ellipsis" style="max-width: 100%">{{ m.hasMeta && m.name ? m.name : m.file }}</span>
+                  <span v-if="m.hasMeta && m.version" class="chip" style="height: 18px; font-size: 10px">{{ m.version }}</span>
+                  <span v-if="m.hasMeta && m.loader" class="chip accent" style="height: 18px; font-size: 10px">{{ m.loader }}</span>
+                  <span v-if="m.hasMeta && m.authors?.length" class="tiny muted">by {{ m.authors.slice(0, 3).join('、') }}</span>
+                </div>
+                <div class="tiny muted ellipsis" style="margin-top: 1px">{{ m.file }} · {{ fmtBytes(m.size) }} · {{ m.enabled ? '已启用' : '已禁用' }}</div>
+                <div v-if="m.hasMeta && m.description" class="tiny muted mod-desc" :title="m.description">{{ m.description }}</div>
+                <div v-if="m.hasMeta && m.dependencies?.length" class="tiny muted ellipsis" style="margin-top: 2px" title="声明的必需依赖">需要：{{ m.dependencies.map((d: any) => d.id + (d.versionRange && d.versionRange !== '*' ? ' ' + d.versionRange : '')).join(' · ') }}</div>
               </div>
               <button class="switch" :class="{ on: m.enabled }" :title="m.enabled ? '点击禁用' : '点击启用'" @click="toggleMod(m)"></button>
             </div>
@@ -225,6 +243,40 @@ const launching = ref(false);
 const tab = ref('overview');
 const detail = ref<any>(null);
 const loadingDetail = ref(false);
+
+/** 模组依赖检查：用 Rust 解析出的 id / provides / dependencies 判断启用模组的必需前置是否缺失。 */
+const modHealth = computed(() => {
+  const mods: any[] = detail.value?.mods || [];
+  const enabled = mods.filter((m) => m.enabled && m.hasMeta);
+  const provided = new Set<string>();
+  for (const m of enabled) {
+    if (m.id) provided.add(String(m.id).toLowerCase());
+    for (const p of (m.provides || [])) provided.add(String(p).toLowerCase());
+  }
+  // 常见的内置 / 捆绑提供者（避免误报）：
+  //  · Fabric API 聚合 jar 内嵌全部 fabric-* 子模块； · MixinExtras 随 Fabric Loader 内置；
+  //  · Xaero 两个地图模组各自内置 xaerolib； · WorldEditCUI 协议由 WorldEdit 自身捆绑。
+  const fabricApiPresent = provided.has('fabric-api') || provided.has('fabric');
+  const isVirtualProvided = (id0: string) => {
+    const id = id0.toLowerCase();
+    if (fabricApiPresent && (id.startsWith('fabric-') || id.startsWith('quilt-'))) return true;
+    if (id === 'mixinextras' || id === 'mixinextras-fabric' || id === 'fabricloader') return true;
+    if (id === 'xaerolib' && (provided.has('xaeroworldmap') || provided.has('xaerominimap'))) return true;
+    if (id.endsWith('_protocol') && provided.has('worldedit')) return true;
+    return false;
+  };
+  const missing: any[] = [];
+  for (const m of enabled) {
+    const need: string[] = [];
+    for (const d of (m.dependencies || [])) {
+      if (!d.mandatory || !d.id) continue;
+      const did = String(d.id);
+      if (!provided.has(did.toLowerCase()) && !isVirtualProvided(did)) need.push(did);
+    }
+    if (need.length) missing.push({ id: m.id, name: m.name || m.file, need: [...new Set(need)] });
+  }
+  return { checked: enabled.length, missing, disabled: mods.filter((m) => !m.enabled).length, unknown: mods.filter((m) => !m.hasMeta).length };
+});
 
 const currentName = computed(() => state.detail);
 function loaderIcon(i: any): string {
@@ -368,4 +420,8 @@ onMounted(async () => {
 .tile-icon { width: 34px; height: 34px; border-radius: 10px; background: var(--surface-3); color: var(--text-2); display: flex; align-items: center; justify-content: center; flex: none; }
 .tile-icon.world { background: var(--ok-soft); color: var(--ok); }
 .tile-icon.server { background: var(--accent-soft); color: var(--accent-text); }
+.mod-desc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.55; margin-top: 2px; }
+.mod-health { padding: 10px 12px; margin-bottom: 10px; }
+.mod-health.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: color-mix(in srgb, var(--warn) 6%, var(--surface)); }
+.mod-health.ok-card { border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
 </style>

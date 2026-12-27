@@ -212,6 +212,39 @@
         </div>
       </section>
 
+      <!-- 维护 / 测速 / 更新（对齐旧版 SettingsPage 的功能） -->
+      <section class="card group">
+        <div class="group-title"><Icon name="refresh" :size="16" /> 维护 · 测速 · 更新</div>
+        <div class="set-row" style="align-items: flex-start">
+          <div class="grow">
+            <div class="set-name">下载源测速</div>
+            <div class="tiny muted">用同一份版本清单小文件测试官方 / BMCLAPI / MCIM 的首字节延迟与速度，方便决定「下载源」选自动还是指定镜像。</div>
+            <div v-if="speedResults.length" class="speed-list">
+              <div v-for="r in speedResults" :key="r.name" class="tiny" :class="r.ok ? 'ok-text' : 'muted'">{{ r.describe }}</div>
+            </div>
+          </div>
+          <button class="btn sm" :disabled="speedBusy" @click="runSpeedTest"><Icon name="refresh" :size="13" :class="{ spin: speedBusy }" /> {{ speedBusy ? '测速中…' : '测试下载源' }}</button>
+        </div>
+        <div class="set-row">
+          <div class="grow"><div class="set-name">清理启动器缓存</div><div class="tiny muted">{{ cacheMsg || '清理启动器缓存目录里可重新生成的临时文件（不影响存档、实例与已安装内容）。' }}</div></div>
+          <button class="btn sm" :disabled="cacheBusy" @click="cleanCache"><Icon name="trash" :size="13" :class="{ spin: cacheBusy }" /> {{ cacheBusy ? '清理中…' : '清理启动器缓存' }}</button>
+        </div>
+        <div class="set-row" style="align-items: flex-start">
+          <div class="grow">
+            <div class="set-name">检查更新</div>
+            <div class="tiny muted">{{ updateMsg || '向 GitHub Releases 查询最新正式版本（自动尝试可用代理）。' }}</div>
+            <div v-if="updateInfo?.hasUpdate && updateInfo.downloadUrl" class="tiny" style="margin-top: 4px"><a class="link" @click="openUrl(updateInfo.downloadUrl)">前往下载 {{ updateInfo.latestTag }}</a></div>
+          </div>
+          <button class="btn sm" :disabled="updateBusy" @click="checkUpdate"><Icon name="cloud" :size="13" :class="{ spin: updateBusy }" /> {{ updateBusy ? '检查中…' : '检查更新' }}</button>
+        </div>
+        <div class="set-row">
+          <div class="grow"><div class="set-name">目录快捷入口</div><div class="tiny muted">数据目录 / 日志 / 缓存 / 皮肤目录</div></div>
+          <button class="btn sm" @click="openDir('logs')"><Icon name="terminal" :size="13" /> 日志</button>
+          <button class="btn sm" @click="openDir('cache')"><Icon name="layers" :size="13" /> 缓存</button>
+          <button class="btn sm" @click="openDir('skins')"><Icon name="palette" :size="13" /> 皮肤</button>
+        </div>
+      </section>
+
       <!-- 关于 -->
       <section class="card group">
         <div class="group-title"><Icon name="info" :size="16" /> 关于</div>
@@ -325,6 +358,48 @@ function setAccent(c: string) {
   patch({ accentColor: c });
 }
 function openData() { invoke('app.openFolder', { path: state.info?.dataDir }).catch(() => {}); }
+function openDir(which: string) { invoke('app.openDir', { which }).catch(() => {}); }
+function openUrl(url: string) { if (url) invoke('app.openUrl', { url }).catch(() => {}); }
+
+const speedBusy = ref(false);
+const speedResults = ref<any[]>([]);
+async function runSpeedTest() {
+  if (speedBusy.value) return;
+  speedBusy.value = true; speedResults.value = [];
+  try {
+    const res = await invoke<any>('app.speedTest', {}, 120000);
+    if (!res?.ok) { toast(res?.error || '测速失败', 'error', 5000); return; }
+    speedResults.value = res.results || [];
+    toast('下载源测速完成', 'ok');
+  } catch (e: any) { toast(e.message, 'error'); }
+  finally { speedBusy.value = false; }
+}
+const cacheBusy = ref(false);
+const cacheMsg = ref('');
+async function cleanCache() {
+  if (cacheBusy.value) return;
+  cacheBusy.value = true;
+  try {
+    const res = await invoke<any>('app.cleanCache', { scope: 'launcher' }, 120000);
+    cacheMsg.value = res?.ok ? res.message : (res?.error || '清理失败');
+    toast(cacheMsg.value, res?.ok ? 'ok' : 'error', 5000);
+  } catch (e: any) { cacheMsg.value = e.message; toast(e.message, 'error'); }
+  finally { cacheBusy.value = false; }
+}
+const updateBusy = ref(false);
+const updateMsg = ref('');
+const updateInfo = ref<any>(null);
+async function checkUpdate() {
+  if (updateBusy.value) return;
+  updateBusy.value = true; updateInfo.value = null;
+  try {
+    const res = await invoke<any>('app.checkUpdate', {}, 120000);
+    if (!res?.ok) { updateMsg.value = res?.error || '检查更新失败'; toast(updateMsg.value, 'error', 5000); return; }
+    updateInfo.value = res; updateMsg.value = res.message;
+    toast(res.message, res.hasUpdate ? 'info' : 'ok', 5000);
+  } catch (e: any) { updateMsg.value = e.message; toast(e.message, 'error'); }
+  finally { updateBusy.value = false; }
+}
 
 onMounted(() => {
   offJavaLog = onEvent('java.log', (p: any) => { if (p?.message) javaProgress.value = String(p.message); });
@@ -351,4 +426,6 @@ onUnmounted(() => { offJavaLog?.(); });
 .java-list { display: flex; flex-direction: column; gap: 3px; margin: 4px 0 10px; max-height: 190px; overflow-y: auto; }
 .java-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); }
 .java-row.selected { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.speed-list { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; line-height: 1.55; }
+.ok-text { color: var(--ok); }
 </style>

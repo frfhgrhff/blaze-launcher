@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Quartzcraft.Core;
 using Quartzcraft.Models;
+using Quartzcraft.WebShell;
 
 namespace Quartzcraft.Services;
 
@@ -47,6 +49,18 @@ public sealed class WorldService
         var result = new List<WorldInfo>();
         foreach (var baseDir in dirs)
         {
+            // 优先 Rust 原生核心（breeze_scan_worlds）：读目录 / gzip 解压 / NBT 解析 / 大小统计都在 Rust 做；
+            // 原生不可用（QC_NO_RUST_CORE=1 / DLL 缺失 / 返回异常）时回退到下面的 C# 实现，两边字段一致。
+            if (BreezeCore.TryScanWorlds(baseDir) is { } native && native.TryGetProperty("ok", out var nok) && nok.ValueKind == JsonValueKind.True &&
+                native.TryGetProperty("worlds", out var nworlds) && nworlds.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var w in nworlds.EnumerateArray())
+                {
+                    try { result.Add(WorldFromNative(w)); }
+                    catch (Exception ex) { Log.Warn("World", $"映射 Rust 世界信息失败：{ex.Message}"); }
+                }
+                continue;
+            }
             // 以「.」开头的目录是启动器自己放的（.qc-backups 世界备份等），不能当成存档列出来
             foreach (var worldDir in Directory.EnumerateDirectories(baseDir)
                          .Where(d => !Path.GetFileName(d).StartsWith('.')))
@@ -88,6 +102,33 @@ public sealed class WorldService
             }
         }
         return result.OrderByDescending(w => w.LastPlayed).ToList();
+    }
+
+    private static WorldInfo WorldFromNative(JsonElement w)
+    {
+        string S(string k) => w.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+        string? SN(string k) => w.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        long L(string k) => w.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n) ? n : 0;
+        bool B(string k) => w.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.True;
+        var folder = S("folder");
+        var path = S("path");
+        var name = S("name");
+        return new WorldInfo
+        {
+            Folder = folder,
+            Name = string.IsNullOrWhiteSpace(name) ? folder : name,
+            Path = path,
+            Version = SN("version"),
+            GameMode = SN("gameMode"),
+            Difficulty = SN("difficulty"),
+            AllowCommands = B("allowCommands"),
+            Seed = L("seed"),
+            LastPlayedUnix = L("lastPlayedUnix"),
+            Hardcore = B("hardcore"),
+            SizeBytes = L("sizeBytes"),
+            HasLevelDat = B("hasLevelDat"),
+            IconPath = S("iconPath"),
+        };
     }
 
     private static bool TryReadSeed(NbtCompound root, out long seed)
@@ -305,6 +346,24 @@ public static class ServerListReader
         foreach (var file in candidates)
         {
             if (!File.Exists(file)) continue;
+            // 优先 Rust 原生核心（breeze_read_servers）解析 servers.dat；失败或不可用时回退下面的 C# NBT 解析。
+            if (BreezeCore.TryReadServers(file) is { } nsv && nsv.TryGetProperty("ok", out var nok) && nok.ValueKind == JsonValueKind.True &&
+                nsv.TryGetProperty("servers", out var nlist) && nlist.ValueKind == JsonValueKind.Array)
+            {
+                var fromNative = new List<ServerListEntry>();
+                foreach (var s in nlist.EnumerateArray())
+                {
+                    string GS(string k) => s.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+                    fromNative.Add(new ServerListEntry
+                    {
+                        Name = GS("name"),
+                        Ip = GS("ip"),
+                        Icon = GS("icon"),
+                        AcceptTextures = s.TryGetProperty("acceptTextures", out var at) && at.ValueKind == JsonValueKind.True,
+                    });
+                }
+                return fromNative;
+            }
             try
             {
                 var list = new List<ServerListEntry>();

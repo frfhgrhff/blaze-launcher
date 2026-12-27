@@ -91,6 +91,24 @@
   - 登录码复制失败时回退到 `execCommand`（之前误发一个后端不存在的 `clipboard` action）；等待复制完成再提示；
   - 安装事件：重新进入安装页时通过 `install.started` 恢复安装中状态；导入版本失败时给出提示；
   - 实例卡片「当前」标记在设为当前后同步更新；`Modal` 的 Esc 监听去重；文案与现状对齐。
+### 5.4.0
+
+**继续向 Rust 迁移：世界扫描 / servers.dat / 模组元数据与依赖检查 · 设置维护区回归 · 参考启动器扩到 7 个并给出差距清单**
+
+- **参考代码仓（研发目录 `_research/launchers`，不进仓库 / 不随包分发）**：在已有 Axolotl（`fe618c5`）、HMCL（`3d69006`）、PCL-Living-Fork（选择性 214 文件）、PCL2-Upstream 之外，新增浅克隆 **PCL2-CE**（`8572226`，C# / Apache-2.0，1883 文件）、**PrismLauncher**（`40dc36e`，C++/Qt / GPL-3.0，1718 文件）、**Terracotta**（`694980b`，Rust / AGPL-3.0，70 文件）、**BakaXL**（`103eda9`，仓库仅 README/docs）。逐个仓库对照后的差距清单、已补项与下一步路线写在 `_research/launchers/GAP-ANALYSIS.md`（参考 README 也有入口）。
+- **Rust 原生核心 `breeze-core` 继续接手主体服务（均带 C# 回退，`QC_NO_RUST_CORE=1` 可强制回退）**
+  - **世界扫描 `breeze_scan_worlds(saves_dir)`（新 `world.rs`）**：Rust 枚举 saves 目录（跳过 `.` 开头目录）→ 读取并解压 `level.dat`（gzip / 未压缩 / zlib 兜底）→ 自有 NBT 解析器取 LevelName、Version（字符串或 `Version.Name`）、GameType→生存/创造/冒险/旁观、Difficulty→和平/简单/普通/困难、allowCommands、hardcore、LastPlayed、种子（`WorldGenSettings.seed` / `generatorSettings` JSON / `RandomSeed`）→ 递归统计目录大小 → 按 LastPlayed 降序返回 JSON。C# `WorldService.Scan` 优先 Rust，返回字段映射成原 `WorldInfo`。**实测**：三个实例共 7 个真实存档（含 316 MB「新的世界」/ 168 MB 的 1.21 存档）Rust 与 C# 回退输出 JSON **完全一致（1922 字节）**；首页固定世界、实例详情世界页即时使用。
+  - **服务器列表 `breeze_read_servers(path)`（`world.rs`）**：Rust 解析 `servers.dat` 的 `servers[]`（name / ip / icon / acceptTextures），C# `ServerListReader.Read` 优先 Rust，失败回退。**实测**：Rust 与 C# 返回 JSON 完全一致（38513 字节，含 3 个服务器图标 base64），首页固定服务器的数据源现在走 Rust。
+  - **模组元数据 `breeze_scan_mods(mods_dir)`（新 `mods.rs`）**：纯 Rust 解析 ZIP 中央目录 + raw deflate（flate2，单条目上限 2 MB），识别 `fabric.mod.json`、`quilt.mod.json`、`META-INF/mods.toml` / `META-INF/neoforge.mods.toml`（含 `'''`/`"""` 多行说明、`authors`、`[[dependencies.*]]`、`${file.jarVersion}` 回退 MANIFEST `Implementation-Version`）、`mcmod.info`；输出 `id / name / version / loader / description / authors / dependencies[{id,versionRange,mandatory}] / provides`。**实测**：真实 1.21.11 Fabric 实例 **39 个模组全部识别**（Carpet Mod 1.4.194、Clumps 29.0.0.1、Lithium、Replay Mod、MiniHUD、Mod Menu、Sodium、AppleSkin…），`engine=breeze-core`。构建 `cargo test --release` 现为 **18 个单元测试全部通过**（新增 Fabric JSON、Forge TOML 多行/作者/依赖、坏 JAR 不崩溃、world 空目录 4 项）。
+  - Rust 源码现约 **3,208 行**（`lib.rs` 647、`projection.rs` 993、`ping.rs` 569、`mods.rs` 457、`args.rs` 236、`world.rs` 201 + 3 CLI 105）。
+- **模组页升级（对齐 Axolotl / HMCL / Prism 的模组信息）**：实例详情「模组」页签每行显示真实名称 + 版本徽章 + loader 徽章 + 作者 + 文件名/大小/启停 + 两行简介 + 声明的必需依赖。新增**依赖检查横幅**：汇总启用模组的 `id` 与 `provides`，检查每个 `mandatory` 依赖是否被提供（排除 Minecraft/Java/加载器等已在 Rust 解析时过滤的伪依赖，并识别 Fabric API 聚合包内嵌的 `fabric-*` / `quilt-*` 子模块、Fabric Loader 内置 MixinExtras、Xaero 两模组自带的 xaerolib、WorldEdit 自带协议 id 等捆绑提供者）；缺前置时以警示色 chip 列出「X 需要 Y」，没有缺失时显示绿色通过条。实测该 39 模组实例显示「依赖检查：已解析 39 个启用模组的元数据…没有发现缺少的必需前置」，未出现误报。
+- **设置页「维护 · 测速 · 更新」区回归**（`WebShell/WebBridge.Maintenance.cs`，对应旧 Avalonia SettingsPage 的按钮）
+  - **下载源测速** `app.speedTest` → `SpeedTest.TestAllAsync()`：用同一份版本清单小文件测官方 / BMCLAPI / MCIM 的首字节延迟与估算速度并显示每行 `Describe()`；实测「官方：1334 ms；BMCLAPI：1932 ms；MCIM：失败（HTTP 404）」如实显示。
+  - **清理启动器缓存** `app.cleanCache {scope:"launcher"}` → `CacheCleaner.CleanLauncherCacheAsync()`；实测清理 281 个文件 / 8.36 MB（仅缓存目录里的可再生成文件，不碰存档 / 实例）。后端也支持 `scope:"game"`（`CleanGameCacheAsync(instances)`，默认保留最近 7 天）。
+  - **检查更新** `app.checkUpdate` → `UpdateChecker.CheckAsync()`（GitHub Releases 多源 / 代理，20 秒超时）；实测返回「当前已是最新或较新版本（5.4.0，最新 tag 见返回）」，有新版本时给出下载链接。
+  - **目录快捷入口** `app.openDir {which:"data"|"logs"|"cache"|"skins"}`：打开数据 / 日志 / 缓存 / 皮肤目录。
+- **版本与文档**：版本号 5.4.0；`_research/launchers/README.md` 更新仓库表；新增 `_research/launchers/GAP-ANALYSIS.md`（差距矩阵 + 已完成 + 仍缺项 + 路线）。
+- **语言占比现状（如实）**：Rust 约 3,208 行 ≈ 3.9%，Java 约 2,681 行 ≈ 3.2%，C# 约 68,925 行 ≈ 83%（大头仍是尚未删除的旧 Avalonia 界面），前端 Vue/TS/CSS 约 7,772 行 ≈ 9.4%，其余 C/XAML/PS 等。本轮把「世界列表、服务器列表、模组元数据与依赖信息」这些实例/首页主数据读取搬进了 Rust；**账号、下载、服务端管理、联机、助手、UI 壳仍为 C#**，整体仍未达到 Axolotl 的 Rust 主体。`GAP-ANALYSIS.md` 第 2 节列了下一批可搬迁的服务与仍未对齐的大功能（真实方块级种子地图 / 地下 3D、HTTP/2 分段下载引擎、截图页与世界管理、旧版纯外观设置项等）。
 ### 5.3.0
 
 **区块编辑器迁到 Java 引擎（对标 MCA Selector 的方块编辑）· Rust 原生核心扩到服务器 SRV 探测与启动参数展开 · Alex 细臂补全 · 缓存一致性修复**

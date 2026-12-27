@@ -21,7 +21,7 @@ public static class ArgsNativeSelfTest
     {
         ["natives_directory"] = "E:/mc/versions/1.21.11/natives",
         ["launcher_name"] = "BreezeLauncher",
-        ["launcher_version"] = "5.3.0",
+        ["launcher_version"] = "5.4.0",
         ["classpath"] = "a.jar;b.jar;c.jar",
         ["classpath_separator"] = ";",
         ["library_directory"] = "E:/mc/libraries",

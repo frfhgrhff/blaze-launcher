@@ -17,11 +17,15 @@
 //!   breeze_version() -> 静态字符串
 
 mod args;
+pub mod mods;
 mod ping;
 mod projection;
+pub mod world;
 pub use args::expand_arguments_json;
+pub use mods::scan_mods_json;
 pub use ping::ping_address_json;
 pub use projection::projection_load_json;
+pub use world::{read_servers_json, scan_worlds_json};
 
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
@@ -40,7 +44,7 @@ const MAX_NBT_DEPTH: u32 = 512;
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-enum Tag {
+pub(crate) enum Tag {
     Byte(i8),
     Short(i16),
     Int(i32),
@@ -56,19 +60,19 @@ enum Tag {
 }
 
 impl Tag {
-    fn get(&self, key: &str) -> Option<&Tag> {
+    pub(crate) fn get(&self, key: &str) -> Option<&Tag> {
         match self {
             Tag::Compound(items) => items.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
-    fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Tag::Str(s) => Some(s),
             _ => None,
         }
     }
-    fn as_i64(&self) -> Option<i64> {
+    pub(crate) fn as_i64(&self) -> Option<i64> {
         match self {
             Tag::Byte(v) => Some(*v as i64),
             Tag::Short(v) => Some(*v as i64),
@@ -77,7 +81,7 @@ impl Tag {
             _ => None,
         }
     }
-    fn as_list(&self) -> Option<&Vec<Tag>> {
+    pub(crate) fn as_list(&self) -> Option<&Vec<Tag>> {
         match self {
             Tag::List(v) => Some(v),
             _ => None,
@@ -200,7 +204,7 @@ impl<'a> Reader<'a> {
 }
 
 /// 解析一个以 TAG_Compound 开头的 NBT 根（region 区块就是这种）。
-fn parse_root(bytes: &[u8]) -> Option<Tag> {
+pub(crate) fn parse_root(bytes: &[u8]) -> Option<Tag> {
     let mut r = Reader { b: bytes, p: 0 };
     let ty = r.u8()?;
     if ty != 10 {
@@ -214,7 +218,7 @@ fn parse_root(bytes: &[u8]) -> Option<Tag> {
 // region 读取
 // ---------------------------------------------------------------------------
 
-fn decompress(comp: u8, data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn decompress(comp: u8, data: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     match comp {
         1 => {
@@ -608,6 +612,45 @@ pub extern "C" fn breeze_expand_arguments(
         let p = unsafe { CStr::from_ptr(platform) }.to_str().ok()?;
         let ar = unsafe { CStr::from_ptr(arch) }.to_str().ok()?;
         CString::new(expand_arguments_json(a, t, p, ar)?).ok().map(|c| c.into_raw())
+    }));
+    r.ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+/// 扫描一个 saves 目录下的全部存档（读 level.dat NBT）：返回 {"ok":true,"worlds":[…]} JSON（需 breeze_free_string 释放）。
+#[no_mangle]
+pub extern "C" fn breeze_scan_worlds(saves_dir: *const c_char) -> *mut c_char {
+    let r = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_char> {
+        if saves_dir.is_null() {
+            return None;
+        }
+        let dir = unsafe { CStr::from_ptr(saves_dir) }.to_str().ok()?.to_owned();
+        CString::new(scan_worlds_json(&dir)).ok().map(|c| c.into_raw())
+    }));
+    r.ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+/// 读取 servers.dat（NBT）：返回 {"ok":true,"servers":[…]}，需 breeze_free_string 释放。
+#[no_mangle]
+pub extern "C" fn breeze_read_servers(path: *const c_char) -> *mut c_char {
+    let r = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_char> {
+        if path.is_null() {
+            return None;
+        }
+        let p = unsafe { CStr::from_ptr(path) }.to_str().ok()?.to_owned();
+        CString::new(read_servers_json(&p)).ok().map(|c| c.into_raw())
+    }));
+    r.ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+/// 扫描 mods 目录下所有 .jar / .jar.disabled 的元数据（Fabric / Quilt / Forge / NeoForge / mcmod.info）。
+#[no_mangle]
+pub extern "C" fn breeze_scan_mods(mods_dir: *const c_char) -> *mut c_char {
+    let r = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_char> {
+        if mods_dir.is_null() {
+            return None;
+        }
+        let dir = unsafe { CStr::from_ptr(mods_dir) }.to_str().ok()?.to_owned();
+        CString::new(scan_mods_json(&dir)).ok().map(|c| c.into_raw())
     }));
     r.ok().flatten().unwrap_or(std::ptr::null_mut())
 }

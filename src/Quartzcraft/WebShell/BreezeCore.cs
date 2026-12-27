@@ -36,6 +36,15 @@ internal static class BreezeCore
         [MarshalAs(UnmanagedType.LPUTF8Str)] string platform,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string arch);
 
+    [DllImport(Dll, EntryPoint = "breeze_scan_worlds", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr ScanWorldsNative([MarshalAs(UnmanagedType.LPUTF8Str)] string savesDir);
+
+    [DllImport(Dll, EntryPoint = "breeze_read_servers", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr ReadServersNative([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport(Dll, EntryPoint = "breeze_scan_mods", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr ScanModsNative([MarshalAs(UnmanagedType.LPUTF8Str)] string modsDir);
+
     [DllImport(Dll, EntryPoint = "breeze_free_string", CallingConvention = CallingConvention.Cdecl)]
     private static extern void FreeString(IntPtr p);
 
@@ -155,6 +164,81 @@ internal static class BreezeCore
             {
                 try { FreeString(ptr); } catch { }
             }
+        }
+    }
+
+    /// <summary>
+    /// 调用 Rust 核心扫描 saves 目录（level.dat 解压 + NBT 解析 + 存档大小统计）。
+    /// 成功返回 {"ok":true,"worlds":[…]}；原生不可用 / 调用失败返回 null，调用方回退 C# 扫描。
+    /// </summary>
+    public static JsonElement? TryScanWorlds(string savesDir)
+    {
+        if (Environment.GetEnvironmentVariable("QC_NO_RUST_CORE") == "1") return null;
+        if (!Available || string.IsNullOrWhiteSpace(savesDir)) return null;
+        var ptr = IntPtr.Zero;
+        try
+        {
+            ptr = ScanWorldsNative(savesDir);
+            if (ptr == IntPtr.Zero) return null;
+            var json = Marshal.PtrToStringUTF8(ptr);
+            if (string.IsNullOrEmpty(json)) return null;
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (ptr != IntPtr.Zero)
+            {
+                try { FreeString(ptr); } catch { }
+            }
+        }
+    }
+
+    /// <summary>调用 Rust 核心解析 servers.dat：成功返回 {"ok":true,"servers":[…]}；失败 / 原生不可用返回 null（回退 C#）。</summary>
+    public static JsonElement? TryReadServers(string path)
+    {
+        if (Environment.GetEnvironmentVariable("QC_NO_RUST_CORE") == "1") return null;
+        if (!Available || string.IsNullOrWhiteSpace(path)) return null;
+        var ptr = IntPtr.Zero;
+        try
+        {
+            ptr = ReadServersNative(path);
+            if (ptr == IntPtr.Zero) return null;
+            var json = Marshal.PtrToStringUTF8(ptr);
+            if (string.IsNullOrEmpty(json)) return null;
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+        catch { return null; }
+        finally
+        {
+            if (ptr != IntPtr.Zero) { try { FreeString(ptr); } catch { } }
+        }
+    }
+
+    /// <summary>调用 Rust 核心扫描 mods 目录（Fabric / Quilt / Forge / NeoForge / mcmod.info 元数据）；失败 / 原生不可用返回 null。</summary>
+    public static JsonElement? TryScanMods(string modsDir)
+    {
+        if (Environment.GetEnvironmentVariable("QC_NO_RUST_CORE") == "1") return null;
+        if (!Available || string.IsNullOrWhiteSpace(modsDir)) return null;
+        var ptr = IntPtr.Zero;
+        try
+        {
+            ptr = ScanModsNative(modsDir);
+            if (ptr == IntPtr.Zero) return null;
+            var json = Marshal.PtrToStringUTF8(ptr);
+            if (string.IsNullOrEmpty(json)) return null;
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+        catch { return null; }
+        finally
+        {
+            if (ptr != IntPtr.Zero) { try { FreeString(ptr); } catch { } }
         }
     }
 
