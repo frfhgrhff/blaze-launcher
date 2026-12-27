@@ -54,3 +54,5 @@ tmp-shots/
 # Java 区块引擎的编译中间产物与本地 jar（发布用的 jar 在 src/Quartzcraft/Assets/java/qc-mca.jar，由 build.ps1 复制）
 native/java/qc-mca/build/
 native/java/qc-mca/dist/
+
+!native/breeze-app/Cargo.lock

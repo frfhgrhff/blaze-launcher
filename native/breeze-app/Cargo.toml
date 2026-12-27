@@ -1,0 +1,19 @@
+[package]
+name = "breeze-app"
+version = "0.5.0"
+edition = "2021"
+description = "Breeze Launcher 原生 Rust 界面（egui + wgpu，GPU 渲染，无 Avalonia / Tauri / WebView）"
+license = "MIT"
+
+[[bin]]
+name = "BreezeNative"
+path = "src/main.rs"
+
+[dependencies]
+breeze-core = { path = "../breeze-core" }
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 2
+strip = true

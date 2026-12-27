@@ -91,6 +91,23 @@
   - 登录码复制失败时回退到 `execCommand`（之前误发一个后端不存在的 `clipboard` action）；等待复制完成再提示；
   - 安装事件：重新进入安装页时通过 `install.started` 恢复安装中状态；导入版本失败时给出提示；
   - 实例卡片「当前」标记在设为当前后同步更新；`Modal` 的 Esc 监听去重；文案与现状对齐。
+### 5.5.0-native（原生 Rust 界面 · 实验性预览版）
+
+这次不再在 Avalonia / Tauri / WebView / C# 壳上打补丁：新增 **`native/breeze-app`（BreezeNative.exe，纯 Rust 桌面应用）** —— 窗口、事件循环、绘制全部由 Rust 完成，**不包含任何 WebView、Tauri、Avalonia、C# 宿主或 Web 前端**；渲染走 **eframe 0.31 / egui + glow → OpenGL GPU 硬件渲染**（原生 winit 窗口），数据层直接调用 `breeze-core`（Rust 原生核心）函数，不经过 C# / IPC 桥。
+
+- **已迁移到原生 Rust 界面的页面/能力**（`native/breeze-app/src/main.rs`，可执行文件约 5.1 MB，零 WebView 运行时依赖）
+  - **自绘无边框标题栏 + 图标侧栏**：60px 侧栏（首/库/界/模/服/设/关），悬停提示，圆角方形选中态；最小化 / 最大化 / 关闭通过原生 `ViewportCommand`；自定义中文字体（微软雅黑 ttc，失败回退黑体/默认）。
+  - **首页**：问候语 + 四卡布局 —— 最近游玩（`playtime.json` 的 days）、游戏日历（当月热力网格 + 今日描边 + 月度统计，纯 Rust 日期算法）、固定的世界（`breeze_core::scan_worlds_json` 直接返回）、固定的服务器（`breeze_core::read_servers_json` + 后台线程 `breeze_core::ping_address_json`，25 秒自动重测；显示开服在线/最大/延迟/SRV 目标或「无法连接 + 中文原因」）。
+  - **实例**：扫描 settings.json 的 gameDirs → versions/*.json + quartzcraft.json，显示名称/版本/加载器/大小/路径，可设为当前、跳转世界/模组、打开目录。
+  - **世界**：`scan_worlds_json` 真实读档结果：名称、文件夹、版本、模式、难度、种子、大小、最后游玩、极限标记、路径；打开目录。
+  - **模组**：`scan_mods_json` 真实解析结果：名称、版本、loader、作者、简介、文件名；**依赖检查**（id + provides，过滤 Fabric API 内嵌模块 / MixinExtras / Xaero xaerolib 等捆绑提供者），缺失时橙色警示，正常时绿色通过。
+  - **服务器**：列表 + 后台 Rust SRV/SLP 探测结果；可重新探测全部。
+  - **设置（只读状态） / 关于**：当前实例、内存、主题、助手提供方、游戏目录、实例列表、数据目录、技术栈与迁移状态说明。
+  - **实测截图**（桌面真实运行，读取本机 Breeze Data 的 3 实例 / 5 世界 / 39 模组 / 3 服务器）：`E:\新建文件夹 (8)\_research\screenshots-5.5\native-home.png` —— 首页显示 2026-12-20/19 游玩记录、日历热力、5 个世界；服务器实时状态：`mc.mchsj.top 开服 · 在线 0/2027 · 77 ms · SRV → be.mchsj.top`、`www.hypixel.net 开服 · 在线 16708/200000 · 564 ms · SRV → mc.hypixel.net`，`mcserverximu.xyz 无法连接 · 域名解析失败`。进程稳定存活，窗口标题 `Breeze Launcher (Native Rust)`。
+- **构建方式**：`cd native/breeze-app && cargo build --release`（首次需从 crates.io 镜像下载 eframe/egui/winit/glow 等约 145 个 crate；本机 USTC 稀疏镜像可用）。依赖 `eframe 0.31 (default-features=false, features=["glow","default_fonts"])`、`breeze-core`（path）、`serde_json`。
+- **为什么选 glow/OpenGL 而不是 wgpu**：本机先试 wgpu 24 特性组合时 `wgpu-core` / `egui` 编译失败（rustc 退出码 1 无诊断），切换 eframe 的 glow（winit + OpenGL）后完整编译通过；它同样是 GPU 硬件渲染、完全脱离 WebView/Tauri/Avalonia。
+- **诚实边界（仍是预览版，不等于全部完成）**：原生 Rust 版本目前覆盖 7 个页面：首页 / 实例 / 世界 / 模组 / 服务器 / 设置(只读状态) / 关于。**尚未迁入原生界面**：种子地图（2D/3D 漫游与方块级）、区块编辑（Java 引擎）、投影预览、联机 Terracotta、皮肤、文件编辑器、Breez Agent、账号管理、新闻、下载/安装、启动游戏、服务器管理、旧版壁纸/亚克力外观、更新自动安装等 —— 这些目前仍只存在于旧的 C# + Avalonia + WebView 版本（BreezeLauncher.exe，5.4.0）；旧宿主并未被删除，所以「彻底脱离 Avalonia/Tauri/WebView」在**代码路径上完成了原生 Rust 应用**，但**功能对等迁移还未完成**，不能宣称全量替代。`GAP-ANALYSIS.md` 与发行说明会继续列出剩余迁移项。
+- **发布**：`v5.5.0-native` 资产包含 `BreezeNative-5.5.0-win-x64.zip`（BreezeNative.exe + README + LICENSE）。它与 5.4.0 的旧版 exe/zip 并存；原生版需要可用的 Breeze Data（默认读 exe 旁的 `Breeze Data`，也支持 `QC_NATIVE_DATA_DIR` 或 `%APPDATA%\BreezeLauncher`）。
 ### 5.4.0
 
 **继续向 Rust 迁移：世界扫描 / servers.dat / 模组元数据与依赖检查 · 设置维护区回归 · 参考启动器扩到 7 个并给出差距清单**
