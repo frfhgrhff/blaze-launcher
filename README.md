@@ -107,7 +107,8 @@
 - **构建方式**：`cd native/breeze-app && cargo build --release`（首次需从 crates.io 镜像下载 eframe/egui/winit/glow 等约 145 个 crate；本机 USTC 稀疏镜像可用）。依赖 `eframe 0.31 (default-features=false, features=["glow","default_fonts"])`、`breeze-core`（path）、`serde_json`。
 - **为什么选 glow/OpenGL 而不是 wgpu**：本机先试 wgpu 24 特性组合时 `wgpu-core` / `egui` 编译失败（rustc 退出码 1 无诊断），切换 eframe 的 glow（winit + OpenGL）后完整编译通过；它同样是 GPU 硬件渲染、完全脱离 WebView/Tauri/Avalonia。
 - **诚实边界（仍是预览版，不等于全部完成）**：原生 Rust 版本目前覆盖 7 个页面：首页 / 实例 / 世界 / 模组 / 服务器 / 设置(只读状态) / 关于。**尚未迁入原生界面**：种子地图（2D/3D 漫游与方块级）、区块编辑（Java 引擎）、投影预览、联机 Terracotta、皮肤、文件编辑器、Breez Agent、账号管理、新闻、下载/安装、启动游戏、服务器管理、旧版壁纸/亚克力外观、更新自动安装等 —— 这些目前仍只存在于旧的 C# + Avalonia + WebView 版本（BreezeLauncher.exe，5.4.0）；旧宿主并未被删除，所以「彻底脱离 Avalonia/Tauri/WebView」在**代码路径上完成了原生 Rust 应用**，但**功能对等迁移还未完成**，不能宣称全量替代。`GAP-ANALYSIS.md` 与发行说明会继续列出剩余迁移项。
-- **发布**：`v5.5.0-native` 资产包含 `BreezeNative-5.5.0-win-x64.zip`（BreezeNative.exe + README + LICENSE）。它与 5.4.0 的旧版 exe/zip 并存；原生版需要可用的 Breeze Data（默认读 exe 旁的 `Breeze Data`，也支持 `QC_NATIVE_DATA_DIR` 或 `%APPDATA%\BreezeLauncher`）。
+- **5.5.1-native 修复反馈**：去掉控制台窗口（`#![windows_subsystem = "windows"]`）；侧栏改手绘矢量线性图标（1.6px 描边房子/书库/地球/盒子/机架/齿轮/信息圈）；用 Assets/breeze-256.png 设置原生窗口/任务栏图标；卡片强制 max_width 防止长文本撑破列宽堆叠（截图 `_research/screenshots-5.5/native-home-fixed.png`）。发布资产 `BreezeNative-5.5.1-win-x64.zip`。仍为预览版，功能未对等（见上）。
+- **发布**：`v5.5.0-native` / `v5.5.1-native` 资产包含 `BreezeNative-*.zip`（BreezeNative.exe + README + LICENSE）。它与 5.4.0 的旧版 exe/zip 并存；原生版需要可用的 Breeze Data（默认读 exe 旁的 `Breeze Data`，也支持 `QC_NATIVE_DATA_DIR` 或 `%APPDATA%\BreezeLauncher`）。
 ### 5.4.0
 
 **继续向 Rust 迁移：世界扫描 / servers.dat / 模组元数据与依赖检查 · 设置维护区回归 · 参考启动器扩到 7 个并给出差距清单**

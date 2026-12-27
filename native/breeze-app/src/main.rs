@@ -1,3 +1,4 @@
+#![windows_subsystem = "windows"]
 //! Breeze Launcher — 原生 Rust 界面（eframe/egui + glow OpenGL 硬件渲染）。
 //!
 //! 不再使用 Avalonia / Tauri / WebView / C# 宿主：窗口、绘制、事件循环全部在 Rust 里；
@@ -99,6 +100,68 @@ fn fmt_unix_ms(ms: i64) -> String {
     let secs = (ms / 1000 + 8 * 3600) as i64;
     let (y, m, d) = civil_from_days(secs.div_euclid(86400));
     format!("{:04}/{:02}/{:02}", y, m, d)
+}
+
+/// 手绘线性图标（1.6px 描边，无字体/emoji 依赖），风格与旧版 Vue 的线性 Icon 组件一致。
+fn draw_nav_icon(p: &egui::Painter, c: egui::Pos2, page: Page, col: Color32) {
+    let s = Stroke::new(1.6, col);
+    let r = CornerRadius::same(2);
+    let seg = |a: egui::Pos2, b: egui::Pos2| p.line_segment([a, b], s);
+    let off = |x: f32, y: f32| pos2(c.x + x, c.y + y);
+    match page {
+        Page::Home => {
+            seg(off(-8.0, 0.0), off(0.0, -8.0));
+            seg(off(0.0, -8.0), off(8.0, 0.0));
+            seg(off(-5.5, 1.0), off(-5.5, 8.0));
+            seg(off(5.5, 1.0), off(5.5, 8.0));
+            seg(off(-5.5, 8.0), off(-2.5, 8.0));
+            seg(off(2.5, 8.0), off(5.5, 8.0));
+            seg(off(-2.5, 8.0), off(-2.5, 3.0));
+            seg(off(2.5, 8.0), off(2.5, 3.0));
+            seg(off(-2.5, 3.0), off(2.5, 3.0));
+        }
+        Page::Instances => {
+            p.rect_stroke(Rect::from_min_max(off(-7.0, -6.0), off(5.0, 7.0)), r, s, egui::StrokeKind::Inside);
+            seg(off(-3.5, -2.0), off(1.5, -2.0));
+            seg(off(-3.5, 1.5), off(1.5, 1.5));
+            p.rect_stroke(Rect::from_min_max(off(1.0, -8.0), off(8.0, 2.0)), r, s, egui::StrokeKind::Inside);
+        }
+        Page::Worlds => {
+            p.circle_stroke(c, 8.0, s);
+            seg(off(-8.0, 0.0), off(8.0, 0.0));
+            p.add(egui::Shape::line(vec![off(-5.8, -4.5), off(0.0, -2.8), off(5.8, -4.5)], s));
+            p.add(egui::Shape::line(vec![off(-5.8, 4.5), off(0.0, 2.8), off(5.8, 4.5)], s));
+        }
+        Page::Mods => {
+            // 包装盒 / 立方体线框
+            let pts = [off(0.0, -8.0), off(7.5, -4.0), off(7.5, 4.5), off(0.0, 8.5), off(-7.5, 4.5), off(-7.5, -4.0), off(0.0, -8.0)];
+            p.add(egui::Shape::line(pts.to_vec(), s));
+            seg(off(0.0, -8.0), off(0.0, 0.0));
+            seg(off(-7.5, -4.0), off(0.0, 0.0));
+            seg(off(7.5, -4.0), off(0.0, 0.0));
+            seg(off(0.0, 0.0), off(0.0, 8.5));
+        }
+        Page::Servers => {
+            p.rect_stroke(Rect::from_min_max(off(-8.0, -8.0), off(8.0, -1.0)), r, s, egui::StrokeKind::Inside);
+            p.rect_stroke(Rect::from_min_max(off(-8.0, 1.0), off(8.0, 8.0)), r, s, egui::StrokeKind::Inside);
+            p.circle_filled(off(-5.0, -4.5), 1.2, col);
+            p.circle_filled(off(-5.0, 4.5), 1.2, col);
+            seg(off(-1.5, -4.5), off(4.5, -4.5));
+            seg(off(-1.5, 4.5), off(4.5, 4.5));
+        }
+        Page::Settings => {
+            p.circle_stroke(c, 3.4, s);
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::PI / 4.0;
+                seg(off(a.cos() * 5.4, a.sin() * 5.4), off(a.cos() * 8.2, a.sin() * 8.2));
+            }
+        }
+        Page::About => {
+            p.circle_stroke(c, 8.0, s);
+            p.circle_filled(off(0.0, -4.6), 1.3, col);
+            seg(off(0.0, -1.2), off(0.0, 5.0));
+        }
+    }
 }
 
 // ------------------------------------------------------------------ 数据模型
@@ -305,7 +368,7 @@ impl App {
         egui::TopBottomPanel::top("titlebar").exact_height(42.0).frame(bar).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.label(RichText::new("Breeze Launcher").size(13.0).strong().color(TEXT));
-                ui.label(RichText::new("5.5.0-native").size(10.0).color(TEXT3));
+                ui.label(RichText::new("5.5.1-native").size(10.0).color(TEXT3));
                 ui.add_space(8.0);
                 let avail = (ui.available_width() - 150.0).max(20.0);
                 let (rect, resp) = ui.allocate_exact_size(vec2(avail, 38.0), Sense::click_and_drag());
@@ -335,8 +398,12 @@ impl App {
                     let active = self.page == p;
                     let fill = if active { ACCENT_SOFT } else { Color32::TRANSPARENT };
                     let col = if active { ACCENT } else { TEXT2 };
-                    let b = egui::Button::new(RichText::new(ico).size(15.0).strong().color(col)).fill(fill).corner_radius(CornerRadius::same(12)).stroke(if active { Stroke::new(1.0, ACCENT) } else { Stroke::NONE });
-                    let resp = ui.add_sized([40.0, 36.0], b).on_hover_text(tip);
+                    let (rect, resp) = ui.allocate_exact_size(vec2(40.0, 36.0), Sense::click());
+                    let resp = resp.on_hover_text(tip);
+                    if active { ui.painter().rect_filled(rect, CornerRadius::same(12), fill); ui.painter().rect_stroke(rect, CornerRadius::same(12), Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside); }
+                    else if resp.hovered() { ui.painter().rect_filled(rect, CornerRadius::same(12), SURFACE2); }
+                    draw_nav_icon(ui.painter(), rect.center(), p, col);
+                    let _ = ico;
                     if resp.clicked() { self.page = p; }
                 }
             });
@@ -346,7 +413,9 @@ impl App {
     fn card(&self, ui: &mut egui::Ui, title: &str, icon: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
         let f = Frame::new().fill(SURFACE).stroke(Stroke::new(1.0, BORDER)).corner_radius(CornerRadius::same(16)).inner_margin(Margin::same(16));
         f.show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
+            let w = ui.available_width();
+            ui.set_min_width(w);
+            ui.set_max_width(w);
             ui.horizontal(|ui| {
                 let ico = Frame::new().fill(SURFACE2).corner_radius(CornerRadius::same(9)).inner_margin(Margin::same(5)).show(ui, |ui| ui.label(RichText::new(icon).size(15.0).color(TEXT2)));
                 let _ = ico;
@@ -777,8 +846,17 @@ fn data_dir() -> PathBuf {
 }
 
 fn main() -> eframe::Result<()> {
+    // 应用图标：用启动器自己的 breeze-256.png 生成原生窗口图标（任务栏 / Alt-Tab）
+    let icon = image::load_from_memory(include_bytes!("../../../src/Quartzcraft/Assets/breeze-256.png"))
+        .ok()
+        .map(|img| {
+            let rgba = img.to_rgba8();
+            egui::IconData { rgba: rgba.as_raw().clone(), width: rgba.width(), height: rgba.height() }
+        });
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1240.0, 800.0]).with_min_inner_size([980.0, 640.0]).with_decorations(false).with_app_id("BreezeLauncher");
+    if let Some(ic) = icon { viewport = viewport.with_icon(ic); }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1240.0, 800.0]).with_min_inner_size([980.0, 640.0]).with_decorations(false),
+        viewport,
         ..Default::default()
     };
     eframe::run_native("Breeze Launcher (Native Rust)", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
